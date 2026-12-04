@@ -87,10 +87,12 @@ export function MessageInput({
     try {
       const formData = new FormData();
       formData.append("image", file);
+      if (replyTo) formData.append("replyTo", replyTo._id);
       await api.post(`/chats/${chatId}/messages/image`, formData, {
         headers: { "Content-Type": "multipart/form-data" },
       });
       // Backend broadcasts via socket — no manual append needed
+      onClearReply();
     } catch {
       toast.error("Failed to upload image.");
     } finally {

@@ -11,17 +11,24 @@ import { updateProfileSchema, searchUsersSchema } from "../validations/user.vali
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
 import { ApiError } from "../utils/ApiError.ts";
+import { toPublicUser, toSelfUser } from "../utils/serializers.ts";
 
 export const getProfile = asyncHandler(async (req: Request, res: Response) => {
   const user = await getProfileService(req.user!._id.toString());
 
-  res.status(200).json(createApiResponse(200, "Profile fetched", user));
+  res.status(200).json(createApiResponse(200, "Profile fetched", toSelfUser(user)));
 });
 
 export const getUserProfile = asyncHandler(async (req: Request, res: Response) => {
   const user = await getProfileService(req.params.userId as string);
 
-  res.status(200).json(createApiResponse(200, "Profile fetched", user));
+  // Public fields only, plus what the profile panel shows (email, member since)
+  res.status(200).json(
+    createApiResponse(200, "Profile fetched", {
+      ...toPublicUser(user, { includeEmail: true }),
+      createdAt: toSelfUser(user).createdAt,
+    }),
+  );
 });
 
 export const updateProfile = asyncHandler(async (req: Request, res: Response) => {
@@ -30,7 +37,7 @@ export const updateProfile = asyncHandler(async (req: Request, res: Response) =>
 
   const user = await updateProfileService(req.user!._id.toString(), parsed.data);
 
-  res.status(200).json(createApiResponse(200, "Profile updated", user));
+  res.status(200).json(createApiResponse(200, "Profile updated", toSelfUser(user)));
 });
 
 // ─── POST /api/users/me/avatar — Upload a new avatar ─────────────────────────
@@ -44,12 +51,8 @@ export const uploadAvatar = asyncHandler(async (req: Request, res: Response) => 
     avatar: result.url,
   });
 
-  res.status(200).json(
-    createApiResponse(200, "Avatar uploaded successfully", {
-      avatar: user.avatar,
-      upload: result,
-    }),
-  );
+  // Return the whole updated user so the client can merge it into its state
+  res.status(200).json(createApiResponse(200, "Avatar uploaded successfully", toSelfUser(user)));
 });
 
 export const blockUserHandler = asyncHandler(async (req: Request, res: Response) => {
@@ -80,5 +83,11 @@ export const searchUsers = asyncHandler(async (req: Request, res: Response) => {
     parsed.data.limit,
   );
 
-  res.status(200).json(createApiResponse(200, "Search results", users));
+  res.status(200).json(
+    createApiResponse(
+      200,
+      "Search results",
+      users.map((u) => toPublicUser(u, { includeEmail: true })),
+    ),
+  );
 });

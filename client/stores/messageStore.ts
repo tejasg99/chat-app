@@ -8,7 +8,14 @@ interface MessageState {
   prependMessages: (chatId: string, messages: IMessage[]) => void;
   updateMessage: (chatId: string, updated: IMessage) => void;
   deleteMessage: (chatId: string, messageId: string) => void;
+  /** Adds `userId` to readBy on the given messages */
+  markRead: (chatId: string, messageIds: string[], userId: string) => void;
+  /** Adds `userId` to readBy on every message in the chat sent by someone else */
+  markAllRead: (chatId: string, userId: string) => void;
 }
+
+const addReader = (msg: IMessage, userId: string): IMessage =>
+  msg.readBy.includes(userId) ? msg : { ...msg, readBy: [...msg.readBy, userId] };
 
 export const useMessageStore = create<MessageState>()((set) => ({
   messages: {},
@@ -48,10 +55,38 @@ export const useMessageStore = create<MessageState>()((set) => ({
     set((state) => ({
       messages: {
         ...state.messages,
+        [chatId]: (state.messages[chatId] ?? []).map((msg) => {
+          if (msg._id === messageId) {
+            return { ...msg, isDeleted: true, content: "", reactions: [], image: null };
+          }
+          // Replies to the deleted message lose its text too
+          if (msg.replyTo?._id === messageId) {
+            return { ...msg, replyTo: { ...msg.replyTo, isDeleted: true, content: "" } };
+          }
+          return msg;
+        }),
+      },
+    })),
+
+  markRead: (chatId, messageIds, userId) =>
+    set((state) => {
+      const ids = new Set(messageIds);
+      return {
+        messages: {
+          ...state.messages,
+          [chatId]: (state.messages[chatId] ?? []).map((msg) =>
+            ids.has(msg._id) ? addReader(msg, userId) : msg,
+          ),
+        },
+      };
+    }),
+
+  markAllRead: (chatId, userId) =>
+    set((state) => ({
+      messages: {
+        ...state.messages,
         [chatId]: (state.messages[chatId] ?? []).map((msg) =>
-          msg._id === messageId
-            ? { ...msg, isDeleted: true, content: "" }
-            : msg
+          msg.sender._id === userId || msg.isDeleted ? msg : addReader(msg, userId),
         ),
       },
     })),

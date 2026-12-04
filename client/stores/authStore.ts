@@ -10,6 +10,8 @@ interface AuthState {
 
   //Actions
   setUser: (user: IUser) => void;
+  /** Merges fields into the current user (e.g. after a profile or avatar change) */
+  updateUser: (patch: Partial<IUser>) => void;
   setAccessToken: (token: string) => void;
   logout: () => void;
 }
@@ -26,6 +28,9 @@ export const useAuthStore = create<AuthState>()(
           user,
           isAuthenticated: true,
         }),
+
+      updateUser: (patch) =>
+        set((state) => (state.user ? { user: { ...state.user, ...patch } } : {})),
 
       setAccessToken: (token) =>
         set({

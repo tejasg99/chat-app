@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useMemo } from "react";
 import { formatDistanceToNowStrict } from "date-fns";
 import { cn } from "@/lib/utils";
-import { IChat, IUser, IMessage } from "@/types";
+import { IChat, IPublicUser, IMessage } from "@/types";
 import { UserAvatar } from "@/components/user/UserAvatar";
 import { useAuthStore } from "@/stores/authStore";
 import { usePresenceStore } from "@/stores/presenceStore";
@@ -18,7 +18,7 @@ interface ChatListItemProps {
 function getChatDisplayInfo(
   chat: IChat,
   currentUserId: string,
-): { name: string; avatar?: string; otherMember?: IUser } {
+): { name: string; avatar?: string; otherMember?: IPublicUser } {
   if (chat.type === "group") {
     return { name: chat.name ?? "Group Chat", avatar: chat.avatar };
   }

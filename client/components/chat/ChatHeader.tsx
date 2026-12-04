@@ -13,7 +13,7 @@ import { useRouter } from "next/navigation";
 import { format } from "date-fns";
 import { toast } from "sonner";
 
-import { IChat, IUser } from "@/types";
+import { IChat, IPublicUser } from "@/types";
 import { useAuthStore } from "@/stores/authStore";
 import { useOnlinePresence } from "@/hooks/useOnlinePresence";
 import { useChatStore } from "@/stores/chatStore";
@@ -43,7 +43,7 @@ interface ChatHeaderProps {
 function getHeaderInfo(
   chat: IChat,
   currentUserId: string,
-): { name: string; avatar?: string; otherMember?: IUser } {
+): { name: string; avatar?: string; otherMember?: IPublicUser } {
   if (chat.type === "group") {
     return { name: chat.name ?? "Group Chat", avatar: chat.avatar };
   }
@@ -332,9 +332,6 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
                             (you)
                           </span>
                         )}
-                      </p>
-                      <p className="text-xs text-muted-foreground truncate">
-                        {member.email}
                       </p>
                     </div>
                     {memberIsAdmin && (

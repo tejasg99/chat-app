@@ -28,7 +28,7 @@ export const createTestUser = async (
   }
 
   return {
-    _id: String(res.body.data.user.id),
+    _id: String(res.body.data.user._id),
     name: body.name,
     email: body.email,
     password: body.password,

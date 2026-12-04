@@ -18,7 +18,7 @@ import {
 import api from "@/lib/axios";
 import { useAuthStore } from "@/stores/authStore";
 import { usePresenceStore } from "@/stores/presenceStore";
-import { ApiResponse, IUser } from "@/types";
+import { ApiResponse, IUserProfile } from "@/types";
 import { UserAvatar } from "./UserAvatar";
 import { ReportModal } from "@/components/modals/ReportModal";
 import { Button } from "@/components/ui/button";
@@ -48,7 +48,7 @@ export function ProfilePanel({ userId, onClose }: ProfilePanelProps) {
   } = useQuery({
     queryKey: ["user-profile", userId],
     queryFn: async () => {
-      const { data } = await api.get<ApiResponse<IUser>>(`/users/${userId}`);
+      const { data } = await api.get<ApiResponse<IUserProfile>>(`/users/${userId}`);
       if (!data.data) throw new Error(data.message);
       return data.data;
     },

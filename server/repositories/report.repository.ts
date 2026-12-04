@@ -47,7 +47,11 @@ export const updateReportStatus = async (
   status: ReportStatus,
   reviewedBy: string,
 ): Promise<IReport | null> =>
-  Report.findByIdAndUpdate(reportId, { status, reviewedBy }, { new: true, runValidators: true })
+  Report.findByIdAndUpdate(
+    reportId,
+    { status, reviewedBy },
+    { returnDocument: "after", runValidators: true },
+  )
     .lean<IReport>()
     .exec();
 

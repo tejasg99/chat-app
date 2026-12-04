@@ -1,12 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 
 import { IChat, IMessage } from "@/types";
 import { useAuthStore } from "@/stores/authStore";
 import { getSocket } from "@/lib/socket";
 import { useReactions } from "@/hooks/useReactions";
-import api from "@/lib/axios";
+import { useMessageStore } from "@/stores/messageStore";
 
 import { ChatHeader } from "./ChatHeader";
 import { MessageList } from "./MessageList";
@@ -34,21 +34,27 @@ export function ChatWindow({ chat }: ChatWindowProps) {
   );
 
   const chatName = getChatDisplayName(chat, currentUser?._id ?? "");
+  const currentUserId = currentUser?._id;
+
+  // Tell the server we've read this chat, and mark it read locally so our own
+  // unread count clears without waiting for a refetch
+  const markChatRead = useCallback(() => {
+    getSocket().emit("message:read", { chatId: chat._id });
+    if (currentUserId) {
+      useMessageStore.getState().markAllRead(chat._id, currentUserId);
+    }
+  }, [chat._id, currentUserId]);
 
   // ── Join socket room + initial read receipt ───────────────────────────────
   useEffect(() => {
     const socket = getSocket();
     socket.emit("chat:join", chat._id);
-    socket.emit("message:read", { chatId: chat._id });
-
-    api.patch(`/chats/${chat._id}/messages/read`).catch(() => {
-      /* silent */
-    });
+    markChatRead();
 
     return () => {
       socket.emit("chat:leave", chat._id);
     };
-  }, [chat._id]);
+  }, [chat._id, markChatRead]);
 
   // ── Typing indicator listeners ────────────────────────────────────────────
   useEffect(() => {
@@ -97,16 +103,14 @@ export function ChatWindow({ chat }: ChatWindowProps) {
 
     function onNewMessage(message: IMessage) {
       if (message.chat !== chat._id) return;
-      if (document.hasFocus()) {
-        socket.emit("message:read", { chatId: chat._id });
-      }
+      if (document.hasFocus()) markChatRead();
     }
 
     socket.on("message:new", onNewMessage);
     return () => {
       socket.off("message:new", onNewMessage);
     };
-  }, [chat._id]);
+  }, [chat._id, markChatRead]);
 
   const typingNames = Array.from(typingUsers.values());
 

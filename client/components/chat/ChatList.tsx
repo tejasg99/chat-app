@@ -129,7 +129,7 @@ export function ChatList() {
       <aside
         className="
           flex flex-col h-full
-          w-[320px] shrink-0
+          w-full md:w-[320px] shrink-0
           bg-surface-container-low
         "
       >

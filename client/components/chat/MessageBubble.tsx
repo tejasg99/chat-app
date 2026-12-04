@@ -20,7 +20,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import Image from "next/image";
+import { ImageMessage } from "./ImageMessage";
 
 interface MessageBubbleProps {
   message: IMessage;
@@ -44,6 +44,7 @@ export function MessageBubble({
   const isOwn = message.sender._id === currentUser?._id;
   const isDeleted = message.isDeleted;
   const isSystem = message.type === "system";
+  const isImage = message.type === "image" && !isDeleted && !!message.content;
 
   // ── System message ────────────────────────────────────────────────────────
   if (isSystem) {
@@ -115,7 +116,7 @@ export function MessageBubble({
           {message.replyTo && !isDeleted && (
             <div className="mb-1 max-w-full">
               <ReplyPreview
-                senderName={message.replyTo.sender.name}
+                senderName={message.replyTo.sender?.name || "Unknown"}
                 content={message.replyTo.content}
                 messageType={message.replyTo.type}
                 isDeleted={message.replyTo.isDeleted}
@@ -222,7 +223,8 @@ export function MessageBubble({
             {/* Bubble */}
             <div
               className={cn(
-                "px-4 py-2.5 rounded-[20px] wrap-break-word",
+                "rounded-[20px] wrap-break-word",
+                isImage ? "p-1" : "px-4 py-2.5",
                 isDeleted
                   ? "bg-surface-container italic text-muted-foreground text-sm"
                   : isOwn
@@ -232,12 +234,11 @@ export function MessageBubble({
             >
               {isDeleted ? (
                 <span>This message was deleted</span>
-              ) : message.type === "image" ? (
-                <Image
+              ) : isImage ? (
+                <ImageMessage
                   src={message.content}
-                  alt="Shared image"
-                  className="max-w-full max-h-72 rounded-xl object-cover"
-                  loading="lazy"
+                  size={message.image}
+                  senderName={message.sender.name}
                 />
               ) : (
                 <p className="text-sm leading-relaxed whitespace-pre-wrap">

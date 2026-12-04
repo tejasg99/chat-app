@@ -21,8 +21,10 @@ export default function MainLayout({
 }) {
   const router = useRouter();
   const { user, accessToken, setUser, logout } = useAuthStore();
-  const { updateLastMessage, moveToTop, addChat } = useChatStore();
-  const { appendMessage, updateMessage, deleteMessage } = useMessageStore();
+  const { updateLastMessage, moveToTop, addChat, markLastMessageDeleted } =
+    useChatStore();
+  const { appendMessage, updateMessage, deleteMessage, markRead } =
+    useMessageStore();
   const { setOnline, setOffline } = usePresenceStore();
 
   const socketInitialized = useRef(false);
@@ -64,6 +66,7 @@ export default function MainLayout({
     // ── Deleted message ───────────────────────────────────────────────────
     socket.on("message:deleted", ({ messageId, chatId }) => {
       deleteMessage(chatId, messageId);
+      markLastMessageDeleted(chatId, messageId);
     });
 
     // ── Reaction update ───────────────────────────────────────────────────
@@ -77,17 +80,8 @@ export default function MainLayout({
     });
 
     // ── Read receipts ─────────────────────────────────────────────────────
-    socket.on("message:read", ({ chatId, messageIds }) => {
-      const messages = useMessageStore.getState().messages[chatId] ?? [];
-      messageIds.forEach((msgId) => {
-        const msg = messages.find((m) => m._id === msgId);
-        if (msg) {
-          updateMessage(chatId, {
-            ...msg,
-            readBy: Array.from(new Set([...msg.readBy])),
-          });
-        }
-      });
+    socket.on("message:read", ({ chatId, userId, messageIds }) => {
+      markRead(chatId, messageIds, userId);
     });
 
     // ── New chat (someone added you) ─────────────────────────────────────
@@ -123,6 +117,8 @@ export default function MainLayout({
     appendMessage,
     updateMessage,
     deleteMessage,
+    markRead,
+    markLastMessageDeleted,
     updateLastMessage,
     moveToTop,
     addChat,

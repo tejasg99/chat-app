@@ -1,0 +1,90 @@
+"use client";
+
+import { useState } from "react";
+import Image from "next/image";
+
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
+
+// Largest size an image takes up in the conversation
+const MAX_WIDTH = 280;
+const MAX_HEIGHT = 288;
+// Box used for older messages saved before image sizes were stored
+const FALLBACK_SIZE = 240;
+
+interface ImageMessageProps {
+  src: string;
+  /** Pixel size from the upload, when known */
+  size?: { width: number; height: number } | null;
+  senderName: string;
+}
+
+/** Scales the image down to fit the bubble while keeping its aspect ratio. */
+export function fitImage(width: number, height: number) {
+  const scale = Math.min(1, MAX_WIDTH / width, MAX_HEIGHT / height);
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+export function ImageMessage({ src, size, senderName }: ImageMessageProps) {
+  const [open, setOpen] = useState(false);
+  const alt = `Image from ${senderName}`;
+  const display = size
+    ? fitImage(size.width, size.height)
+    : { width: FALLBACK_SIZE, height: FALLBACK_SIZE };
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label={`Open image from ${senderName}`}
+        className="relative block overflow-hidden rounded-xl bg-surface-container cursor-zoom-in"
+        style={{ width: display.width, height: display.height }}
+      >
+        {size ? (
+          <Image
+            src={src}
+            alt={alt}
+            width={size.width}
+            height={size.height}
+            sizes={`${display.width}px`}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <Image
+            src={src}
+            alt={alt}
+            fill
+            sizes={`${FALLBACK_SIZE}px`}
+            className="object-cover"
+          />
+        )}
+      </button>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-[95vw] sm:max-w-[95vw] w-auto border-0 bg-transparent p-0 shadow-none">
+          <DialogTitle className="sr-only">{alt}</DialogTitle>
+          <DialogDescription className="sr-only">
+            Full-size image. Press Escape to close.
+          </DialogDescription>
+          <div className="relative h-[85vh] w-[90vw]">
+            <Image
+              src={src}
+              alt={alt}
+              fill
+              sizes="90vw"
+              className="object-contain"
+            />
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
