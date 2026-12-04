@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useCallback, useMemo } from "react";
 import { Loader2 } from "lucide-react";
-import { cn } from "@/lib/utils";
 
 import { useMessageStore } from "@/stores/messageStore";
 import { useMessages } from "@/hooks/useMessages";
@@ -55,11 +54,12 @@ export function MessageList({
   const isNearBottomRef = useRef(true);
 
   // ── Scroll to bottom on initial load ─────────────────────────────────────
+  const hasMessages = messages.length > 0;
   useEffect(() => {
-    if (!isLoading && messages.length > 0) {
+    if (!isLoading && hasMessages) {
       bottomRef.current?.scrollIntoView({ behavior: "instant" });
     }
-  }, [isLoading]);
+  }, [isLoading, hasMessages]);
 
   // ── Auto-scroll on new messages (only if near bottom) ────────────────────
   useEffect(() => {

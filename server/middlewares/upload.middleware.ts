@@ -1,5 +1,6 @@
 import multer from "multer";
 import { ApiError } from "../utils/ApiError.ts";
+import { requireFeature } from "./feature.middleware.ts";
 
 const ALLOWED_MIME_TYPES = ["image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp"];
 
@@ -30,7 +31,7 @@ export const upload = multer({
 // ─── Named presets ────────────────────────────────────────────────────────────
 
 // For chat image messages
-export const uploadChatImage = upload.single("image");
+export const uploadChatImage = [requireFeature("uploads"), upload.single("image")];
 
 // For avatar uploads
-export const uploadAvatar = upload.single("avatar");
+export const uploadAvatar = [requireFeature("uploads"), upload.single("avatar")];

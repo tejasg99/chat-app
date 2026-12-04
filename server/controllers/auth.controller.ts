@@ -163,7 +163,6 @@ export const logout = asyncHandler(async (req: Request, res: Response) => {
 
 // ─── Google Callback ──────────────────────────────────────────────────────────
 export const googleCallback = asyncHandler(async (req: Request, res: Response) => {
-  const user = req.user as unknown as { _id: string } | undefined;
   const info = req.authInfo as unknown as
     | { tokens?: { accessToken: string; refreshToken: string } }
     | undefined;

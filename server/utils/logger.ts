@@ -1,10 +1,13 @@
 import pino from "pino";
 import { env } from "../config/env.ts";
 
+const isProd = env.nodeEnv === "production";
+const isTest = env.nodeEnv === "test";
+
 export const logger = pino({
-  level: env.nodeEnv === "production" ? "info" : "debug",
+  level: process.env.LOG_LEVEL ?? (isTest ? "silent" : isProd ? "info" : "debug"),
   transport:
-    env.nodeEnv !== "production"
+    !isProd && !isTest
       ? {
           target: "pino-pretty",
           options: {

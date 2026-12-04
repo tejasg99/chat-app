@@ -12,7 +12,6 @@ import {
 import { useRouter } from "next/navigation";
 import { format } from "date-fns";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
 
 import { IChat, IUser } from "@/types";
 import { useAuthStore } from "@/stores/authStore";

@@ -1,0 +1,29 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "client",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "client", "run", "dev"],
+      "port": 3000
+    },
+    {
+      "name": "server-local",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "server", "run", "dev"],
+      "port": 5000,
+      "env": {
+        "NODE_ENV": "development",
+        "MONGODB_URI": "mongodb://localhost:27017/chatapp",
+        "REDIS_URL": "redis://localhost:6379",
+        "JWT_ACCESS_SECRET": "local_access_secret",
+        "JWT_REFRESH_SECRET": "local_refresh_secret",
+        "GOOGLE_CLIENT_ID": "",
+        "GOOGLE_CLIENT_SECRET": "",
+        "CLOUDINARY_CLOUD_NAME": "",
+        "CLOUDINARY_API_KEY": "",
+        "CLOUDINARY_API_SECRET": ""
+      }
+    }
+  ]
+}

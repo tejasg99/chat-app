@@ -2,7 +2,6 @@
 
 import { useState, useRef, useCallback } from "react";
 import { Send, ImageIcon } from "lucide-react";
-import { cn } from "@/lib/utils";
 import { IMessage } from "@/types";
 import { getSocket } from "@/lib/socket";
 import { useTyping } from "@/hooks/useTyping";

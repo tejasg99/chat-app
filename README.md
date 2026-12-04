@@ -53,22 +53,25 @@ A production-ready real-time chat application built with an emphasis on design a
 
 ## Features
 
+> **Status:** work in progress. Items marked ⚠️ don't fully work yet; see [`PROJECT_PLAN.md`](PROJECT_PLAN.md) for the issue list and the milestone that fixes each one.
+
 ### Authentication & Profiles
-- Email/password signup with Google OAuth support.
-- Silent JWT access-token refresh and cookie-based route protection.
-- Edit display names, upload avatars, and view user presence (online status, last seen).
-- Block/unblock users and submit reports.
+- Email/password signup with Google OAuth support (Google is optional and switches off when its keys aren't set).
+- Silent JWT access-token refresh and cookie-based route protection. ⚠️ Sessions drop after 15 minutes and the socket doesn't re-authenticate after token expiry (M2).
+- Edit display names, upload avatars (needs Cloudinary), and view user presence. ⚠️ Avatar upload clears the logged-in user (M1). Presence is wrong with multiple tabs (M3).
+- Block/unblock users and submit reports. ⚠️ Blocking isn't enforced on messaging yet (M4).
 
 ### Real-Time Messaging & Chats
-- Live send/receive using Socket.io for text and images (via REST multipart).
-- Direct messages and multi-member group chats.
-- Real-time chat ordering, unread counts, and optimistic emoji reactions.
-- Reply-to-message functionality and inline preview banners.
-- Read receipts, 2-second debounced typing indicators.
+- Live send/receive using Socket.io for text, and images via REST multipart (needs Cloudinary). ⚠️ Image messages fail to render (M1).
+- Direct messages and multi-member group chats. ⚠️ People added to a new chat don't see it until they reload (M3).
+- Optimistic emoji reactions.
+- Reply-to-message with inline preview banners. ⚠️ Replies received in real time crash the message list (M1).
+- 2-second debounced typing indicators.
 - Infinite scroll with preserved cursor positions.
+- ⚠️ **Not working yet:** real-time ordering of chats other than the open one, server-side unread counts, read receipts / "seen" UI (M3).
 
 ### UI / UX Polish
-- Premium "Architectural Whisper" design (no borders, backdrop blurs, dark/light modes).
+- Dark/light modes. (A full UI redesign is planned in M6.)
 - Skeleton loaders and contextual empty states.
 - Error boundaries and custom 404 pages.
 - Responsive layout bridging mobile single-column and desktop sidebar interfaces.
@@ -182,50 +185,43 @@ Chat2vent/
 ## Getting Started
 
 ### Prerequisites
-- Node.js 20+
-- MongoDB instance
-- Redis instance (Upstash)
-- Cloudinary account
+- Node.js 22+ (CI uses 24)
+- Docker (for local MongoDB and Redis)
+- Optional: a Google OAuth client and a Cloudinary account. Without them, Google sign-in and image uploads are switched off and everything else works.
 
-### 1. Clone & Setup
+### 1. Start MongoDB and Redis
 ```bash
-# Install frontend dependencies
-cd client
-npm install
-
-# Install backend dependencies
-cd server
-npm install
+docker compose up -d
 ```
+This starts MongoDB on `localhost:27017` and Redis on `localhost:6379` (`docker compose down` stops them, `down -v` also wipes the data).
 
-### 2. Environment Variables
-Create `.env` in the `server` directory:
-```env
-PORT=5000
-MONGO_URI=mongodb://localhost:27017/chatapp
-JWT_ACCESS_SECRET=your_access_secret
-JWT_REFRESH_SECRET=your_refresh_secret
-GOOGLE_CLIENT_ID=your_google_client_id
-GOOGLE_CLIENT_SECRET=your_google_client_secret
-CLIENT_URL=http://localhost:3000
-REDIS_URL=rediss://your-upstash-url:6380
-CLOUDINARY_CLOUD_NAME=your_cloud_name
-CLOUDINARY_API_KEY=your_api_key
-CLOUDINARY_API_SECRET=your_api_secret
-```
-
-### 3. Run Development Servers
-**Backend:**
+### 2. Configure and install
 ```bash
 cd server
-npm run dev
-```
-Backend runs at `http://localhost:5000`.
+cp .env.example .env      # defaults point at the docker services
+npm install
 
-**Frontend:**
+cd ../client
+cp .env.example .env.local
+npm install
+```
+Only `MONGODB_URI`, `REDIS_URL` and the two JWT secrets are required. Set the `GOOGLE_*` or `CLOUDINARY_*` values in `server/.env` to switch those features on. `GET /health` reports which optional features are active.
+
+### 3. Run the dev servers
 ```bash
-cd client
-npm run dev
+cd server && npm run dev   # http://localhost:5000
+cd client && npm run dev   # http://localhost:3000
 ```
 
-Navigate to `http://localhost:3000` to start chatting!
+---
+
+## Testing
+
+| Command | Where | What |
+|---|---|---|
+| `npm test` | `server/` | Vitest + supertest + Socket.io client. Mongo comes from `mongodb-memory-server` (downloaded on first run), Redis is `ioredis-mock`. Set `TEST_MONGODB_URI=mongodb://localhost:27017` to use the docker Mongo instead. |
+| `npm test` | `client/` | Vitest + React Testing Library + MSW (jsdom). |
+| `npm run test:e2e` | `client/` | Playwright. Starts `next dev` itself. Run `npx playwright install chromium` once first. |
+| `npm run lint` / `npm run typecheck` | both | ESLint and `tsc --noEmit`. |
+
+CI (`.github/workflows/ci.yml`) runs lint → typecheck → tests on both apps, then builds the client.

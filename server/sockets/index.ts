@@ -1,6 +1,7 @@
 import { Server } from "socket.io";
 import { createAdapter } from "@socket.io/redis-adapter";
 import type { Server as HttpServer } from "http";
+import type { Redis } from "ioredis";
 import { env } from "../config/env.ts";
 import { logger } from "../utils/logger.ts";
 import { verifyAccessToken } from "../utils/token.ts";
@@ -17,9 +18,28 @@ import type {
   SocketData,
 } from "../types/index.ts";
 
+export type IoServer = Server<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  InterServerEvents,
+  SocketData
+>;
+
+export interface InitSocketOptions {
+  /** Use the Redis pub/sub adapter (multi-node). Tests turn this off for the in-memory adapter. */
+  redisAdapter?: boolean;
+}
+
+export interface SocketServer {
+  io: IoServer;
+  /** Closes Socket.io and the adapter's Redis clients. */
+  close: () => Promise<void>;
+}
+
 export const initSocket = async (
   httpServer: HttpServer,
-): Promise<Server<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>> => {
+  { redisAdapter = true }: InitSocketOptions = {},
+): Promise<SocketServer> => {
   // Build allowed origins list from CLIENT_URL + optional MOBILE_ORIGINS
   const allowedOrigins: string[] = [env.clientUrl];
   if (env.mobileOrigins) {
@@ -45,13 +65,16 @@ export const initSocket = async (
   // ─── Redis Pub/Sub Adapter ──────────────────────────────────────────────────
   // Two separate clients are required — one for publishing, one for subscribing.
   // This allows Socket.io to broadcast events across multiple server instances.
-  const pubClient = createRedisClient();
-  const subClient = createRedisClient();
+  const adapterClients: Redis[] = [];
+  if (redisAdapter) {
+    const pubClient = createRedisClient();
+    const subClient = createRedisClient();
+    await Promise.all([pubClient.connect(), subClient.connect()]);
+    adapterClients.push(pubClient, subClient);
 
-  await Promise.all([pubClient.connect(), subClient.connect()]);
-
-  io.adapter(createAdapter(pubClient, subClient));
-  logger.info("Socket.io Redis adapter initialized");
+    io.adapter(createAdapter(pubClient, subClient));
+    logger.info("Socket.io Redis adapter initialized");
+  }
 
   // ─── Share io with reaction controller for REST-triggered broadcasts ────────
   setIoInstance(io);
@@ -96,5 +119,10 @@ export const initSocket = async (
     registerSocketHandlers(io, socket);
   });
 
-  return io;
+  const close = async (): Promise<void> => {
+    await io.close();
+    await Promise.all(adapterClients.map((c) => c.quit().catch(() => undefined)));
+  };
+
+  return { io, close };
 };
