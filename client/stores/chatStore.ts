@@ -12,6 +12,8 @@ interface ChatState {
   updateLastMessage: (chatId: string, message: IMessage) => void;
   moveToTop: (chatId: string) => void;
   updateChatAvatar: (chatId: string, avatar: string) => void;
+  /** Turns the chat's last-message preview into a tombstone if it was deleted */
+  markLastMessageDeleted: (chatId: string, messageId: string) => void;
 }
 
 export const useChatStore = create<ChatState>()((set) => ({
@@ -49,6 +51,21 @@ export const useChatStore = create<ChatState>()((set) => ({
       const reordered = [...state.chats];
       const [chat] = reordered.splice(idx, 1);
       return { chats: [chat, ...reordered] };
+    }),
+
+  markLastMessageDeleted: (chatId, messageId) =>
+    set((state) => {
+      const tombstone = (chat: IChat): IChat =>
+        chat._id === chatId && chat.lastMessage?._id === messageId
+          ? {
+              ...chat,
+              lastMessage: { ...chat.lastMessage, isDeleted: true, content: "" },
+            }
+          : chat;
+      return {
+        chats: state.chats.map(tombstone),
+        activeChat: state.activeChat ? tombstone(state.activeChat) : null,
+      };
     }),
 
   updateChatAvatar: (chatId, avatar) =>

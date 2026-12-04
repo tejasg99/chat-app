@@ -8,7 +8,6 @@ import { toast } from "sonner";
 import api from "@/lib/axios";
 import { ApiResponse, IChat } from "@/types";
 import { useChatStore } from "@/stores/chatStore";
-import { ChatList } from "@/components/chat/ChatList";
 import { ChatWindow } from "@/components/chat/ChatWindow";
 import { ChatWindowSkeleton } from "@/components/skeletons/ChatWindowSkeleton";
 import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
@@ -52,25 +51,12 @@ export default function ChatPage() {
 
   if (error && !data) return notFound();
 
+  // The chat list and page shell come from chats/layout.tsx
   return (
-    <div className="flex h-full w-full">
-      {/* Sidebar — hidden on mobile when chat open */}
-      <div className="hidden md:block shrink-0">
-        <ErrorBoundary>
-          <ChatList />
-        </ErrorBoundary>
-      </div>
-
-      {/* Chat area */}
-      <main className="flex-1 min-w-0">
-        <ErrorBoundary>
-          {isLoading || !data ? (
-            <ChatWindowSkeleton />
-          ) : (
-            <ChatWindow chat={data} />
-          )}
-        </ErrorBoundary>
-      </main>
+    <div className="h-full w-full min-w-0">
+      <ErrorBoundary>
+        {isLoading || !data ? <ChatWindowSkeleton /> : <ChatWindow chat={data} />}
+      </ErrorBoundary>
     </div>
   );
 }

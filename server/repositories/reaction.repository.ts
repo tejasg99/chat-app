@@ -30,7 +30,7 @@ export const toggleReaction = async (
           reactions: { emoji, reactedBy: { $size: 1, $all: [userId] } },
         },
       },
-      { new: true },
+      { returnDocument: "after" },
     )
       .lean<IMessage>()
       .exec();
@@ -45,7 +45,7 @@ export const toggleReaction = async (
       updated = await Message.findOneAndUpdate(
         { _id: messageId, "reactions.emoji": emoji },
         { $pull: { "reactions.$.reactedBy": userId } },
-        { new: true },
+        { returnDocument: "after" },
       )
         .lean<IMessage>()
         .exec();
@@ -55,7 +55,7 @@ export const toggleReaction = async (
     updated = await Message.findOneAndUpdate(
       { _id: messageId, "reactions.emoji": emoji },
       { $addToSet: { "reactions.$.reactedBy": userId } },
-      { new: true },
+      { returnDocument: "after" },
     )
       .lean<IMessage>()
       .exec();
@@ -68,7 +68,7 @@ export const toggleReaction = async (
           reactions: { emoji, reactedBy: [userId] },
         },
       },
-      { new: true },
+      { returnDocument: "after" },
     )
       .lean<IMessage>()
       .exec();

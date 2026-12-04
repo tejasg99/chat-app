@@ -117,7 +117,11 @@ export const googleAuthService = async (profile: {
     // Link Google to existing account
     await findUserById(user._id.toString());
     user = (await import("../models/user.model.ts").then(({ User }) =>
-      User.findByIdAndUpdate(user!._id, { googleId: profile.googleId }, { new: true }),
+      User.findByIdAndUpdate(
+        user!._id,
+        { googleId: profile.googleId },
+        { returnDocument: "after" },
+      ),
     )) as IUser;
   }
 

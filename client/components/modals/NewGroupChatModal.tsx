@@ -8,7 +8,7 @@ import { Search, Loader2, X, Users } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 
 import api from "@/lib/axios";
-import { ApiResponse, IChat, IUser } from "@/types";
+import { ApiResponse, IChat, IUserWithEmail } from "@/types";
 import { useChatStore } from "@/stores/chatStore";
 import { useAuthStore } from "@/stores/authStore";
 import { getSocket } from "@/lib/socket";
@@ -39,7 +39,7 @@ export function NewGroupChatModal({
 
   const [groupName, setGroupName] = useState("");
   const [search, setSearch] = useState("");
-  const [selectedUsers, setSelectedUsers] = useState<IUser[]>([]);
+  const [selectedUsers, setSelectedUsers] = useState<IUserWithEmail[]>([]);
   const [creating, setCreating] = useState(false);
   const [debouncedSearch] = useDebounce(search, 350);
 
@@ -48,7 +48,7 @@ export function NewGroupChatModal({
     queryKey: ["user-search-group", debouncedSearch],
     queryFn: async () => {
       if (!debouncedSearch.trim()) return [];
-      const { data } = await api.get<ApiResponse<IUser[]>>(
+      const { data } = await api.get<ApiResponse<IUserWithEmail[]>>(
         `/users/search?q=${encodeURIComponent(debouncedSearch)}`,
       );
       return data.data ?? [];
@@ -63,7 +63,7 @@ export function NewGroupChatModal({
       !currentUser?.blockedUsers?.includes(u._id),
   );
 
-  function toggleUser(user: IUser) {
+  function toggleUser(user: IUserWithEmail) {
     setSelectedUsers((prev) =>
       prev.some((u) => u._id === user._id)
         ? prev.filter((u) => u._id !== user._id)

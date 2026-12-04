@@ -20,7 +20,10 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
   const accessToken = useAuthStore((s) => s.accessToken);
 
   useEffect(() => {
-    if (!accessToken) {
+    // Read the live store, not this render's value: during hydration zustand
+    // returns its initial state (no token) to match the server HTML, which
+    // used to bounce every reload of a chat URL to /login and back to /chats.
+    if (!useAuthStore.getState().accessToken) {
       router.replace("/login");
     }
   }, [accessToken, router]);

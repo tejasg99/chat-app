@@ -45,6 +45,11 @@ const messageSchema = new Schema<IMessage>(
       ref: "Message",
       default: null,
     },
+    // Pixel size of image messages so the client can reserve space before load
+    image: {
+      type: new Schema({ width: Number, height: Number }, { _id: false }),
+      default: undefined,
+    },
     reactions: {
       type: [reactionSchema],
       default: [],

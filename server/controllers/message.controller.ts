@@ -11,6 +11,7 @@ import { sendMessageSchema, messagePaginationSchema } from "../validations/chat.
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
 import { ApiError } from "../utils/ApiError.ts";
+import { toMessageDTO } from "../utils/serializers.ts";
 import type { ServerToClientEvents } from "../types/index.ts";
 
 // ─── io injection ─────────────────────────────────────────────────────────────
@@ -59,7 +60,11 @@ export const sendMessage = asyncHandler(async (req: Request, res: Response) => {
     replyTo: parsed.data.replyTo,
   });
 
-  res.status(201).json(createApiResponse(201, "Message sent", message));
+  const dto = toMessageDTO(message);
+  // REST-sent messages reach live clients the same way socket-sent ones do
+  ioInstance?.to(dto.chat).emit("message:new", dto);
+
+  res.status(201).json(createApiResponse(201, "Message sent", dto));
 });
 
 // ─── POST /api/chats/:chatId/messages/image ───────────────────────────────────
@@ -76,21 +81,25 @@ export const sendImageMessage = asyncHandler(async (req: Request, res: Response)
   const uploadResult = await uploadImageService(req.file.buffer, "chat-app/messages");
 
   // Then create the message with the CDN URL as content
+  const replyTo =
+    typeof req.body?.replyTo === "string" && req.body.replyTo ? req.body.replyTo : undefined;
   const message = await sendMessageService({
     chatId: req.params.chatId as string,
     senderId: req.user!._id.toString(),
     content: uploadResult.url,
     type: "image",
-    replyTo: req.body.replyTo,
+    replyTo,
+    ...(uploadResult.width &&
+      uploadResult.height && { image: { width: uploadResult.width, height: uploadResult.height } }),
   });
+
+  const dto = toMessageDTO(message);
 
   // Broadcast to the chat room so real-time clients receive the image message
   // without needing a separate socket emit from the client side
-  if (ioInstance) {
-    ioInstance.to(req.params.chatId).emit("message:new", message);
-  }
+  ioInstance?.to(dto.chat).emit("message:new", dto);
 
-  res.status(201).json(createApiResponse(201, "Image message sent", message));
+  res.status(201).json(createApiResponse(201, "Image message sent", dto));
 });
 
 // ─── DELETE /api/messages/:messageId — Soft delete a message ─────────────────
@@ -99,12 +108,22 @@ export const deleteMessage = asyncHandler(async (req: Request, res: Response) =>
     req.params.messageId as string,
     req.user!._id.toString(),
   );
+  const dto = toMessageDTO(message);
 
-  res.status(200).json(createApiResponse(200, "Message deleted", message));
+  ioInstance?.to(dto.chat).emit("message:deleted", { messageId: dto._id, chatId: dto.chat });
+
+  res.status(200).json(createApiResponse(200, "Message deleted", dto));
 });
 
 // ─── PATCH /api/chats/:chatId/messages/read — Mark all as read ───────────────
 export const markAsRead = asyncHandler(async (req: Request, res: Response) => {
-  await markAsReadService(req.params.chatId as string, req.user!._id.toString());
-  res.status(200).json(createApiResponse(200, "Messages marked as read"));
+  const chatId = req.params.chatId as string;
+  const userId = req.user!._id.toString();
+  const messageIds = await markAsReadService(chatId, userId);
+
+  if (messageIds.length > 0) {
+    ioInstance?.to(chatId).emit("message:read", { chatId, userId, messageIds, readAt: new Date() });
+  }
+
+  res.status(200).json(createApiResponse(200, "Messages marked as read", { messageIds }));
 });

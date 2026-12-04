@@ -111,6 +111,8 @@ export interface IMessage extends Document {
   content: string;
   type: MessageType;
   replyTo?: Types.ObjectId;
+  /** Pixel size of an image message, from the upload provider */
+  image?: { width: number; height: number };
   reactions: IReaction[];
   readBy: Types.ObjectId[];
   isDeleted: boolean;
@@ -138,6 +140,7 @@ export interface SendMessageInput {
   content: string;
   type?: MessageType;
   replyTo?: string;
+  image?: { width: number; height: number };
 }
 
 export interface GetMessagesInput {
@@ -148,10 +151,75 @@ export interface GetMessagesInput {
 }
 
 export interface PaginatedMessages {
-  messages: IMessage[];
+  messages: MessageDTO[];
   nextCursor: string | null; // Pass this back on the next request
   hasMore: boolean;
   total: number;
+}
+
+// ─── DTOs (what the API and sockets send) ─────────────────────────────────────
+// Built by utils/serializers.ts. Ids are strings and dates are ISO strings.
+
+export interface UserSummaryDTO {
+  _id: string;
+  name: string;
+  avatar: string;
+}
+
+export interface PublicUserDTO extends UserSummaryDTO {
+  isOnline: boolean;
+  lastSeen: string;
+  email?: string;
+}
+
+export interface SelfUserDTO extends PublicUserDTO {
+  email: string;
+  role: UserRole;
+  blockedUsers: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReactionDTO {
+  emoji: string;
+  reactedBy: string[];
+}
+
+export interface ReplyToDTO {
+  _id: string;
+  content: string;
+  type: MessageType;
+  isDeleted: boolean;
+  sender: { _id: string; name: string };
+}
+
+export interface MessageDTO {
+  _id: string;
+  chat: string;
+  sender: UserSummaryDTO;
+  content: string;
+  type: MessageType;
+  image: { width: number; height: number } | null;
+  replyTo: ReplyToDTO | null;
+  reactions: ReactionDTO[];
+  readBy: string[];
+  isDeleted: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatDTO {
+  _id: string;
+  type: ChatType;
+  name?: string;
+  avatar: string;
+  members: PublicUserDTO[];
+  admins: string[];
+  lastMessage: MessageDTO | null;
+  createdBy: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 // ─── Reaction ─────────────────────────────────────────────────────────────────
@@ -214,11 +282,15 @@ export interface ReadReceiptPayload {
 }
 
 export interface ServerToClientEvents {
-  "message:new": (message: IMessage) => void;
+  "message:new": (message: MessageDTO) => void;
   "message:deleted": (data: { messageId: string; chatId: string }) => void;
-  "message:reaction": (data: { messageId: string; chatId: string; reactions: IReaction[] }) => void;
+  "message:reaction": (data: {
+    messageId: string;
+    chatId: string;
+    reactions: ReactionDTO[];
+  }) => void;
   "message:read": (data: ReadReceiptPayload) => void;
-  "chat:new": (chat: IChat) => void;
+  "chat:new": (chat: ChatDTO) => void;
   "user:online": (data: { userId: string }) => void;
   "user:offline": (data: { userId: string; lastSeen: Date }) => void;
   "typing:start": (data: { chatId: string; userId: string; name: string }) => void;
@@ -238,7 +310,8 @@ export interface ClientToServerEvents {
   "message:react": (data: { messageId: string; chatId: string; emoji: string }) => void;
   "typing:start": (data: { chatId: string }) => void;
   "typing:stop": (data: { chatId: string }) => void;
-  "chat:join": (chatId: string) => void;
+  /** Optional ack reports whether the join succeeded */
+  "chat:join": (chatId: string, ack?: (res: { ok: boolean }) => void) => void;
   "chat:leave": (chatId: string) => void;
 }
 

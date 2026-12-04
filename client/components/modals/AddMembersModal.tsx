@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { Search, Loader2, UserPlus, X } from "lucide-react";
 
 import api from "@/lib/axios";
-import { ApiResponse, IChat, IUser } from "@/types";
+import { ApiResponse, IChat, IUserWithEmail } from "@/types";
 import { useChatStore } from "@/stores/chatStore";
 import { useAuthStore } from "@/stores/authStore";
 import { UserAvatar } from "@/components/user/UserAvatar";
@@ -37,7 +37,7 @@ export function AddMembersModal({
   const queryClient = useQueryClient();
 
   const [search, setSearch] = useState("");
-  const [selectedUsers, setSelectedUsers] = useState<IUser[]>([]);
+  const [selectedUsers, setSelectedUsers] = useState<IUserWithEmail[]>([]);
   const [adding, setAdding] = useState(false);
   const [debouncedSearch] = useDebounce(search, 350);
 
@@ -48,7 +48,7 @@ export function AddMembersModal({
     queryKey: ["user-search-add-members", debouncedSearch],
     queryFn: async () => {
       if (!debouncedSearch.trim()) return [];
-      const { data } = await api.get<ApiResponse<IUser[]>>(
+      const { data } = await api.get<ApiResponse<IUserWithEmail[]>>(
         `/users/search?q=${encodeURIComponent(debouncedSearch)}`,
       );
       return data.data ?? [];
@@ -65,7 +65,7 @@ export function AddMembersModal({
       !currentUser?.blockedUsers?.includes(u._id),
   );
 
-  function toggleUser(user: IUser) {
+  function toggleUser(user: IUserWithEmail) {
     setSelectedUsers((prev) =>
       prev.some((u) => u._id === user._id)
         ? prev.filter((u) => u._id !== user._id)
@@ -80,7 +80,7 @@ export function AddMembersModal({
     try {
       const { data } = await api.post<ApiResponse<IChat>>(
         `/chats/${chat._id}/members`,
-        { memberIds: selectedUsers.map((u) => u._id) },
+        { members: selectedUsers.map((u) => u._id) },
       );
       if (!data.data) throw new Error(data.message);
 

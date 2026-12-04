@@ -10,6 +10,7 @@ import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
 import { ApiError } from "../utils/ApiError.ts";
 import { env } from "../config/env.ts";
+import { toSelfUser } from "../utils/serializers.ts";
 import type { ServerToClientEvents } from "../types/index.ts";
 import type { Server } from "socket.io";
 
@@ -54,12 +55,7 @@ export const signup = asyncHandler(async (req: Request, res: Response) => {
     });
 
   const responseData: Record<string, unknown> = {
-    user: {
-      id: user._id,
-      name: user.name,
-      email: user.email,
-      avatar: user.avatar,
-    },
+    user: toSelfUser(user),
     accessToken: tokens.accessToken,
   };
 
@@ -92,12 +88,7 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
     });
 
   const responseData: Record<string, unknown> = {
-    user: {
-      id: user._id,
-      name: user.name,
-      email: user.email,
-      avatar: user.avatar,
-    },
+    user: toSelfUser(user),
     accessToken: tokens.accessToken,
   };
 

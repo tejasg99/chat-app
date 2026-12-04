@@ -49,7 +49,7 @@ export function EditProfileModal({
   open,
   onOpenChange,
 }: EditProfileModalProps) {
-  const { user, setUser } = useAuthStore();
+  const { user, updateUser } = useAuthStore();
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [avatarPreview, setAvatarPreview] = useState<string | undefined>(
     undefined,
@@ -81,7 +81,7 @@ export function EditProfileModal({
         name: values.name.trim(),
       });
       if (!data.data) throw new Error(data.message);
-      setUser(data.data);
+      updateUser(data.data);
       toast.success("Profile updated!");
       onOpenChange(false);
     } catch (err: unknown) {
@@ -116,7 +116,8 @@ export function EditProfileModal({
       );
       if (!data.data) throw new Error(data.message);
 
-      setUser(data.data);
+      // Merge rather than replace, so a partial response can never wipe the user
+      updateUser({ avatar: data.data.avatar });
       setAvatarPreview(data.data.avatar);
       toast.success("Avatar updated!");
     } catch (err: unknown) {

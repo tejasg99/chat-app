@@ -2,17 +2,30 @@
 
 export type UserRole = "user" | "admin";
 
-export interface IUser {
+// Shapes match the server's DTO serializers (server/utils/serializers.ts).
+
+/** What you can see about another user (chat members, message senders). */
+export interface IPublicUser {
   _id: string;
   name: string;
-  email: string;
-  password?: string;
   avatar?: string;
-  role: UserRole;
   isOnline: boolean;
   lastSeen: string;
-  googleId?: string;
-  isBlocked: boolean;
+}
+
+/** A user from search results or a profile lookup (includes email). */
+export interface IUserWithEmail extends IPublicUser {
+  email: string;
+}
+
+/** Another user's profile, as shown in the profile panel. */
+export interface IUserProfile extends IUserWithEmail {
+  createdAt: string;
+}
+
+/** The signed-in user's own profile. */
+export interface IUser extends IUserWithEmail {
+  role: UserRole;
   blockedUsers: string[];
   createdAt: string;
   updatedAt: string;
@@ -34,9 +47,9 @@ export interface IChat {
   type: ChatType;
   name?: string;
   avatar?: string;
-  members: IUser[]; // always populated from backend
+  members: IPublicUser[];
   admins: string[];
-  lastMessage?: IMessage; // always populated from backend
+  lastMessage: IMessage | null;
   createdBy: string;
   isActive: boolean;
   createdAt: string;
@@ -52,13 +65,25 @@ export interface IReaction {
   reactedBy: string[];
 }
 
+export interface IReplyTo {
+  _id: string;
+  /** Empty when the replied-to message was deleted */
+  content: string;
+  type: MessageType;
+  isDeleted: boolean;
+  sender: { _id: string; name: string };
+}
+
 export interface IMessage {
   _id: string;
   chat: string;
-  sender: Pick<IUser, "_id" | "name" | "avatar">;
+  sender: Pick<IPublicUser, "_id" | "name" | "avatar">;
+  /** Text, or the image URL for image messages. Empty for deleted messages. */
   content: string;
   type: MessageType;
-  replyTo?: Pick<IMessage, "_id" | "content" | "sender" | "type" | "isDeleted">;
+  /** Pixel size of image messages (missing on older messages) */
+  image?: { width: number; height: number } | null;
+  replyTo?: IReplyTo | null;
   reactions: IReaction[];
   readBy: string[];
   isDeleted: boolean;
@@ -155,6 +180,6 @@ export interface ClientToServerEvents {
   }) => void;
   "typing:start": (data: { chatId: string }) => void;
   "typing:stop": (data: { chatId: string }) => void;
-  "chat:join": (chatId: string) => void;
+  "chat:join": (chatId: string, ack?: (res: { ok: boolean }) => void) => void;
   "chat:leave": (chatId: string) => void;
 }

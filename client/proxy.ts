@@ -12,10 +12,19 @@ export function proxy(request: NextRequest) {
   // Check for access token cookie (set by backend)
   const accessToken = request.cookies.get("accessToken")?.value;
 
+  // "/" has no page of its own: send people straight to where they belong.
+  // (Redirecting from a page under the client-side (main) layout crashes the
+  // router, so this happens here before anything renders.)
+  if (pathname === "/") {
+    return NextResponse.redirect(
+      new URL(accessToken ? "/chats" : "/login", request.url),
+    );
+  }
+
   const isAuthRoute = AUTH_ROUTES.some((route) => pathname.startsWith(route));
-  const isProtectedRoute =
-    PROTECTED_ROUTES.some((route) => pathname.startsWith(route)) ||
-    pathname === "/";
+  const isProtectedRoute = PROTECTED_ROUTES.some((route) =>
+    pathname.startsWith(route),
+  );
 
   // Already logged in → redirect away from auth pages
   if (isAuthRoute && accessToken) {

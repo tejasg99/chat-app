@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { Search, Loader2 } from "lucide-react";
 
 import api from "@/lib/axios";
-import { ApiResponse, IChat, IUser } from "@/types";
+import { ApiResponse, IChat, IUserWithEmail } from "@/types";
 import { useChatStore } from "@/stores/chatStore";
 import { useAuthStore } from "@/stores/authStore";
 import { getSocket } from "@/lib/socket";
@@ -45,7 +45,7 @@ export function NewDirectChatModal({
     queryKey: ["user-search", debouncedSearch],
     queryFn: async () => {
       if (!debouncedSearch.trim()) return [];
-      const { data } = await api.get<ApiResponse<IUser[]>>(
+      const { data } = await api.get<ApiResponse<IUserWithEmail[]>>(
         `/users/search?q=${encodeURIComponent(debouncedSearch)}`,
       );
       return data.data ?? [];
@@ -61,7 +61,7 @@ export function NewDirectChatModal({
 
   // ── Create or open direct chat ────────────────────────────────────────────
   const handleSelectUser = useCallback(
-    async (targetUser: IUser) => {
+    async (targetUser: IUserWithEmail) => {
       setCreating(targetUser._id);
       try {
         const { data } = await api.post<ApiResponse<IChat>>("/chats/direct", {

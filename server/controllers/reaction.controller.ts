@@ -3,6 +3,7 @@ import { toggleReactionService } from "../services/reaction.service.ts";
 import { reactionSchema } from "../validations/chat.validation.ts";
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
+import { toReactionDTOs } from "../utils/serializers.ts";
 import type { ServerToClientEvents } from "../types/index.ts";
 import type { Server } from "socket.io";
 
@@ -25,14 +26,16 @@ export const toggleReaction = asyncHandler(async (req: Request, res: Response) =
     emoji: parsed.data.emoji,
   });
 
+  const reactionDTOs = toReactionDTOs(reactions);
+
   // Broadcast the updated reactions to all members of the chat room
   if (ioInstance) {
     ioInstance.to(message.chat.toString()).emit("message:reaction", {
       messageId: message._id.toString(),
       chatId: message.chat.toString(),
-      reactions,
+      reactions: reactionDTOs,
     });
   }
 
-  res.status(200).json(createApiResponse(200, "Reaction updated", { reactions }));
+  res.status(200).json(createApiResponse(200, "Reaction updated", { reactions: reactionDTOs }));
 });

@@ -1,3 +1,4 @@
+import { Types } from "mongoose";
 import { ApiError } from "../utils/ApiError.ts";
 import {
   createMessage,
@@ -8,6 +9,7 @@ import {
   markMessagesAsRead,
 } from "../repositories/message.repository.ts";
 import { isChatMember, updateChatLastMessage } from "../repositories/chat.repository.ts";
+import { toMessageDTO } from "../utils/serializers.ts";
 import type {
   IMessage,
   SendMessageInput,
@@ -18,7 +20,7 @@ import type {
 // ─── Send a message ───────────────────────────────────────────────────────────
 
 export const sendMessageService = async (input: SendMessageInput): Promise<IMessage> => {
-  const { chatId, senderId, content, type = "text", replyTo } = input;
+  const { chatId, senderId, content, type = "text", replyTo, image } = input;
 
   const isMember = await isChatMember(chatId, senderId);
   if (!isMember) {
@@ -26,6 +28,7 @@ export const sendMessageService = async (input: SendMessageInput): Promise<IMess
   }
 
   if (replyTo) {
+    if (!Types.ObjectId.isValid(replyTo)) throw new ApiError(400, "Invalid reply target");
     const parent = await findMessageById(replyTo);
     if (!parent || parent.chat.toString() !== chatId) {
       throw new ApiError(400, "Invalid reply target");
@@ -38,6 +41,7 @@ export const sendMessageService = async (input: SendMessageInput): Promise<IMess
     content,
     type,
     ...(replyTo && { replyTo: replyTo as unknown as never }),
+    ...(type === "image" && image && { image }),
     readBy: [senderId as unknown as never],
   });
 
@@ -73,7 +77,7 @@ export const getMessagesService = async (input: GetMessagesInput): Promise<Pagin
   const total = !cursor ? await countMessagesByChat(chatId) : 0;
 
   return {
-    messages: trimmed,
+    messages: trimmed.map(toMessageDTO),
     nextCursor,
     hasMore,
     total,
@@ -86,6 +90,7 @@ export const deleteMessageService = async (
   messageId: string,
   userId: string,
 ): Promise<IMessage> => {
+  if (!Types.ObjectId.isValid(messageId)) throw new ApiError(404, "Message not found");
   const message = await findMessageById(messageId);
   if (!message) throw new ApiError(404, "Message not found");
 
@@ -98,14 +103,17 @@ export const deleteMessageService = async (
   }
 
   const deleted = await softDeleteMessage(messageId, userId);
-  return deleted!;
+  // Lost a race with another delete of the same message
+  if (!deleted) throw new ApiError(400, "Message is already deleted");
+  return deleted;
 };
 
 // ─── Mark messages as read ────────────────────────────────────────────────────
+// Returns the ids of the messages that were newly marked read.
 
-export const markAsReadService = async (chatId: string, userId: string): Promise<void> => {
+export const markAsReadService = async (chatId: string, userId: string): Promise<string[]> => {
   const isMember = await isChatMember(chatId, userId);
   if (!isMember) throw new ApiError(403, "You are not a member of this chat");
 
-  await markMessagesAsRead(chatId, userId);
+  return markMessagesAsRead(chatId, userId);
 };

@@ -11,6 +11,7 @@ import { z } from "zod";
 
 import { signupSchema } from "@/validations";
 import api from "@/lib/axios";
+import { GOOGLE_AUTH_URL } from "@/lib/config";
 import { useAuthStore } from "@/stores/authStore";
 import { ApiResponse, IUser } from "@/types";
 
@@ -64,15 +65,8 @@ export function SignupForm() {
       if (!data.data) throw new Error(data.message);
 
       setAccessToken(data.data.accessToken);
-      // The signup endpoint returns `id` instead of `_id` — normalise
-      // so the rest of the app (chat list filtering, etc.) works correctly.
-      const rawUser = data.data.user as IUser & { id?: string };
-      const normalizedUser: IUser = {
-        ...rawUser,
-        _id: rawUser._id ?? rawUser.id ?? "",
-      };
-      setUser(normalizedUser);
-      toast.success(`Account created! Welcome, ${normalizedUser.name}!`);
+      setUser(data.data.user);
+      toast.success(`Account created! Welcome, ${data.data.user.name}!`);
       router.push("/chats");
     } catch (err: unknown) {
       const message =
@@ -83,7 +77,7 @@ export function SignupForm() {
   }
 
   function handleGoogleLogin() {
-    window.location.href = "http://localhost:5000/api/auth/google";
+    window.location.href = GOOGLE_AUTH_URL;
   }
 
   return (

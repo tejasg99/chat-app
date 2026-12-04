@@ -8,7 +8,7 @@ export const updateUserById = async (
   id: string,
   update: UpdateProfileInput,
 ): Promise<IUser | null> =>
-  User.findByIdAndUpdate(id, update, { new: true, runValidators: true }).exec();
+  User.findByIdAndUpdate(id, update, { returnDocument: "after", runValidators: true }).exec();
 
 export const setUserOnlineStatus = async (userId: string, isOnline: boolean): Promise<void> => {
   await User.findByIdAndUpdate(userId, {
