@@ -55,11 +55,11 @@ export function SignupForm() {
     try {
 
       // Strip confirmPassword — backend doesn't accept it
-      const { confirmPassword: _, ...payload } = values;
+      const payload = { name: values.name, email: values.email, password: values.password };
 
       const { data } = await api.post<
         ApiResponse<{ user: IUser; accessToken: string }>
-      >("/auth/signup", values);
+      >("/auth/signup", payload);
 
       if (!data.data) throw new Error(data.message);
 

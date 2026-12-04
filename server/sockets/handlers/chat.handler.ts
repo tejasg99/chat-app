@@ -89,7 +89,7 @@ export const registerChatHandlers = (io: IoType, socket: SocketType): void => {
 
       // Fetch the IDs of messages that are now read so the client
       // can update only those specific messages, not the entire list
-      const recentMessages = await findMessagesByChat(chatId, 1, 50);
+      const recentMessages = await findMessagesByChat(chatId, 50);
       const messageIds = recentMessages
         .filter((m) => m.readBy.map((id) => id.toString()).includes(userId))
         .map((m) => m._id.toString());

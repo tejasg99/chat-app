@@ -4,7 +4,7 @@ import { useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useDebounce } from "use-debounce";
 import { toast } from "sonner";
-import { Search, Loader2, MessageCircle } from "lucide-react";
+import { Search, Loader2 } from "lucide-react";
 
 import api from "@/lib/axios";
 import { ApiResponse, IChat, IUser } from "@/types";
@@ -22,7 +22,6 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useQuery } from "@tanstack/react-query";
-import { useChatStore as useChatStoreActions } from "@/stores/chatStore";
 
 interface NewDirectChatModalProps {
   open: boolean;

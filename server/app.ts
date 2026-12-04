@@ -3,7 +3,7 @@ import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import passport from "./config/passport.ts";
-import { env } from "./config/env.ts";
+import { env, features } from "./config/env.ts";
 import { generalRateLimiter } from "./middlewares/rateLimiter.middleware.ts";
 import { errorHandler, notFoundHandler } from "./middlewares/error.middleware.ts";
 import router from "./routes/index.ts";
@@ -47,7 +47,7 @@ app.use("/api", router);
 
 // ─── Health Check ─────────────────────────────────────────────────────────────
 app.get("/health", (_req, res) => {
-  res.status(200).json({ status: "OK", timestamp: new Date().toISOString() });
+  res.status(200).json({ status: "OK", timestamp: new Date().toISOString(), features });
 });
 
 // ─── Error Handling ───────────────────────────────────────────────────────────
