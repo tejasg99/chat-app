@@ -7,11 +7,8 @@ import { useAuthStore } from "@/stores/authStore";
  */
 export function useAuth() {
   const user = useAuthStore((s) => s.user);
-  const accessToken = useAuthStore((s) => s.accessToken);
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const status = useAuthStore((s) => s.status);
   const setUser = useAuthStore((s) => s.setUser);
-  const setAccessToken = useAuthStore((s) => s.setAccessToken);
-  const logout = useAuthStore((s) => s.logout);
 
-  return { user, accessToken, isAuthenticated, setUser, setAccessToken, logout };
+  return { user, status, isAuthenticated: status === "authenticated", setUser };
 }

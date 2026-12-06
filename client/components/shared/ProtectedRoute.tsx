@@ -1,35 +1,39 @@
 "use client";
 
 import { useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { Loader2 } from "lucide-react";
 import { useAuthStore } from "@/stores/authStore";
+import { bootstrapSession } from "@/lib/auth";
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
 }
 
 /**
- * Client-side auth guard — a second layer after middleware.
- * Redirects to /login if no accessToken is in the store.
- * Used inside (main)/layout.tsx as a belt-and-suspenders check
- * after the /users/me call resolves.
+ * Client-side auth gate for the (main) app. proxy.ts already sent visitors
+ * without a session cookie to /login; this restores the in-memory session
+ * with a silent refresh, then renders the app. If the session turns out to
+ * be over, it goes to /login with a full page load so no chat data from the
+ * old session stays in memory.
  */
 export function ProtectedRoute({ children }: ProtectedRouteProps) {
-  const router = useRouter();
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-  const accessToken = useAuthStore((s) => s.accessToken);
+  const status = useAuthStore((s) => s.status);
 
   useEffect(() => {
-    // Read the live store, not this render's value: during hydration zustand
-    // returns its initial state (no token) to match the server HTML, which
-    // used to bounce every reload of a chat URL to /login and back to /chats.
-    if (!useAuthStore.getState().accessToken) {
-      router.replace("/login");
-    }
-  }, [accessToken, router]);
+    if (status === "idle") bootstrapSession();
+    if (status === "unauthenticated") window.location.replace("/login");
+  }, [status]);
 
-  if (!isAuthenticated && !accessToken) {
-    return null;
+  if (status !== "authenticated") {
+    return (
+      <div
+        className="h-screen flex items-center justify-center bg-background"
+        role="status"
+        aria-label="Loading"
+      >
+        <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+      </div>
+    );
   }
 
   return <>{children}</>;

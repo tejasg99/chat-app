@@ -10,7 +10,8 @@ import { createRedisClient } from "../config/redis.ts";
 import { registerSocketHandlers } from "./socket.handler.ts";
 import { setIoInstance } from "../controllers/reaction.controller.ts";
 import { setMessageIoInstance } from "../controllers/message.controller.ts";
-import { setAuthIoInstance } from "../controllers/auth.controller.ts";
+import { setAuthIoInstance, sessionRoom } from "../controllers/auth.controller.ts";
+import { isSessionActive } from "../services/session.service.ts";
 import type {
   ServerToClientEvents,
   ClientToServerEvents,
@@ -82,40 +83,55 @@ export const initSocket = async (
   // Message controller — broadcasts image messages after Cloudinary upload
   setMessageIoInstance(io);
 
-  // Auth controller — broadcasts user:offline on REST logout
+  // Auth controller — disconnects a session's sockets on logout / revocation
   setAuthIoInstance(io);
 
   // ─── JWT Auth Middleware ────────────────────────────────────────────────────
+  // The client sends its in-memory access token in the handshake
+  // (`auth: (cb) => cb({ token })`, re-read on every reconnect).
   io.use(async (socket, next) => {
+    const token: unknown = socket.handshake.auth?.token;
+    if (typeof token !== "string" || !token) {
+      return next(new Error("Authentication token missing"));
+    }
+
+    let payload: ReturnType<typeof verifyAccessToken>;
     try {
-      const token: string | undefined =
-        socket.handshake.auth?.token ??
-        socket.handshake.headers?.cookie
-          ?.split(";")
-          .find((c) => c.trim().startsWith("accessToken="))
-          ?.split("=")[1];
+      payload = verifyAccessToken(token);
+    } catch (err) {
+      // "Token expired" lets the client know a refresh will fix it
+      const expired = (err as Error).name === "TokenExpiredError";
+      return next(new Error(expired ? "Token expired" : "Invalid token"));
+    }
 
-      if (!token) return next(new Error("Authentication token missing"));
-
-      const payload = verifyAccessToken(token);
-      const user = await findUserById(payload.userId);
+    try {
+      const [user, active] = await Promise.all([
+        findUserById(payload.userId),
+        payload.sid ? isSessionActive(payload.sid, payload.userId) : false,
+      ]);
 
       if (!user) return next(new Error("User not found"));
+      if (!active) return next(new Error("Session ended"));
       if (user.isBlocked) return next(new Error("Account is blocked"));
 
       socket.data.userId = user._id.toString();
       socket.data.name = user.name;
       socket.data.email = user.email;
+      socket.data.sessionId = payload.sid;
+      socket.data.tokenExpiresAt = payload.exp * 1000;
 
       next();
-    } catch {
-      next(new Error("Invalid or expired token"));
+    } catch (err) {
+      logger.error({ err }, "Socket auth failed");
+      next(new Error("Authentication failed"));
     }
   });
 
   // ─── Register Handlers ──────────────────────────────────────────────────────
   io.on("connection", (socket) => {
     logger.info(`Socket connected: ${socket.id} | User: ${socket.data.userId}`);
+    // Lets logout / session revocation cut this socket from any node
+    socket.join(sessionRoom(socket.data.sessionId));
     registerSocketHandlers(io, socket);
   });
 

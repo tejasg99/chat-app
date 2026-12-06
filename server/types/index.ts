@@ -17,7 +17,6 @@ export interface IUser extends Document {
   googleId?: string;
   isBlocked: boolean;
   blockedUsers: Types.ObjectId[];
-  refreshToken?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -30,6 +29,10 @@ declare global {
   namespace Express {
     // eslint-disable-next-line @typescript-eslint/no-empty-object-type
     interface User extends IUser {}
+    interface Request {
+      /** Session id from the access token, set by the protect middleware */
+      sessionId?: string;
+    }
   }
 }
 
@@ -38,10 +41,8 @@ declare global {
 export interface JwtAccessPayload {
   userId: string;
   email: string;
-}
-
-export interface JwtRefreshPayload {
-  userId: string;
+  /** Session id: access tokens die with their session */
+  sid: string;
 }
 
 // ─── Express ─────────────────────────────────────────────────────────────────
@@ -68,6 +69,22 @@ export interface LoginInput {
 export interface TokenPair {
   accessToken: string;
   refreshToken: string;
+}
+
+export interface SessionMeta {
+  platform: "web" | "mobile";
+  userAgent: string;
+  ip: string;
+}
+
+export interface SessionDTO {
+  _id: string;
+  platform: "web" | "mobile";
+  userAgent: string;
+  ip: string;
+  createdAt: string;
+  lastUsedAt: string;
+  current: boolean;
 }
 
 // ─── User Update ─────────────────────────────────────────────────────────────
@@ -296,6 +313,8 @@ export interface ServerToClientEvents {
   "typing:start": (data: { chatId: string; userId: string; name: string }) => void;
   "typing:stop": (data: { chatId: string; userId: string }) => void;
   error: (data: { message: string }) => void;
+  /** Sent just before the server disconnects a socket whose access token expired */
+  "auth:expired": () => void;
 }
 
 export interface ClientToServerEvents {
@@ -313,6 +332,8 @@ export interface ClientToServerEvents {
   /** Optional ack reports whether the join succeeded */
   "chat:join": (chatId: string, ack?: (res: { ok: boolean }) => void) => void;
   "chat:leave": (chatId: string) => void;
+  /** Hands the socket a refreshed access token so it isn't disconnected at expiry */
+  "auth:refresh": (token: string, ack?: (res: { ok: boolean }) => void) => void;
 }
 
 export interface InterServerEvents {
@@ -323,4 +344,7 @@ export interface SocketData {
   userId: string;
   name: string;
   email: string;
+  sessionId: string;
+  /** Access-token expiry, ms since epoch */
+  tokenExpiresAt: number;
 }

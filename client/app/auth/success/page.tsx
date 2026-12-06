@@ -5,28 +5,18 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Loader2, MessageCircle } from "lucide-react";
 
-import api from "@/lib/axios";
+import { refreshSession } from "@/lib/auth";
 import { useAuthStore } from "@/stores/authStore";
-import { ApiResponse, IUser } from "@/types";
 
 /*
  * Google OAuth landing page.
  *
- * Flow:
- *   1. Google redirects here after consent.
- *   2. Backend has already set the httpOnly refresh cookie
- *      AND returns the accessToken as a query param or via /users/me.
- *   3. We call GET /users/me — the interceptor will pick up the
- *      accessToken from the query param if present, OR the cookie
- *      already allows the backend to identify the user.
- *   4. Hydrate the store and navigate to /chats.
- *
- * The backend may also return the accessToken as ?token= in the redirect URL.
- * We handle both patterns here.
+ * The API's callback has already created a session and set the httpOnly
+ * refresh cookie (tokens never travel in the URL). A silent refresh turns that
+ * cookie into an in-memory access token plus the user, then we go to /chats.
  */
 export default function AuthSuccessPage() {
   const router = useRouter();
-  const { setUser, setAccessToken } = useAuthStore();
   const didRun = useRef(false);
 
   useEffect(() => {
@@ -36,19 +26,10 @@ export default function AuthSuccessPage() {
 
     async function handleSuccess() {
       try {
-        // Check if backend passed accessToken as query param
-        const params = new URLSearchParams(window.location.search);
-        const tokenFromQuery = params.get("token");
-        if (tokenFromQuery) {
-          setAccessToken(tokenFromQuery);
-        }
-
-        // Fetch the authenticated user
-        const { data } = await api.get<ApiResponse<IUser>>("/users/me");
-        if (!data.data) throw new Error("Failed to fetch user profile.");
-
-        setUser(data.data);
-        toast.success(`Welcome, ${data.data.name}!`);
+        await refreshSession();
+        const user = useAuthStore.getState().user;
+        if (!user) throw new Error("Failed to fetch user profile.");
+        toast.success(`Welcome, ${user.name}!`);
         router.replace("/chats");
       } catch {
         toast.error("Google sign-in failed. Please try again.");
@@ -57,7 +38,7 @@ export default function AuthSuccessPage() {
     }
 
     handleSuccess();
-  }, [router, setAccessToken, setUser]);
+  }, [router]);
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center bg-background gap-4">

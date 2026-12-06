@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
@@ -11,7 +11,7 @@ import { Eye, EyeOff, Loader2, MessageCircle } from "lucide-react";
 import { loginSchema, LoginFormData } from "@/validations";
 import api from "@/lib/axios";
 import { GOOGLE_AUTH_URL } from "@/lib/config";
-import { useAuthStore } from "@/stores/authStore";
+import { startSession } from "@/lib/auth";
 import { ApiResponse, IUser } from "@/types";
 
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,6 @@ import {
 
 export function LoginForm() {
   const router = useRouter();
-  const { setUser, setAccessToken } = useAuthStore();
   const [showPassword, setShowPassword] = useState(false);
 
   const form = useForm<LoginFormData>({
@@ -37,6 +36,17 @@ export function LoginForm() {
 
   const { isSubmitting } = form.formState;
 
+  // Google sign-in failures come back as /login?error=...
+  useEffect(() => {
+    const error = new URLSearchParams(window.location.search).get("error");
+    if (!error) return;
+    toast.error(
+      error === "google_unverified"
+        ? "Your Google email isn't verified, so it can't be used to sign in."
+        : "Google sign-in didn't complete. Please try again.",
+    );
+  }, []);
+
   async function onSubmit(values: LoginFormData) {
     try {
       const { data } = await api.post<
@@ -45,8 +55,7 @@ export function LoginForm() {
 
       if (!data.data) throw new Error(data.message);
 
-      setAccessToken(data.data.accessToken);
-      setUser(data.data.user);
+      startSession(data.data.accessToken, data.data.user);
       toast.success(`Welcome back, ${data.data.user.name}!`);
       router.push("/chats");
     } catch (err: unknown) {

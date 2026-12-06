@@ -1,55 +1,51 @@
 // stores/authStore.ts
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
 import { IUser } from "@/types";
+
+/**
+ * idle            nothing checked yet (fresh page load)
+ * loading         asking the server for a session (silent refresh)
+ * authenticated   access token + user in memory
+ * unauthenticated no session; send to /login
+ */
+export type AuthStatus = "idle" | "loading" | "authenticated" | "unauthenticated";
 
 interface AuthState {
   user: IUser | null;
+  /**
+   * Short-lived access token. Kept in memory only (never localStorage) so
+   * injected scripts can't lift it from storage; a reload gets a new one
+   * from the httpOnly refresh cookie (see lib/auth.ts).
+   */
   accessToken: string | null;
-  isAuthenticated: boolean;
+  status: AuthStatus;
 
-  //Actions
+  // Actions
+  /** Signed in (login, signup, refresh): token and user together */
+  setSession: (token: string, user: IUser) => void;
   setUser: (user: IUser) => void;
   /** Merges fields into the current user (e.g. after a profile or avatar change) */
   updateUser: (patch: Partial<IUser>) => void;
   setAccessToken: (token: string) => void;
+  setStatus: (status: AuthStatus) => void;
   logout: () => void;
 }
 
-export const useAuthStore = create<AuthState>()(
-  persist(
-    (set) => ({
-      user: null,
-      accessToken: null,
-      isAuthenticated: false,
+export const useAuthStore = create<AuthState>()((set) => ({
+  user: null,
+  accessToken: null,
+  status: "idle",
 
-      setUser: (user) =>
-        set({
-          user,
-          isAuthenticated: true,
-        }),
+  setSession: (accessToken, user) => set({ accessToken, user, status: "authenticated" }),
 
-      updateUser: (patch) =>
-        set((state) => (state.user ? { user: { ...state.user, ...patch } } : {})),
+  setUser: (user) => set({ user }),
 
-      setAccessToken: (token) =>
-        set({
-          accessToken: token,
-          isAuthenticated: true,
-        }),
+  updateUser: (patch) =>
+    set((state) => (state.user ? { user: { ...state.user, ...patch } } : {})),
 
-      logout: () =>
-        set({
-          user: null,
-          accessToken: null,
-          isAuthenticated: false,
-        }),
-    }),
-    {
-      name: "auth-store",
-      // Only persist the token, not the full user object
-      // User is re-fetched on app load via GET /users/me
-      partialize: (state) => ({ accessToken: state.accessToken }),
-    }
-  )
-);
+  setAccessToken: (accessToken) => set({ accessToken }),
+
+  setStatus: (status) => set({ status }),
+
+  logout: () => set({ user: null, accessToken: null, status: "unauthenticated" }),
+}));

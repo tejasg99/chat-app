@@ -1,33 +1,19 @@
 import axios, { AxiosError, AxiosResponse, InternalAxiosRequestConfig } from "axios";
 import { useAuthStore } from "@/stores/authStore";
 import { API_URL } from "@/lib/config";
-
-const BASE_URL = API_URL;
+import { refreshSession } from "@/lib/auth";
 
 const axiosInstance = axios.create({
-  baseURL: BASE_URL,
+  baseURL: API_URL,
+  // Sends the refresh cookie to /api/auth/*; harmless elsewhere
   withCredentials: true,
   headers: {
     "Content-Type": "application/json",
   },
 });
 
-// ─── Token Refresh Queue Logic ────────────────────────────────────────────────
-// Prevents multiple simultaneous refresh calls when 401s fire in parallel.
-
-let isRefreshing = false;
-let failedQueue: Array<{
-  resolve: (value: string | null) => void;
-  reject: (reason?: unknown) => void;
-}> = [];
-
-function processQueue(error: unknown, token: string | null = null) {
-  failedQueue.forEach(({ resolve, reject }) => {
-    if (error) reject(error);
-    else resolve(token);
-  });
-  failedQueue = [];
-}
+// A 401 from these means "wrong credentials" or "no session", not "token expired"
+const NO_REFRESH_PATHS = ["/auth/login", "/auth/signup", "/auth/refresh-token", "/auth/logout"];
 
 // ─── Request Interceptor ──────────────────────────────────────────────────────
 
@@ -43,56 +29,29 @@ axiosInstance.interceptors.request.use(
 );
 
 // ─── Response Interceptor ─────────────────────────────────────────────────────
+// On a 401, get a new access token (one shared refresh for all parallel
+// requests) and retry once. If the session is gone, refreshSession() ends it.
 
 axiosInstance.interceptors.response.use(
   (response: AxiosResponse) => response,
   async (error: AxiosError) => {
-    const originalRequest = error.config as InternalAxiosRequestConfig & {
-      _retry?: boolean;
-    };
+    const originalRequest = error.config as
+      | (InternalAxiosRequestConfig & { _retry?: boolean })
+      | undefined;
 
-    // Only intercept 401s that haven't been retried yet
-    if (error.response?.status === 401 && !originalRequest._retry) {
-      if (isRefreshing) {
-        // Queue this request while a refresh is in progress
-        return new Promise((resolve, reject) => {
-          failedQueue.push({ resolve, reject });
-        })
-          .then((token) => {
-            originalRequest.headers.Authorization = `Bearer ${token}`;
-            return axiosInstance(originalRequest);
-          })
-          .catch((err) => Promise.reject(err));
-      }
+    const skip =
+      !originalRequest ||
+      originalRequest._retry ||
+      NO_REFRESH_PATHS.some((p) => originalRequest.url?.endsWith(p));
 
-      originalRequest._retry = true;
-      isRefreshing = true;
-
-      try {
-        // Attempt token refresh — backend reads the refresh token from cookie
-        const response = await axios.post(
-          `${BASE_URL}/auth/refresh-token`,
-          {},
-          { withCredentials: true },
-        );
-
-        const newAccessToken: string = response.data?.data?.accessToken;
-        useAuthStore.getState().setAccessToken(newAccessToken);
-        processQueue(null, newAccessToken);
-
-        originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
-        return axiosInstance(originalRequest);
-      } catch (refreshError) {
-        processQueue(refreshError, null);
-        // Refresh failed → clear user session
-        useAuthStore.getState().logout();
-        return Promise.reject(refreshError);
-      } finally {
-        isRefreshing = false;
-      }
+    if (error.response?.status !== 401 || skip) {
+      return Promise.reject(error);
     }
 
-    return Promise.reject(error);
+    originalRequest._retry = true;
+    const token = await refreshSession();
+    originalRequest.headers.Authorization = `Bearer ${token}`;
+    return axiosInstance(originalRequest);
   },
 );
 

@@ -22,8 +22,11 @@ The client-side of Chat2vent, a real-time messaging application. Built with Next
 
 - Email/password signup and login with full Zod validation
 - Google OAuth via backend redirect flow
-- Silent JWT access-token refresh with race-condition-safe queue
-- Cookie-based route protection via Next.js middleware
+- API served same-origin: `next.config.ts` rewrites `/api/*` to the backend (`API_PROXY_TARGET`), so the refresh cookie is first-party
+- Access token in memory only (`lib/auth.ts`): restored on load with a silent refresh, refreshed before expiry, one shared refresh for parallel 401s
+- Socket handshake reads the current token; rotated tokens are handed to the live socket
+- Sign-out in one tab signs out the others (BroadcastChannel)
+- `proxy.ts` routes pages on the `hasSession` cookie
 
 ### Messaging
 
@@ -109,7 +112,7 @@ client/
 │   └── socket.ts                 # Socket.io singleton
 │
 ├── stores/
-│   ├── authStore.ts              # User session + access token (persisted)
+│   ├── authStore.ts              # User + in-memory access token + auth status
 │   ├── chatStore.ts              # Chat list + active chat
 │   ├── messageStore.ts           # Messages map keyed by chatId
 │   └── presenceStore.ts          # Online users Set

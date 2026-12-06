@@ -12,7 +12,7 @@ import { z } from "zod";
 import { signupSchema } from "@/validations";
 import api from "@/lib/axios";
 import { GOOGLE_AUTH_URL } from "@/lib/config";
-import { useAuthStore } from "@/stores/authStore";
+import { startSession } from "@/lib/auth";
 import { ApiResponse, IUser } from "@/types";
 
 import { Button } from "@/components/ui/button";
@@ -41,7 +41,6 @@ type SignupFormData = z.infer<typeof signupFormSchema>;
 
 export function SignupForm() {
   const router = useRouter();
-  const { setUser, setAccessToken } = useAuthStore();
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
@@ -64,8 +63,7 @@ export function SignupForm() {
 
       if (!data.data) throw new Error(data.message);
 
-      setAccessToken(data.data.accessToken);
-      setUser(data.data.user);
+      startSession(data.data.accessToken, data.data.user);
       toast.success(`Account created! Welcome, ${data.data.user.name}!`);
       router.push("/chats");
     } catch (err: unknown) {

@@ -33,9 +33,20 @@ export interface IUser extends IUserWithEmail {
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
-export interface TokenPair {
+export interface AuthSession {
   accessToken: string;
-  refreshToken: string;
+  user: IUser;
+}
+
+/** A signed-in device, from GET /auth/sessions */
+export interface ISession {
+  _id: string;
+  platform: "web" | "mobile";
+  userAgent: string;
+  ip: string;
+  createdAt: string;
+  lastUsedAt: string;
+  current: boolean;
 }
 
 // ─── Chat ────────────────────────────────────────────────────────────────────
@@ -162,6 +173,8 @@ export interface ServerToClientEvents {
   }) => void;
   "typing:stop": (data: { chatId: string; userId: string }) => void;
   error: (data: { message: string }) => void;
+  /** The server is about to drop this socket because its access token expired */
+  "auth:expired": () => void;
 }
 
 export interface ClientToServerEvents {
@@ -182,4 +195,6 @@ export interface ClientToServerEvents {
   "typing:stop": (data: { chatId: string }) => void;
   "chat:join": (chatId: string, ack?: (res: { ok: boolean }) => void) => void;
   "chat:leave": (chatId: string) => void;
+  /** Hand the live socket a refreshed access token */
+  "auth:refresh": (token: string, ack?: (res: { ok: boolean }) => void) => void;
 }

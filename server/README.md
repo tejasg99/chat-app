@@ -64,13 +64,13 @@ NODE_ENV=development
 MONGO_URI=mongodb://localhost:27017/chatapp
 
 JWT_ACCESS_SECRET=your_access_secret
-JWT_REFRESH_SECRET=your_refresh_secret
-JWT_ACCESS_EXPIRES_IN=15m
-JWT_REFRESH_EXPIRES_IN=7d
+JWT_ACCESS_EXPIRES_IN=15m   # access-token lifetime
+JWT_REFRESH_EXPIRES_IN=7d   # session idle lifetime (extended on every refresh)
 
 GOOGLE_CLIENT_ID=your_google_client_id
 GOOGLE_CLIENT_SECRET=your_google_client_secret
-GOOGLE_CALLBACK_URL=http://localhost:5000/api/auth/google/callback
+# Must go through the web app's /api proxy so the session cookie is first-party
+GOOGLE_CALLBACK_URL=http://localhost:3000/api/auth/google/callback
 
 CLIENT_URL=http://localhost:3000
 
@@ -99,9 +99,9 @@ npm start
 
 ## 🌐 API Reference
 
-> All protected routes require a valid JWT.
-> Token is read from the `accessToken` HTTP-only cookie **or**
-> the `Authorization: Bearer <token>` header.
+> Protected routes need `Authorization: Bearer <accessToken>`. Access tokens
+> carry their session id and stop working as soon as that session ends.
+> The web app calls the API same-origin through Next's `/api` rewrite.
 
 ### Base URL
 
@@ -113,14 +113,22 @@ http://localhost:5000/api
 
 ### 🔐 Auth
 
-| Method | Endpoint              | Auth | Body                             | Description                |
-| ------ | --------------------- | ---- | -------------------------------- | -------------------------- |
-| POST   | /auth/signup          | ❌    | `{ name, email, password }`      | Register a new account     |
-| POST   | /auth/login           | ❌    | `{ email, password }`            | Login and receive tokens   |
-| POST   | /auth/refresh-token   | ❌    | *(cookie or `{ refreshToken }`)* | Rotate tokens              |
-| POST   | /auth/logout          | ✅    | —                                | Revoke refresh token       |
-| GET    | /auth/google          | ❌    | —                                | Initiate Google OAuth flow |
-| GET    | /auth/google/callback | ❌    | —                                | Google OAuth callback      |
+| Method | Endpoint                  | Auth | Body                             | Description                                          |
+| ------ | ------------------------- | ---- | -------------------------------- | ---------------------------------------------------- |
+| POST   | /auth/signup              | ❌    | `{ name, email, password }`      | Register; starts a session                           |
+| POST   | /auth/login               | ❌    | `{ email, password }`            | Log in; starts a new session for this device         |
+| POST   | /auth/refresh-token       | ❌    | *(cookie or `{ refreshToken }`)* | Rotate the refresh token, get an access token + user |
+| POST   | /auth/logout              | ❌    | *(cookie, body or Bearer)*       | End this device's session                            |
+| POST   | /auth/logout-all          | ✅    | —                                | End every session for the account                    |
+| GET    | /auth/sessions            | ✅    | —                                | List signed-in devices (`current` marks this one)    |
+| DELETE | /auth/sessions/:sessionId | ✅    | —                                | Sign out one device                                  |
+| POST   | /auth/change-password     | ✅    | `{ currentPassword, newPassword }` | Change password; signs out other devices           |
+| GET    | /auth/google              | ❌    | `?platform=mobile` optional      | Start Google OAuth                                   |
+| GET    | /auth/google/callback     | ❌    | —                                | Google OAuth callback (checks `state`)               |
+| POST   | /auth/google/exchange     | ❌    | `{ code }`                       | Mobile: trade the one-time code for tokens           |
+
+Native clients send `X-Client-Type: mobile` to receive the refresh token in the
+response body instead of a cookie.
 
 ---
 
@@ -201,9 +209,19 @@ Realtime    → Socket.io
 import { io } from "socket.io-client";
 
 const socket = io("http://localhost:5000", {
-  withCredentials: true,
-  auth: { token: "<accessToken>" },
+  // A function, so every reconnect sends the current token
+  auth: (cb) => cb({ token: getAccessToken() }),
 });
+```
+
+The handshake fails with `Token expired` (refresh and reconnect),
+`Invalid token`, or `Session ended`. A connected socket is dropped (after an
+`auth:expired` event) when its access token expires, unless the client sends a
+fresh token first with `auth:refresh` (ack `{ ok }`). Ending a session
+(logout, revocation, refresh-token reuse) disconnects its sockets.
+
+```js
+socket.emit("auth:refresh", newAccessToken, ({ ok }) => {});
 ```
 
 ### Events — Client → Server
@@ -250,10 +268,12 @@ Request → Route → Middleware → Controller → Service → Repository → M
 ## 🔐 Security Notes
 
 * Passwords hashed with bcrypt (12 rounds)
-* Access tokens expire in 15 minutes
-* Refresh tokens expire in 7 days
-* Refresh tokens are rotated and revoked on logout
-* Tokens stored in HTTP-only cookies
+* One session per device in the `sessions` collection; only a SHA-256 of each refresh token is stored
+* Refresh tokens rotate on every use. Replaying a rotated token (after a 30s grace for multi-tab races) revokes the whole session
+* Access tokens (15 min) are sent as Bearer headers and kept in memory by the web app, never in storage or cookies
+* The refresh token is an httpOnly, SameSite=Lax cookie scoped to `/api/auth`; a non-secret `hasSession` cookie lets the web app route pages
+* Google OAuth uses a CSRF `state` nonce, links existing accounts only for verified Google emails, and gives the mobile app a one-time code instead of tokens in the URL
+* Failed logins are rate-limited per IP + email; the general API limit is per user when signed in (`TRUST_PROXY` must be right behind a proxy)
 * Zod validation on all requests
 * Helmet for secure headers
 * Rate limiting enabled

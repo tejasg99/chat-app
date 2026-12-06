@@ -51,7 +51,7 @@ describe("socket auth handshake", () => {
   });
 
   it("rejects an invalid token", async () => {
-    await expect(connect("not-a-jwt")).rejects.toThrow("Invalid or expired token");
+    await expect(connect("not-a-jwt")).rejects.toThrow("Invalid token");
   });
 });
 

@@ -1,6 +1,7 @@
 import type { Server, Socket } from "socket.io";
 import { registerPresenceHandlers } from "./handlers/presence.handler.ts";
 import { registerChatHandlers } from "./handlers/chat.handler.ts";
+import { registerAuthHandlers } from "./handlers/auth.handler.ts";
 import type {
   ServerToClientEvents,
   ClientToServerEvents,
@@ -13,6 +14,7 @@ type SocketType = Socket<ClientToServerEvents, ServerToClientEvents, InterServer
 
 // Central registration point — add new handler groups here as features grow
 export const registerSocketHandlers = (io: IoType, socket: SocketType): void => {
+  registerAuthHandlers(io, socket);
   registerPresenceHandlers(io, socket);
   registerChatHandlers(io, socket);
 };

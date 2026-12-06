@@ -1,24 +1,29 @@
+import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { env } from "../config/env.ts";
-import type { JwtAccessPayload, JwtRefreshPayload, TokenPair } from "../types/index.ts";
+import type { JwtAccessPayload } from "../types/index.ts";
+
+// ─── Access token (short-lived JWT, sent as a Bearer header) ─────────────────
 
 export const generateAccessToken = (payload: JwtAccessPayload): string =>
-  jwt.sign(payload, env.jwtAccessSecret, {
-    expiresIn: env.jwtAccessExpiresIn,
-  } as jwt.SignOptions);
+  jwt.sign(payload, env.jwtAccessSecret, { expiresIn: env.accessTokenTtlSeconds });
 
-export const generateRefreshToken = (payload: JwtRefreshPayload): string =>
-  jwt.sign(payload, env.jwtRefreshSecret, {
-    expiresIn: env.jwtRefreshExpiresIn,
-  } as jwt.SignOptions);
+/** Verifies signature and expiry. Throws on failure. */
+export const verifyAccessToken = (token: string): JwtAccessPayload & { exp: number } =>
+  jwt.verify(token, env.jwtAccessSecret) as JwtAccessPayload & { exp: number };
 
-export const generateTokenPair = (userId: string, email: string): TokenPair => ({
-  accessToken: generateAccessToken({ userId, email }),
-  refreshToken: generateRefreshToken({ userId }),
-});
+// ─── Refresh token (opaque, "<sessionId>.<secret>") ──────────────────────────
 
-export const verifyAccessToken = (token: string): JwtAccessPayload =>
-  jwt.verify(token, env.jwtAccessSecret) as JwtAccessPayload;
+export const hashSecret = (secret: string): string =>
+  crypto.createHash("sha256").update(secret).digest("hex");
 
-export const verifyRefreshToken = (token: string): JwtRefreshPayload =>
-  jwt.verify(token, env.jwtRefreshSecret) as JwtRefreshPayload;
+export const randomSecret = (): string => crypto.randomBytes(32).toString("base64url");
+
+export const formatRefreshToken = (sessionId: string, secret: string): string =>
+  `${sessionId}.${secret}`;
+
+export const parseRefreshToken = (token: string): { sessionId: string; secret: string } | null => {
+  const [sessionId, secret, ...rest] = token.split(".");
+  if (rest.length || !sessionId || !secret || !/^[a-f0-9]{24}$/.test(sessionId)) return null;
+  return { sessionId, secret };
+};

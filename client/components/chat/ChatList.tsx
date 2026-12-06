@@ -2,11 +2,11 @@
 
 import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Plus, Users, MessageCircle, Search, Settings, Moon, Sun } from "lucide-react";
+import { Plus, Users, MessageCircle, Search, Settings, Moon, Sun, LogOut } from "lucide-react";
 import { toast } from "sonner";
 
 import api from "@/lib/axios";
-import { disconnectSocket } from "@/lib/socket";
+import { signOut } from "@/lib/auth";
 import { ApiResponse, IChat } from "@/types";
 import { useChatStore } from "@/stores/chatStore";
 import { useAuth } from "@/hooks/useAuth";
@@ -29,7 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 export function ChatList() {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const { chats, setChats } = useChatStore();
   const { isDark, toggleTheme } = useTheme();
   const [search, setSearch] = useState("");
@@ -73,18 +73,14 @@ export function ChatList() {
   });
 
   // ── Logout ────────────────────────────────────────────────────────────────
-  async function handleLogout() {
-    try {
-      await api.post("/auth/logout");
-    } catch {
-      // ignore
-    } finally {
-      // Explicitly close the socket before hard-navigating away so the server
-      // receives the disconnect event and can clean up presence state.
-      disconnectSocket();
-      logout();
-      window.location.href = "/login";
-    }
+  // signOut ends the session on the server (which drops its sockets),
+  // clears local state, tells other tabs, and hard-navigates to /login.
+  function handleLogout() {
+    void signOut();
+  }
+
+  function handleLogoutEverywhere() {
+    void signOut({ everywhere: true });
   }
 
   // ── Render list body ──────────────────────────────────────────────────────
@@ -293,6 +289,16 @@ export function ChatList() {
                 "
               >
                 Sign out
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={handleLogoutEverywhere}
+                className="
+                  gap-2.5 px-3 py-2.5 rounded-lg text-sm text-foreground
+                  hover:bg-surface-container-low cursor-pointer
+                "
+              >
+                <LogOut className="w-4 h-4 text-muted-foreground" />
+                Sign out of all devices
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

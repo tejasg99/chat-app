@@ -1,4 +1,5 @@
 import dotenv from "dotenv";
+import { parseDurationSeconds } from "../utils/duration.ts";
 
 // Tests set their own env (see test/setup-env.ts) and must never pick up a developer's .env
 if (process.env.NODE_ENV !== "test") dotenv.config();
@@ -13,9 +14,19 @@ const required = (key: string, fallback?: string): string => {
 
 const optional = (key: string): string => process.env[key] ?? "";
 
+/** "true"/"false", a hop count, or an Express trust-proxy string like "loopback" */
+const parseTrustProxy = (value: string): boolean | number | string => {
+  if (value === "true") return true;
+  if (value === "false") return false;
+  if (/^\d+$/.test(value)) return Number(value);
+  return value;
+};
+
 const googleClientId = optional("GOOGLE_CLIENT_ID");
 const googleClientSecret = optional("GOOGLE_CLIENT_SECRET");
 const port = parseInt(required("PORT", "5000"), 10);
+const nodeEnv = required("NODE_ENV", "development");
+const clientUrl = required("CLIENT_URL", "http://localhost:3000");
 
 const cloudinaryCloudName = optional("CLOUDINARY_CLOUD_NAME");
 const cloudinaryApiKey = optional("CLOUDINARY_API_KEY");
@@ -23,25 +34,37 @@ const cloudinaryApiSecret = optional("CLOUDINARY_API_SECRET");
 
 export const env = {
   port,
-  nodeEnv: required("NODE_ENV", "development"),
+  nodeEnv,
 
   // ── Required: the app cannot run without these ──
   mongoUri: required("MONGODB_URI"),
   redisUrl: required("REDIS_URL"),
   redisToken: optional("REDIS_TOKEN"),
   jwtAccessSecret: required("JWT_ACCESS_SECRET"),
-  jwtRefreshSecret: required("JWT_REFRESH_SECRET"),
-  jwtAccessExpiresIn: required("JWT_ACCESS_EXPIRES_IN", "15m"),
-  jwtRefreshExpiresIn: required("JWT_REFRESH_EXPIRES_IN", "7d"),
+  /** Lifetime of an access token (JWT_ACCESS_EXPIRES_IN, e.g. 15m) */
+  accessTokenTtlSeconds: parseDurationSeconds(required("JWT_ACCESS_EXPIRES_IN", "15m")),
+  /** Idle lifetime of a session: each refresh pushes its expiry this far out */
+  refreshTokenTtlSeconds: parseDurationSeconds(required("JWT_REFRESH_EXPIRES_IN", "7d")),
 
-  clientUrl: required("CLIENT_URL", "http://localhost:3000"),
+  clientUrl,
   mobileOrigins: optional("MOBILE_ORIGINS"),
+
+  // ── Cookies & proxies ──
+  /** Secure (HTTPS-only) cookies. Defaults to on in production; override with COOKIE_SECURE. */
+  cookieSecure: (optional("COOKIE_SECURE") || String(nodeEnv === "production")) === "true",
+  /**
+   * Express "trust proxy", so req.ip is the browser's address when the API sits
+   * behind the Next.js /api rewrite or a load balancer. Defaults to loopback only.
+   */
+  trustProxy: parseTrustProxy(optional("TRUST_PROXY") || "loopback"),
 
   // ── Optional: Google OAuth (disabled unless id + secret are set) ──
   googleClientId,
   googleClientSecret,
-  googleCallbackUrl:
-    optional("GOOGLE_CALLBACK_URL") || `http://localhost:${port}/api/auth/google/callback`,
+  // Defaults to the web app's /api rewrite so the session cookie lands first-party
+  googleCallbackUrl: optional("GOOGLE_CALLBACK_URL") || `${clientUrl}/api/auth/google/callback`,
+  /** Deep link the native app opens with a one-time code after Google sign-in */
+  mobileAuthRedirect: optional("MOBILE_AUTH_REDIRECT") || "chat2vent://auth/success",
 
   // ── Optional: Cloudinary uploads (disabled unless all three are set) ──
   cloudinaryCloudName,
