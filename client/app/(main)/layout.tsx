@@ -1,16 +1,13 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
-import api from "@/lib/axios";
 import { getSocket, disconnectSocket } from "@/lib/socket";
 import { useAuthStore } from "@/stores/authStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useMessageStore } from "@/stores/messageStore";
 import { usePresenceStore } from "@/stores/presenceStore";
-import { ApiResponse, IUser } from "@/types";
 import { ProtectedRoute } from "@/components/shared/ProtectedRoute";
 import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
 
@@ -19,8 +16,9 @@ export default function MainLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const router = useRouter();
-  const { user, accessToken, setUser, logout } = useAuthStore();
+  // A boolean, not the token: the token rotates every few minutes and must not
+  // tear down the socket (lib/socket.ts hands the live socket the new token)
+  const isAuthenticated = useAuthStore((s) => s.status === "authenticated");
   const { updateLastMessage, moveToTop, addChat, markLastMessageDeleted } =
     useChatStore();
   const { appendMessage, updateMessage, deleteMessage, markRead } =
@@ -29,27 +27,11 @@ export default function MainLayout({
 
   const socketInitialized = useRef(false);
 
-  // ── Hydrate user on mount ─────────────────────────────────────────────────
-  useEffect(() => {
-    if (user && user._id) return; // already hydrated with valid _id
-
-    async function fetchMe() {
-      try {
-        const { data } = await api.get<ApiResponse<IUser>>("/users/me");
-        if (!data.data) throw new Error("Unauthorized");
-        setUser(data.data);
-      } catch {
-        logout();
-        router.replace("/login");
-      }
-    }
-
-    fetchMe();
-  }, [user, setUser, logout, router]);
+  // Session restore (silent refresh) happens in <ProtectedRoute>.
 
   // ── Socket: connect + register all global listeners ───────────────────────
   useEffect(() => {
-    if (!accessToken || socketInitialized.current) return;
+    if (!isAuthenticated || socketInitialized.current) return;
     socketInitialized.current = true;
 
     const socket = getSocket();
@@ -113,7 +95,7 @@ export default function MainLayout({
       socketInitialized.current = false;
     };
   }, [
-    accessToken,
+    isAuthenticated,
     appendMessage,
     updateMessage,
     deleteMessage,

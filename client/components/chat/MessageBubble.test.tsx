@@ -18,7 +18,7 @@ const renderBubble = (message: IMessage) =>
   );
 
 beforeEach(() => {
-  useAuthStore.setState({ user: me, isAuthenticated: true });
+  useAuthStore.setState({ user: me, status: "authenticated" });
 });
 
 describe("MessageBubble", () => {

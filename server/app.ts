@@ -10,6 +10,10 @@ import router from "./routes/index.ts";
 
 const app = express();
 
+// Behind the Next.js /api rewrite (or a load balancer) req.ip must come from
+// X-Forwarded-For, or every user would share the proxy's rate-limit bucket.
+app.set("trust proxy", env.trustProxy);
+
 // ─── Security Middleware ──────────────────────────────────────────────────────
 app.use(helmet());
 
@@ -27,7 +31,7 @@ app.use(
     origin: allowedOrigins,
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allowedHeaders: ["Content-Type", "Authorization"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Client-Type"],
   }),
 );
 

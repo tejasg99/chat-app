@@ -6,10 +6,10 @@ export default async function AuthLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // Server-side guard: already authenticated → skip auth pages
+  // Server-side guard: already signed in → skip auth pages.
+  // hasSession is set by the API next to the httpOnly refresh cookie.
   const cookieStore = await cookies();
-  const token = cookieStore.get("accessToken")?.value;
-  if (token) {
+  if (cookieStore.get("hasSession")?.value === "1") {
     redirect("/chats");
   }
 

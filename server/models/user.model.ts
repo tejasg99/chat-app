@@ -55,10 +55,6 @@ const userSchema = new Schema<IUser>(
         ref: "User",
       },
     ],
-    refreshToken: {
-      type: String,
-      select: false,
-    },
   },
   {
     timestamps: true,

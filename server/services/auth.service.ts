@@ -1,40 +1,35 @@
 import bcrypt from "bcrypt";
+import crypto from "crypto";
 import { ApiError } from "../utils/ApiError.ts";
-import { generateTokenPair, verifyRefreshToken } from "../utils/token.ts";
+import { hashSecret } from "../utils/token.ts";
 import {
   findUserByEmail,
+  findUserByGoogleId,
   findUserById,
-  findUserByRefreshToken,
+  findUserByIdWithPassword,
   createUser,
-  updateUserRefreshToken,
+  linkGoogleAccount,
+  setUserPassword,
 } from "../repositories/auth.repository.ts";
-import { setUserOnlineStatus } from "../repositories/user.repository.ts";
-import { removeOnlineUser } from "../config/redis.ts";
-import type { SignupInput, LoginInput, TokenPair, IUser } from "../types/index.ts";
+import { redisClient } from "../config/redis.ts";
+import type { SignupInput, LoginInput, IUser } from "../types/index.ts";
+
+// Sessions and tokens are created by services/session.service.ts. These
+// functions only establish *who* the user is.
 
 // ─── Signup ───────────────────────────────────────────────────────────────────
 
-export const signupService = async (
-  data: SignupInput,
-): Promise<{ user: IUser; tokens: TokenPair }> => {
+export const signupService = async (data: SignupInput): Promise<IUser> => {
   const existing = await findUserByEmail(data.email);
   if (existing) {
     throw new ApiError(409, "Email already in use");
   }
-
-  const user = (await createUser(data)) as IUser;
-  const tokens = generateTokenPair(user._id.toString(), user.email);
-
-  await updateUserRefreshToken(user._id.toString(), tokens.refreshToken);
-
-  return { user, tokens };
+  return (await createUser(data)) as IUser;
 };
 
 // ─── Login ────────────────────────────────────────────────────────────────────
 
-export const loginService = async (
-  data: LoginInput,
-): Promise<{ user: IUser; tokens: TokenPair }> => {
+export const loginService = async (data: LoginInput): Promise<IUser> => {
   const user = await findUserByEmail(data.email, true);
   if (!user) {
     throw new ApiError(401, "Invalid credentials");
@@ -53,80 +48,92 @@ export const loginService = async (
     throw new ApiError(403, "Your account has been blocked");
   }
 
-  const tokens = generateTokenPair(user._id.toString(), user.email);
-  await updateUserRefreshToken(user._id.toString(), tokens.refreshToken);
-
-  return { user, tokens };
+  return user;
 };
 
-// ─── Refresh Token ────────────────────────────────────────────────────────────
+// ─── Change password ──────────────────────────────────────────────────────────
 
-export const refreshTokenService = async (incomingRefreshToken: string): Promise<TokenPair> => {
-  let payload;
-  try {
-    payload = verifyRefreshToken(incomingRefreshToken);
-  } catch {
-    throw new ApiError(401, "Invalid or expired refresh token");
+export const changePasswordService = async (
+  userId: string,
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> => {
+  const user = await findUserByIdWithPassword(userId);
+  if (!user) throw new ApiError(404, "User not found");
+  if (!user.password) {
+    throw new ApiError(400, "This account signs in with Google and has no password");
   }
-
-  const user = await findUserByRefreshToken(incomingRefreshToken);
-  if (!user) {
-    throw new ApiError(401, "Refresh token has been revoked");
+  if (!(await bcrypt.compare(currentPassword, user.password))) {
+    throw new ApiError(401, "Current password is incorrect");
   }
-
-  if (user._id.toString() !== payload.userId) {
-    throw new ApiError(401, "Token mismatch");
+  if (currentPassword === newPassword) {
+    throw new ApiError(400, "New password must be different");
   }
-
-  const tokens = generateTokenPair(user._id.toString(), user.email);
-  await updateUserRefreshToken(user._id.toString(), tokens.refreshToken);
-
-  return tokens;
-};
-
-// ─── Logout ───────────────────────────────────────────────────────────────────
-
-export const logoutService = async (userId: string): Promise<void> => {
-  // Clear the refresh token so no new access tokens can be minted
-  await updateUserRefreshToken(userId, null);
-
-  // Mark the user offline in MongoDB + Redis so other users see the correct
-  // status even if the WebSocket disconnect event doesn't fire (e.g. the
-  // browser unloads before the close frame is sent).
-  await Promise.all([setUserOnlineStatus(userId, false), removeOnlineUser(userId)]);
+  await setUserPassword(userId, newPassword);
 };
 
 // ─── Google OAuth ─────────────────────────────────────────────────────────────
 
-export const googleAuthService = async (profile: {
+export interface GoogleProfileInput {
   googleId: string;
   email: string;
+  emailVerified: boolean;
   name: string;
   avatar?: string;
-}): Promise<{ user: IUser; tokens: TokenPair }> => {
-  let user = await findUserByEmail(profile.email);
+}
+
+/**
+ * Finds or creates the user for a Google profile. An existing email account is
+ * only linked when Google says the address is verified, so nobody can take
+ * over an account by creating a Google login with an unverified copy of its email.
+ */
+export const googleAuthService = async (profile: GoogleProfileInput): Promise<IUser> => {
+  let user = await findUserByGoogleId(profile.googleId);
 
   if (!user) {
-    user = (await createUser({
-      name: profile.name,
-      email: profile.email,
-      googleId: profile.googleId,
-      avatar: profile.avatar,
-    })) as IUser;
-  } else if (!user.googleId) {
-    // Link Google to existing account
-    await findUserById(user._id.toString());
-    user = (await import("../models/user.model.ts").then(({ User }) =>
-      User.findByIdAndUpdate(
-        user!._id,
-        { googleId: profile.googleId },
-        { returnDocument: "after" },
-      ),
-    )) as IUser;
+    if (!profile.emailVerified) {
+      throw new ApiError(403, "Your Google email address is not verified");
+    }
+
+    const byEmail = await findUserByEmail(profile.email);
+    if (!byEmail) {
+      user = (await createUser({
+        name: profile.name,
+        email: profile.email,
+        googleId: profile.googleId,
+        avatar: profile.avatar,
+      })) as IUser;
+    } else if (byEmail.googleId && byEmail.googleId !== profile.googleId) {
+      throw new ApiError(409, "This email is linked to a different Google account");
+    } else {
+      user = await linkGoogleAccount(byEmail._id.toString(), profile.googleId);
+    }
   }
 
-  const tokens = generateTokenPair(user._id.toString(), user.email);
-  await updateUserRefreshToken(user._id.toString(), tokens.refreshToken);
+  if (!user) throw new ApiError(500, "Google sign-in failed");
+  if (user.isBlocked) throw new ApiError(403, "Your account has been blocked");
+  return user;
+};
 
-  return { user, tokens };
+// ─── Mobile one-time codes ────────────────────────────────────────────────────
+// After Google sign-in the native app gets a short-lived code in its deep link
+// instead of tokens, then trades it for a session with POST /auth/google/exchange.
+
+const MOBILE_CODE_TTL_SECONDS = 60;
+const mobileCodeKey = (code: string) => `oauth:code:${hashSecret(code)}`;
+
+export const createMobileAuthCode = async (userId: string): Promise<string> => {
+  const code = crypto.randomBytes(32).toString("base64url");
+  await redisClient.set(mobileCodeKey(code), userId, "EX", MOBILE_CODE_TTL_SECONDS);
+  return code;
+};
+
+/** Returns the user for a code and burns it. Each code works once. */
+export const redeemMobileAuthCode = async (code: string): Promise<IUser> => {
+  const userId = await redisClient.getdel(mobileCodeKey(code));
+  if (!userId) throw new ApiError(401, "Invalid or expired code");
+  const user = await findUserById(userId);
+  if (!user) throw new ApiError(401, "Invalid or expired code");
+  if (user.isBlocked) throw new ApiError(403, "Your account has been blocked");
+  return user;
 };

@@ -57,7 +57,8 @@ A production-ready real-time chat application built with an emphasis on design a
 
 ### Authentication & Profiles
 - Email/password signup with Google OAuth support (Google is optional and switches off when its keys aren't set).
-- Silent JWT access-token refresh and cookie-based route protection. ⚠️ Sessions drop after 15 minutes and the socket doesn't re-authenticate after token expiry (M2).
+- Per-device sessions with rotating refresh tokens and reuse detection; sign out of one device or all of them; change password.
+- Access token held in memory only and refreshed silently before it expires; the socket is handed each new token, so idle tabs keep working.
 - Edit display names, upload avatars (needs Cloudinary), and view user presence. ⚠️ Avatar upload clears the logged-in user (M1). Presence is wrong with multiple tabs (M3).
 - Block/unblock users and submit reports. ⚠️ Blocking isn't enforced on messaging yet (M4).
 
@@ -126,9 +127,15 @@ Chat2vent/
 | Method | Endpoint              | Description                |
 | ------ | --------------------- | -------------------------- |
 | POST   | `/api/auth/signup`    | Register a new account     |
-| POST   | `/api/auth/login`     | Login and receive tokens   |
-| POST   | `/api/auth/logout`    | Revoke refresh token       |
+| POST   | `/api/auth/login`     | Login (new device session) |
+| POST   | `/api/auth/refresh-token` | Rotate refresh token, get access token |
+| POST   | `/api/auth/logout`    | End this device's session  |
+| POST   | `/api/auth/logout-all` | End all sessions          |
+| GET    | `/api/auth/sessions`  | List signed-in devices     |
+| POST   | `/api/auth/change-password` | Change password      |
 | GET    | `/api/auth/google`    | Initiate Google OAuth flow |
+
+Full list in [server/README.md](server/README.md).
 
 ### Users
 | Method | Endpoint               | Description              |

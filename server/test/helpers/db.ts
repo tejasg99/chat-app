@@ -5,6 +5,7 @@ import "../../models/user.model.ts";
 import "../../models/chat.model.ts";
 import "../../models/message.model.ts";
 import "../../models/report.model.ts";
+import "../../models/session.model.ts";
 
 /**
  * Connects mongoose to a database private to this test file's worker and

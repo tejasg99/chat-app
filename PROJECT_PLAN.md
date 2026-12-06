@@ -323,7 +323,7 @@ _Audit method: unslop by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)),
 ---
 
 ## 6. Decisions needed before or while building
-1. **Deployment topology** (affects M2): same-site API via Next rewrites (recommended), or a shared parent domain with `Domain=` cookies?
+1. ~~**Deployment topology**~~: same-site API via Next rewrites, built in M2 (2026-12-06). The socket connects to the API host directly with a token.
 2. **Moderation/admin UI** in M4: build the minimal version or defer?
 3. **Message editing, search, delete-for-me** in M4: in or out?
 4. **Native app:** keep the mobile auth paths compatible (planned) but don't build the app here. Confirm.

@@ -6,18 +6,25 @@ const AUTH_ROUTES = ["/login", "/signup"];
 // Protected route matcher — everything under /(main)/
 const PROTECTED_ROUTES = ["/chats"];
 
+/**
+ * Set by the API alongside the httpOnly refresh-token cookie, with the same
+ * lifetime. It only says "a session probably exists"; the real check is the
+ * silent refresh the app does on load. (The access token is never in a cookie,
+ * so checking for it here used to bounce people to /login after 15 minutes.)
+ */
+const SESSION_HINT_COOKIE = "hasSession";
+
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Check for access token cookie (set by backend)
-  const accessToken = request.cookies.get("accessToken")?.value;
+  const hasSession = request.cookies.get(SESSION_HINT_COOKIE)?.value === "1";
 
   // "/" has no page of its own: send people straight to where they belong.
   // (Redirecting from a page under the client-side (main) layout crashes the
   // router, so this happens here before anything renders.)
   if (pathname === "/") {
     return NextResponse.redirect(
-      new URL(accessToken ? "/chats" : "/login", request.url),
+      new URL(hasSession ? "/chats" : "/login", request.url),
     );
   }
 
@@ -27,12 +34,12 @@ export function proxy(request: NextRequest) {
   );
 
   // Already logged in → redirect away from auth pages
-  if (isAuthRoute && accessToken) {
+  if (isAuthRoute && hasSession) {
     return NextResponse.redirect(new URL("/chats", request.url));
   }
 
   // Not logged in → redirect protected routes to login
-  if (isProtectedRoute && !accessToken) {
+  if (isProtectedRoute && !hasSession) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("from", pathname);
     return NextResponse.redirect(loginUrl);
@@ -45,12 +52,13 @@ export const config = {
   matcher: [
     /*
      * Match all request paths EXCEPT:
+     * - api (proxied to the backend by next.config.ts rewrites)
      * - _next/static (static files)
      * - _next/image (image optimization)
      * - favicon.ico
      * - public folder
      * - auth/success (Google OAuth callback landing)
      */
-    "/((?!_next/static|_next/image|favicon.ico|public|auth/success).*)",
+    "/((?!api|_next/static|_next/image|favicon.ico|public|auth/success).*)",
   ],
 };
