@@ -1,0 +1,199 @@
+import api from "@/lib/axios";
+import { getSocket } from "@/lib/socket";
+import { queryClient } from "@/lib/queryClient";
+import { chatCache, clearUnread } from "@/lib/chatCache";
+import { useAuthStore } from "@/stores/authStore";
+import { useChatStore } from "@/stores/chatStore";
+import { useOutboxStore } from "@/stores/outboxStore";
+import type { ApiResponse, IMessage, IOutgoingMessage, IReplyTo } from "@/types";
+
+/*
+ * Reliable sending.
+ *
+ * 1. The message gets a clientId and shows at once as "sending" (outbox).
+ * 2. It goes to the server with that clientId. The server's ack (or the
+ *    `message:new` broadcast, whichever comes first) carries the saved copy,
+ *    which replaces the pending one.
+ * 3. No answer in time, or an error: it shows "Not sent · Retry". Retrying
+ *    reuses the clientId and the server de-duplicates, so a send that did
+ *    get through is never stored twice.
+ *
+ * While the socket is down, socket.io buffers the emit and sends it on
+ * reconnect; failed messages are also retried then (see retryFailed).
+ */
+
+const SEND_TIMEOUT_MS = 15_000;
+
+export const newClientId = (): string =>
+  `c_${crypto.randomUUID().replace(/-/g, "")}`.slice(0, 34);
+
+const toReplyTo = (message: IMessage | null): IReplyTo | null =>
+  message
+    ? {
+        _id: message._id,
+        content: message.content,
+        type: message.type,
+        isDeleted: message.isDeleted,
+        sender: { _id: message.sender._id, name: message.sender.name },
+      }
+    : null;
+
+/** Stores the server's copy and retires the pending one. */
+export function confirmMessage(message: IMessage): void {
+  const userId = useAuthStore.getState().user?._id ?? "";
+  const { knownChat } = chatCache(queryClient).addMessage(message, {
+    currentUserId: userId,
+    viewing: true, // your own message never counts as unread
+  });
+  if (!knownChat) void queryClient.invalidateQueries({ queryKey: ["chats"] });
+  const { clientId } = message;
+  if (clientId && useOutboxStore.getState().find(clientId)) {
+    // Mark it done now (so a late timeout can't flag it failed), and remove it
+    // once the query cache has re-rendered the confirmed copy in its place
+    useOutboxStore.getState().update(clientId, { confirmed: true });
+    setTimeout(() => useOutboxStore.getState().remove(clientId), 100);
+  }
+}
+
+const fail = (clientId: string, error: string) => {
+  // Already confirmed by the broadcast? Then nothing failed.
+  const entry = useOutboxStore.getState().find(clientId);
+  if (entry && !entry.confirmed) {
+    useOutboxStore.getState().update(clientId, { status: "failed", error });
+  }
+};
+
+function emitText(entry: IOutgoingMessage): void {
+  getSocket()
+    .timeout(SEND_TIMEOUT_MS)
+    .emit(
+      "message:send",
+      {
+        chatId: entry.chatId,
+        content: entry.content,
+        clientId: entry.clientId,
+        ...(entry.replyTo && { replyTo: entry.replyTo._id }),
+      },
+      (err, res) => {
+        if (err) return fail(entry.clientId, "No connection");
+        if (res.ok) confirmMessage(res.message);
+        else fail(entry.clientId, res.error);
+      },
+    );
+}
+
+async function uploadImage(entry: IOutgoingMessage): Promise<void> {
+  if (!entry.file) return fail(entry.clientId, "Image is no longer available");
+  const form = new FormData();
+  form.append("image", entry.file);
+  form.append("clientId", entry.clientId);
+  if (entry.replyTo) form.append("replyTo", entry.replyTo._id);
+
+  try {
+    const { data } = await api.post<ApiResponse<IMessage>>(
+      `/chats/${entry.chatId}/messages/image`,
+      form,
+      {
+        headers: { "Content-Type": "multipart/form-data" },
+        onUploadProgress: (e) => {
+          if (e.total) {
+            useOutboxStore.getState().update(entry.clientId, { progress: e.loaded / e.total });
+          }
+        },
+      },
+    );
+    if (data.data) confirmMessage(data.data);
+  } catch (error) {
+    const message =
+      (error as { response?: { data?: { message?: string } } })?.response?.data?.message ??
+      "Upload failed";
+    fail(entry.clientId, message);
+  }
+}
+
+function dispatch(entry: IOutgoingMessage): void {
+  if (entry.type === "image") void uploadImage(entry);
+  else emitText(entry);
+}
+
+export function sendText(chatId: string, content: string, replyTo: IMessage | null): void {
+  const entry: IOutgoingMessage = {
+    clientId: newClientId(),
+    chatId,
+    type: "text",
+    content,
+    replyTo: toReplyTo(replyTo),
+    createdAt: new Date().toISOString(),
+    status: "sending",
+  };
+  useOutboxStore.getState().add(entry);
+  dispatch(entry);
+}
+
+/** Reads an image's pixel size so the pending bubble has the right shape. */
+const readImageSize = (url: string): Promise<{ width: number; height: number } | null> =>
+  new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+
+export async function sendImage(
+  chatId: string,
+  file: File,
+  replyTo: IMessage | null,
+): Promise<void> {
+  const previewUrl = URL.createObjectURL(file);
+  const entry: IOutgoingMessage = {
+    clientId: newClientId(),
+    chatId,
+    type: "image",
+    content: "",
+    replyTo: toReplyTo(replyTo),
+    createdAt: new Date().toISOString(),
+    status: "sending",
+    file,
+    previewUrl,
+    image: await readImageSize(previewUrl),
+    progress: 0,
+  };
+  useOutboxStore.getState().add(entry);
+  dispatch(entry);
+}
+
+export function retryMessage(clientId: string): void {
+  const entry = useOutboxStore.getState().find(clientId);
+  if (!entry) return;
+  useOutboxStore.getState().update(clientId, { status: "sending", error: undefined, progress: 0 });
+  dispatch({ ...entry, status: "sending" });
+}
+
+/** After a reconnect: try everything that failed again (safe: sends are idempotent). */
+export function retryFailed(): void {
+  useOutboxStore
+    .getState()
+    .all()
+    .filter((m) => m.status === "failed")
+    .forEach((m) => retryMessage(m.clientId));
+}
+
+export function discardMessage(clientId: string): void {
+  useOutboxStore.getState().remove(clientId);
+}
+
+/** Tells the server you've seen the chat and clears its badge locally. */
+export function markChatRead(chatId: string): void {
+  getSocket().emit("message:read", { chatId });
+  chatCache(queryClient).setList((list) => clearUnread(list, chatId));
+}
+
+/** True when the user can see this chat right now. */
+export function isViewingChat(chatId: string): boolean {
+  return (
+    useChatStore.getState().activeChatId === chatId &&
+    typeof document !== "undefined" &&
+    document.visibilityState === "visible" &&
+    document.hasFocus()
+  );
+}

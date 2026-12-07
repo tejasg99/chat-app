@@ -8,10 +8,11 @@ import { verifyAccessToken } from "../utils/token.ts";
 import { findUserById } from "../repositories/auth.repository.ts";
 import { createRedisClient } from "../config/redis.ts";
 import { registerSocketHandlers } from "./socket.handler.ts";
-import { setIoInstance } from "../controllers/reaction.controller.ts";
-import { setMessageIoInstance } from "../controllers/message.controller.ts";
 import { setAuthIoInstance, sessionRoom } from "../controllers/auth.controller.ts";
 import { isSessionActive } from "../services/session.service.ts";
+import { findChatIdsByUserId } from "../repositories/chat.repository.ts";
+import { chatRoom, setRealtimeServer, userRoom } from "./realtime.ts";
+import { HEARTBEAT_MS, refreshSockets } from "../services/presence.service.ts";
 import type {
   ServerToClientEvents,
   ClientToServerEvents,
@@ -77,11 +78,8 @@ export const initSocket = async (
     logger.info("Socket.io Redis adapter initialized");
   }
 
-  // ─── Share io with reaction controller for REST-triggered broadcasts ────────
-  setIoInstance(io);
-
-  // Message controller — broadcasts image messages after Cloudinary upload
-  setMessageIoInstance(io);
+  // Services broadcast through sockets/realtime.ts, whichever path made the change
+  setRealtimeServer(io);
 
   // Auth controller — disconnects a session's sockets on logout / revocation
   setAuthIoInstance(io);
@@ -105,9 +103,10 @@ export const initSocket = async (
     }
 
     try {
-      const [user, active] = await Promise.all([
+      const [user, active, chatIds] = await Promise.all([
         findUserById(payload.userId),
         payload.sid ? isSessionActive(payload.sid, payload.userId) : false,
+        findChatIdsByUserId(payload.userId),
       ]);
 
       if (!user) return next(new Error("User not found"));
@@ -119,6 +118,7 @@ export const initSocket = async (
       socket.data.email = user.email;
       socket.data.sessionId = payload.sid;
       socket.data.tokenExpiresAt = payload.exp * 1000;
+      socket.data.chatIds = chatIds;
 
       next();
     } catch (err) {
@@ -130,12 +130,32 @@ export const initSocket = async (
   // ─── Register Handlers ──────────────────────────────────────────────────────
   io.on("connection", (socket) => {
     logger.info(`Socket connected: ${socket.id} | User: ${socket.data.userId}`);
-    // Lets logout / session revocation cut this socket from any node
-    socket.join(sessionRoom(socket.data.sessionId));
+    // Rooms are joined before any handler runs, so nothing sent from here on is missed:
+    //   session:<id>  lets logout / session revocation cut this socket from any node
+    //   user:<id>     everything addressed to the user (new chats, presence, removals)
+    //   chat:<id>     every chat they're in, open or not, so the whole list stays live
+    socket.join([
+      sessionRoom(socket.data.sessionId),
+      userRoom(socket.data.userId),
+      ...socket.data.chatIds.map(chatRoom),
+    ]);
     registerSocketHandlers(io, socket);
   });
 
+  // ─── Presence heartbeat ─────────────────────────────────────────────────────
+  // Keeps this node's sockets' presence entries alive; if the node dies they expire
+  const heartbeat = setInterval(() => {
+    const local = [...io.of("/").sockets.values()].map((s) => ({
+      userId: s.data.userId,
+      socketId: s.id,
+    }));
+    refreshSockets(local).catch((err) => logger.error({ err }, "Presence heartbeat failed"));
+  }, HEARTBEAT_MS);
+  heartbeat.unref();
+
   const close = async (): Promise<void> => {
+    clearInterval(heartbeat);
+    setRealtimeServer(null);
     await io.close();
     await Promise.all(adapterClients.map((c) => c.quit().catch(() => undefined)));
   };

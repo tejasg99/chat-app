@@ -5,13 +5,12 @@ import { useRouter } from "next/navigation";
 import { useDebounce } from "use-debounce";
 import { toast } from "sonner";
 import { Search, Loader2, X, Users } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import api from "@/lib/axios";
 import { ApiResponse, IChat, IUserWithEmail } from "@/types";
-import { useChatStore } from "@/stores/chatStore";
+import { chatCache } from "@/lib/chatCache";
 import { useAuthStore } from "@/stores/authStore";
-import { getSocket } from "@/lib/socket";
 import { UserAvatar } from "@/components/user/UserAvatar";
 
 import {
@@ -35,7 +34,7 @@ export function NewGroupChatModal({
 }: NewGroupChatModalProps) {
   const router = useRouter();
   const currentUser = useAuthStore((s) => s.user);
-  const { addChat, setActiveChat } = useChatStore();
+  const queryClient = useQueryClient();
 
   const [groupName, setGroupName] = useState("");
   const [search, setSearch] = useState("");
@@ -90,16 +89,13 @@ export function NewGroupChatModal({
     try {
       const { data } = await api.post<ApiResponse<IChat>>("/chats/group", {
         name: groupName.trim(),
-        memberIds: selectedUsers.map((u) => u._id),
+        members: selectedUsers.map((u) => u._id),
       });
       if (!data.data) throw new Error(data.message);
 
       const chat = data.data;
-      addChat(chat);
-      setActiveChat(chat);
-
-      // Join socket room immediately after creation
-      getSocket().emit("chat:join", chat._id);
+      // The server already subscribed our sockets to the new chat's room
+      chatCache(queryClient).upsertChat(chat);
 
       toast.success(`Group "${chat.name}" created!`);
       onOpenChange(false);

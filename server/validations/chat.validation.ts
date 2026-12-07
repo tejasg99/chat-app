@@ -19,6 +19,9 @@ export const createGroupChatSchema = z.object({
   avatar: z.url("Avatar must be a valid URL").optional(),
 });
 
+/** Id a client makes up for a message it sends, so retries don't duplicate it */
+export const clientIdSchema = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/, "Invalid client id");
+
 export const sendMessageSchema = z.object({
   content: z
     .string({ error: "Message content is required" })
@@ -27,6 +30,7 @@ export const sendMessageSchema = z.object({
     .max(5000, "Message cannot exceed 5000 characters"),
   type: z.enum(["text", "image", "system"]).default("text"),
   replyTo: z.string().optional(),
+  clientId: clientIdSchema.optional(),
 });
 
 // ─── Cursor-based pagination schema ───────────────────────────────────────────

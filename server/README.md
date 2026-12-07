@@ -226,8 +226,36 @@ socket.emit("auth:refresh", newAccessToken, ({ ok }) => {});
 
 ### Events — Client → Server
 
-| Event          | Payload                | Description    |
-| -------------- | ---------------------- | -------------- |
+| Event | Payload | Description |
+| --- | --- | --- |
+| `message:send` | `{ chatId, content, replyTo?, clientId? }` + ack | Send a message. The ack returns the saved message or an error. Resending with the same `clientId` never duplicates. |
+| `message:delete` | `{ messageId }` | Delete your message |
+| `message:read` | `{ chatId }` | Mark the chat read up to its newest message |
+| `message:react` | `{ messageId, emoji }` | Toggle a reaction |
+| `typing:start` / `typing:stop` | `{ chatId }` | Typing indicator (repeat `start` every few seconds while typing) |
+| `auth:refresh` | `token` + ack | Hand the live socket a refreshed access token |
+
+Clients never join or leave rooms. On connect the server subscribes each socket to `user:<id>` and to every chat the user is in, and keeps that in sync when membership changes.
+
+### Events — Server → Client
+
+| Event | Payload | Description |
+| --- | --- | --- |
+| `message:new` | message + `deliveredTo` | New message in any of your chats |
+| `message:deleted` | `{ messageId, chatId }` | Message deleted |
+| `message:reaction` | `{ messageId, chatId, reactions }` | Reactions changed |
+| `chat:read` | `{ chatId, userId, at }` | A member read up to `at` (also clears your badge in other tabs) |
+| `chat:delivered` | `{ chatId, userId, at }` | Messages up to `at` reached one of the member's devices |
+| `chat:new` | chat | You were added to (or created) a chat |
+| `chat:updated` | chat | Members, admins or avatar changed |
+| `chat:removed` | `{ chatId }` | You're no longer in the chat |
+| `presence:snapshot` | `{ online }` | Your online contacts, sent on every connect |
+| `user:online` / `user:offline` | `{ userId, lastSeen? }` | A contact came online / went offline |
+| `typing:start` / `typing:stop` | `{ chatId, userId, name? }` | Typing indicator |
+| `auth:expired` | none | Sent before a socket with an expired token is dropped |
+| `error` | `{ message }` | Error |
+
+-------------- | ---------------------- | -------------- |
 | chat:join      | chatId                 | Join room      |
 | chat:leave     | chatId                 | Leave room     |
 | message:send   | `{ chatId, content }`  | Send message   |

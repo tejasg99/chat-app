@@ -80,7 +80,8 @@ describe("socket auth with sessions", () => {
 
   it("disconnects the socket when its access token expires", async () => {
     const user = await createTestUser();
-    const socket = await connect(tokenFor(user, 1));
+    // exp is whole seconds, so 1s could already be over by the handshake
+    const socket = await connect(tokenFor(user, 2));
     const expired = waitFor(socket, "auth:expired");
     const reason = waitFor<string>(socket, "disconnect");
     await expired;

@@ -1,12 +1,12 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 
 import { IChat, IMessage } from "@/types";
 import { useAuthStore } from "@/stores/authStore";
-import { getSocket } from "@/lib/socket";
+import { usePresenceStore, type TypingUser } from "@/stores/presenceStore";
 import { useReactions } from "@/hooks/useReactions";
-import { useMessageStore } from "@/stores/messageStore";
+import { isViewingChat, markChatRead } from "@/lib/messaging";
 
 import { ChatHeader } from "./ChatHeader";
 import { MessageList } from "./MessageList";
@@ -16,6 +16,8 @@ import { TypingIndicator } from "./TypingIndicator";
 interface ChatWindowProps {
   chat: IChat;
 }
+
+const NO_TYPING: TypingUser[] = [];
 
 function getChatDisplayName(chat: IChat, currentUserId: string): string {
   if (chat.type === "group") return chat.name ?? "Group Chat";
@@ -27,115 +29,45 @@ export function ChatWindow({ chat }: ChatWindowProps) {
   const currentUser = useAuthStore((s) => s.user);
   const { handleReact } = useReactions(chat._id);
   const [replyTo, setReplyTo] = useState<IMessage | null>(null);
-
-  // Map of userId → name for currently typing users
-  const [typingUsers, setTypingUsers] = useState<Map<string, string>>(
-    new Map(),
-  );
+  const typing = usePresenceStore((s) => s.typingUsers[chat._id] ?? NO_TYPING);
 
   const chatName = getChatDisplayName(chat, currentUser?._id ?? "");
-  const currentUserId = currentUser?._id;
 
-  // Tell the server we've read this chat, and mark it read locally so our own
-  // unread count clears without waiting for a refetch
-  const markChatRead = useCallback(() => {
-    getSocket().emit("message:read", { chatId: chat._id });
-    if (currentUserId) {
-      useMessageStore.getState().markAllRead(chat._id, currentUserId);
-    }
-  }, [chat._id, currentUserId]);
-
-  // ── Join socket room + initial read receipt ───────────────────────────────
+  // ── Read receipts ─────────────────────────────────────────────────────────
+  // Mark read on open, and again whenever the tab comes back into view.
+  // Messages arriving while you look are marked read in useRealtime.
   useEffect(() => {
-    const socket = getSocket();
-    socket.emit("chat:join", chat._id);
-    markChatRead();
-
-    return () => {
-      socket.emit("chat:leave", chat._id);
+    const chatId = chat._id;
+    const readIfViewing = () => {
+      if (isViewingChat(chatId)) markChatRead(chatId);
     };
-  }, [chat._id, markChatRead]);
-
-  // ── Typing indicator listeners ────────────────────────────────────────────
-  useEffect(() => {
-    const socket = getSocket();
-
-    function onTypingStart({
-      chatId,
-      userId,
-      name,
-    }: {
-      chatId: string;
-      userId: string;
-      name: string;
-    }) {
-      if (chatId !== chat._id || userId === currentUser?._id) return;
-      setTypingUsers((prev) => new Map(prev).set(userId, name));
-    }
-
-    function onTypingStop({
-      chatId,
-      userId,
-    }: {
-      chatId: string;
-      userId: string;
-    }) {
-      if (chatId !== chat._id) return;
-      setTypingUsers((prev) => {
-        const next = new Map(prev);
-        next.delete(userId);
-        return next;
-      });
-    }
-
-    socket.on("typing:start", onTypingStart);
-    socket.on("typing:stop", onTypingStop);
-
+    markChatRead(chatId);
+    window.addEventListener("focus", readIfViewing);
+    document.addEventListener("visibilitychange", readIfViewing);
     return () => {
-      socket.off("typing:start", onTypingStart);
-      socket.off("typing:stop", onTypingStop);
+      window.removeEventListener("focus", readIfViewing);
+      document.removeEventListener("visibilitychange", readIfViewing);
     };
-  }, [chat._id, currentUser?._id]);
-
-  // ── Mark as read on incoming messages (if tab is focused) ─────────────────
-  useEffect(() => {
-    const socket = getSocket();
-
-    function onNewMessage(message: IMessage) {
-      if (message.chat !== chat._id) return;
-      if (document.hasFocus()) markChatRead();
-    }
-
-    socket.on("message:new", onNewMessage);
-    return () => {
-      socket.off("message:new", onNewMessage);
-    };
-  }, [chat._id, markChatRead]);
-
-  const typingNames = Array.from(typingUsers.values());
+  }, [chat._id]);
 
   return (
     <div className="flex flex-col h-full">
-      {/* Header */}
       <ChatHeader chat={chat} />
       <div className="flex flex-col bg-chat-doodle overflow-hidden h-full">
-        {/* Messages */}
         <MessageList
-          chatId={chat._id}
+          chat={chat}
           chatName={chatName}
           onReply={setReplyTo}
           onReact={handleReact}
         />
 
-        {/* Typing indicator */}
-        <TypingIndicator names={typingNames} />
+        <TypingIndicator names={typing.map((t) => t.name)} />
 
-        {/* Input */}
         <MessageInput
           chatId={chat._id}
           replyTo={replyTo}
           onClearReply={() => setReplyTo(null)}
-        />        
+        />
       </div>
     </div>
   );

@@ -59,17 +59,19 @@ A production-ready real-time chat application built with an emphasis on design a
 - Email/password signup with Google OAuth support (Google is optional and switches off when its keys aren't set).
 - Per-device sessions with rotating refresh tokens and reuse detection; sign out of one device or all of them; change password.
 - Access token held in memory only and refreshed silently before it expires; the socket is handed each new token, so idle tabs keep working.
-- Edit display names, upload avatars (needs Cloudinary), and view user presence. ⚠️ Avatar upload clears the logged-in user (M1). Presence is wrong with multiple tabs (M3).
+- Edit display names, upload avatars (needs Cloudinary), and see who's online. Presence counts every tab and device, ignores page reloads, and goes only to people you share a chat with.
 - Block/unblock users and submit reports. ⚠️ Blocking isn't enforced on messaging yet (M4).
 
 ### Real-Time Messaging & Chats
-- Live send/receive using Socket.io for text, and images via REST multipart (needs Cloudinary). ⚠️ Image messages fail to render (M1).
-- Direct messages and multi-member group chats. ⚠️ People added to a new chat don't see it until they reload (M3).
+- Live send/receive using Socket.io for text, and images via REST multipart (needs Cloudinary) with upload progress.
+- Reliable sending: messages show at once as pending, are confirmed by the server, and offer Retry if they fail. Nothing is duplicated or lost across a dropped connection, and missed messages are fetched on reconnect.
+- Direct messages and multi-member group chats. New chats, added members and removals show up live for everyone involved.
+- Every chat stays live, not just the open one: order, previews and server-counted unread badges. The unread total shows in the tab title, with optional browser notifications.
+- Read receipts: sent, delivered and seen ticks; "Seen by N" in groups.
 - Optimistic emoji reactions.
-- Reply-to-message with inline preview banners. ⚠️ Replies received in real time crash the message list (M1).
-- 2-second debounced typing indicators.
+- Reply-to-message with inline preview banners.
+- Typing indicators that clear themselves if the typist disconnects.
 - Infinite scroll with preserved cursor positions.
-- ⚠️ **Not working yet:** real-time ordering of chats other than the open one, server-side unread counts, read receipts / "seen" UI (M3).
 
 ### UI / UX Polish
 - Dark/light modes. (A full UI redesign is planned in M6.)
@@ -116,7 +118,8 @@ Chat2vent/
 
 - **User**: Stores authentication details, profile info (avatar, display name), and active status.
 - **Chat**: Represents direct or group conversations, tracking participants, last message, and metadata.
-- **Message**: Contains the payload (text/image), sender reference, chat reference, read receipts, and reactions.
+- **Message**: Contains the payload (text/image), sender reference, chat reference, reactions, and the sender's `clientId` for idempotent sends.
+- **ChatMemberState**: Per member and chat, how far they've read and received. Drives unread counts and read receipts.
 - **Report**: Tracks user-submitted reports for moderation.
 
 ---
@@ -164,8 +167,35 @@ Full list in [server/README.md](server/README.md).
 ## Socket.io Events
 
 ### Client → Server
-| Event          | Payload                | Description    |
-| -------------- | ---------------------- | -------------- |
+| Event | Payload | Description |
+| --- | --- | --- |
+| `message:send` | `{ chatId, content, replyTo?, clientId? }` + ack | Send a message. The ack returns the saved message or an error. Resending with the same `clientId` never duplicates. |
+| `message:delete` | `{ messageId }` | Delete your message |
+| `message:read` | `{ chatId }` | Mark the chat read up to its newest message |
+| `message:react` | `{ messageId, emoji }` | Toggle a reaction |
+| `typing:start` / `typing:stop` | `{ chatId }` | Typing indicator (repeat `start` every few seconds while typing) |
+| `auth:refresh` | `token` + ack | Hand the live socket a refreshed access token |
+
+Clients never join or leave rooms. On connect the server subscribes each socket to `user:<id>` and to every chat the user is in, and keeps that in sync when membership changes.
+
+### Server → Client
+| Event | Payload | Description |
+| --- | --- | --- |
+| `message:new` | message + `deliveredTo` | New message in any of your chats |
+| `message:deleted` | `{ messageId, chatId }` | Message deleted |
+| `message:reaction` | `{ messageId, chatId, reactions }` | Reactions changed |
+| `chat:read` | `{ chatId, userId, at }` | A member read up to `at` (also clears your badge in other tabs) |
+| `chat:delivered` | `{ chatId, userId, at }` | Messages up to `at` reached one of the member's devices |
+| `chat:new` | chat | You were added to (or created) a chat |
+| `chat:updated` | chat | Members, admins or avatar changed |
+| `chat:removed` | `{ chatId }` | You're no longer in the chat |
+| `presence:snapshot` | `{ online }` | Your online contacts, sent on every connect |
+| `user:online` / `user:offline` | `{ userId, lastSeen? }` | A contact came online / went offline |
+| `typing:start` / `typing:stop` | `{ chatId, userId, name? }` | Typing indicator |
+| `auth:expired` | none | Sent before a socket with an expired token is dropped |
+| `error` | `{ message }` | Error |
+
+-------------- | ---------------------- | -------------- |
 | `chat:join`      | `chatId`                 | Join room      |
 | `chat:leave`     | `chatId`                 | Leave room     |
 | `message:send`   | `{ chatId, content }`  | Send message   |

@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { useAuthStore } from "./authStore";
-import { useMessageStore } from "./messageStore";
-import { useChatStore } from "./chatStore";
-import { me, makeMessage } from "@/test/fixtures/messages";
-import type { IChat } from "@/types";
+import { useOutboxStore } from "./outboxStore";
+import { usePresenceStore } from "./presenceStore";
+import { me } from "@/test/fixtures/messages";
+import type { IOutgoingMessage } from "@/types";
 
 describe("authStore.updateUser (B3)", () => {
   beforeEach(() => useAuthStore.setState({ user: me }));
@@ -23,65 +23,66 @@ describe("authStore.updateUser (B3)", () => {
   });
 });
 
-describe("messageStore", () => {
-  beforeEach(() => useMessageStore.setState({ messages: {} }));
+const outgoing = (overrides: Partial<IOutgoingMessage> = {}): IOutgoingMessage => ({
+  clientId: "c_one",
+  chatId: "c-1",
+  type: "text",
+  content: "hi",
+  replyTo: null,
+  createdAt: "2026-01-01T10:00:00.000Z",
+  status: "sending",
+  ...overrides,
+});
 
-  it("markRead adds the reader to exactly the given messages (B4)", () => {
-    const [a, b] = [makeMessage(), makeMessage()];
-    useMessageStore.getState().setMessages("c-1", [a, b]);
-    useMessageStore.getState().markRead("c-1", [a._id], "u-reader");
-    useMessageStore.getState().markRead("c-1", [a._id], "u-reader"); // idempotent
+describe("outboxStore", () => {
+  beforeEach(() => useOutboxStore.setState({ byChat: {} }));
 
-    const [ra, rb] = useMessageStore.getState().messages["c-1"];
-    expect(ra.readBy).toEqual(["u-reader"]);
-    expect(rb.readBy).toEqual([]);
+  it("keeps pending messages per chat and updates them by clientId", () => {
+    const outbox = useOutboxStore.getState();
+    outbox.add(outgoing());
+    outbox.add(outgoing({ clientId: "c_two", chatId: "c-2" }));
+    outbox.update("c_one", { status: "failed", error: "No connection" });
+
+    expect(useOutboxStore.getState().byChat["c-1"]).toEqual([
+      expect.objectContaining({ clientId: "c_one", status: "failed" }),
+    ]);
+    expect(useOutboxStore.getState().find("c_two")?.chatId).toBe("c-2");
   });
 
-  it("markAllRead skips your own messages", () => {
-    const theirs = makeMessage();
-    const mine = makeMessage({ sender: { _id: me._id, name: me.name } });
-    useMessageStore.getState().setMessages("c-1", [theirs, mine]);
-    useMessageStore.getState().markAllRead("c-1", me._id);
+  it("frees an image preview when its entry is removed", () => {
+    const revoked: string[] = [];
+    URL.revokeObjectURL = (url: string) => void revoked.push(url);
+    useOutboxStore.getState().add(outgoing({ type: "image", previewUrl: "blob:x" }));
 
-    const [rTheirs, rMine] = useMessageStore.getState().messages["c-1"];
-    expect(rTheirs.readBy).toEqual([me._id]);
-    expect(rMine.readBy).toEqual([]);
-  });
-
-  it("deleteMessage tombstones the message and blanks replies to it (B12)", () => {
-    const parent = makeMessage({ content: "secret" });
-    const reply = makeMessage({
-      replyTo: {
-        _id: parent._id,
-        content: "secret",
-        type: "text",
-        isDeleted: false,
-        sender: { _id: "u-grace", name: "Grace" },
-      },
-    });
-    useMessageStore.getState().setMessages("c-1", [parent, reply]);
-    useMessageStore.getState().deleteMessage("c-1", parent._id);
-
-    const [rParent, rReply] = useMessageStore.getState().messages["c-1"];
-    expect(rParent).toMatchObject({ isDeleted: true, content: "" });
-    expect(rReply.replyTo).toMatchObject({ isDeleted: true, content: "" });
+    useOutboxStore.getState().remove("c_one");
+    expect(useOutboxStore.getState().all()).toEqual([]);
+    expect(revoked).toEqual(["blob:x"]);
   });
 });
 
-describe("chatStore.markLastMessageDeleted (B12)", () => {
-  it("turns the preview into a tombstone only if it was the deleted message", () => {
-    const last = makeMessage({ content: "bye" });
-    const chat = { _id: "c-1", lastMessage: last } as IChat;
-    useChatStore.setState({ chats: [chat], activeChat: chat });
+describe("presenceStore", () => {
+  beforeEach(() => usePresenceStore.getState().reset());
 
-    useChatStore.getState().markLastMessageDeleted("c-1", "some-other-id");
-    expect(useChatStore.getState().chats[0].lastMessage?.isDeleted).toBe(false);
+  it("a snapshot replaces the online set; offline records lastSeen", () => {
+    const presence = usePresenceStore.getState();
+    presence.setOnline("u-stale");
+    presence.setInitialPresence(["u-a", "u-b"]);
+    presence.setOffline("u-b", "2026-01-01T12:00:00.000Z");
 
-    useChatStore.getState().markLastMessageDeleted("c-1", last._id);
-    expect(useChatStore.getState().chats[0].lastMessage).toMatchObject({
-      isDeleted: true,
-      content: "",
-    });
-    expect(useChatStore.getState().activeChat?.lastMessage?.isDeleted).toBe(true);
+    const state = usePresenceStore.getState();
+    expect([...state.onlineUsers]).toEqual(["u-a"]);
+    expect(state.lastSeen["u-b"]).toBe("2026-01-01T12:00:00.000Z");
+  });
+
+  it("tracks typing per chat without duplicates", () => {
+    const presence = usePresenceStore.getState();
+    presence.addTyping("c-1", "u-a", "Ada");
+    presence.addTyping("c-1", "u-a", "Ada");
+    presence.addTyping("c-2", "u-b", "Bob");
+    presence.removeTyping("c-1", "u-a");
+
+    const typing = usePresenceStore.getState().typingUsers;
+    expect(typing["c-1"]).toEqual([]);
+    expect(typing["c-2"]).toEqual([{ userId: "u-b", name: "Bob" }]);
   });
 });

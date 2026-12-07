@@ -5,7 +5,7 @@ import { User } from "../../models/user.model.ts";
 import {
   createMessage,
   findMessagesByChat,
-  markMessagesAsRead,
+  countUnreadByChat,
   softDeleteMessage,
 } from "../../repositories/message.repository.ts";
 import { toMessageDTO } from "../../utils/serializers.ts";
@@ -103,25 +103,39 @@ describe("softDeleteMessage", () => {
   });
 });
 
-describe("markMessagesAsRead", () => {
-  it("marks only others' unread, undeleted messages and returns their ids (B4)", async () => {
+describe("countUnreadByChat", () => {
+  it("counts others' undeleted messages after the read mark", async () => {
     const chat = new Types.ObjectId();
     const reader = new Types.ObjectId();
     const other = new Types.ObjectId();
+    const t = (s: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, s));
 
-    const unread = await Message.create({ chat, sender: other, content: "a" });
-    await Message.create({ chat, sender: other, content: "b", readBy: [reader] }); // already read
-    await Message.create({ chat, sender: reader, content: "c" }); // own message
-    await Message.create({ chat, sender: other, content: "d", isDeleted: true }); // deleted
-    await Message.create({ chat: new Types.ObjectId(), sender: other, content: "e" }); // other chat
+    await Message.create({ chat, sender: other, content: "old", createdAt: t(1) }); // before the mark
+    await Message.create({ chat, sender: other, content: "new", createdAt: t(5) });
+    await Message.create({ chat, sender: reader, content: "own", createdAt: t(6) });
+    await Message.create({ chat, sender: other, content: "x", isDeleted: true, createdAt: t(7) });
+    await Message.create({ chat: new Types.ObjectId(), sender: other, content: "elsewhere" });
 
-    const ids = await markMessagesAsRead(chat.toString(), reader.toString());
-    expect(ids).toEqual([unread._id.toString()]);
+    const counts = await countUnreadByChat(reader.toString(), [
+      { chatId: chat.toString(), lastReadAt: t(2) },
+    ]);
+    expect(counts.get(chat.toString())).toBe(1);
+  });
 
-    const after = await Message.findById(unread._id).lean();
-    expect(after?.readBy.map(String)).toContain(reader.toString());
+  it("falls back to readBy for chats with no read mark yet", async () => {
+    const chat = new Types.ObjectId();
+    const quiet = new Types.ObjectId();
+    const reader = new Types.ObjectId();
+    const other = new Types.ObjectId();
 
-    // Nothing left to mark
-    expect(await markMessagesAsRead(chat.toString(), reader.toString())).toEqual([]);
+    await Message.create({ chat, sender: other, content: "a" });
+    await Message.create({ chat, sender: other, content: "b", readBy: [reader] });
+
+    const counts = await countUnreadByChat(reader.toString(), [
+      { chatId: chat.toString(), lastReadAt: null },
+      { chatId: quiet.toString(), lastReadAt: null },
+    ]);
+    expect(counts.get(chat.toString())).toBe(1);
+    expect(counts.has(quiet.toString())).toBe(false);
   });
 });

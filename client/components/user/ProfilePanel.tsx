@@ -33,7 +33,8 @@ interface ProfilePanelProps {
 export function ProfilePanel({ userId, onClose }: ProfilePanelProps) {
   const { user: currentUser, setUser } = useAuthStore();
   const queryClient = useQueryClient();
-  const isOnline = usePresenceStore((s) => s.isOnline);
+  // Profiles open from chats, so this is a contact: live presence is authoritative
+  const online = usePresenceStore((s) => s.onlineUsers.has(userId));
   const [showReport, setShowReport] = useState(false);
   const [blockLoading, setBlockLoading] = useState(false);
 
@@ -94,7 +95,6 @@ export function ProfilePanel({ userId, onClose }: ProfilePanelProps) {
     }
   }
 
-  const online = profile ? isOnline(profile._id) || profile.isOnline : false;
 
   return (
     <>

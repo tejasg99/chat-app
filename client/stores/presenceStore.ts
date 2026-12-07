@@ -1,66 +1,77 @@
 import { create } from "zustand";
 
-interface TypingUser {
+export interface TypingUser {
   userId: string;
   name: string;
 }
 
+/*
+ * Live presence and typing, fed only by socket events:
+ *   presence:snapshot  replaces the online set on every (re)connect
+ *   user:online/offline keep it current; offline carries lastSeen
+ */
 interface PresenceState {
-  // Set of online user IDs
   onlineUsers: Set<string>;
-  // Map of chatId → typing users
+  /** lastSeen from user:offline events, newer than any fetched user object */
+  lastSeen: Record<string, string>;
+  /** chatId → people typing there */
   typingUsers: Record<string, TypingUser[]>;
 
-  // Actions
   setOnline: (userId: string) => void;
-  setOffline: (userId: string) => void;
+  setOffline: (userId: string, lastSeen?: string) => void;
   setInitialPresence: (userIds: string[]) => void;
   addTyping: (chatId: string, userId: string, name: string) => void;
   removeTyping: (chatId: string, userId: string) => void;
   isOnline: (userId: string) => boolean;
+  reset: () => void;
 }
 
 export const usePresenceStore = create<PresenceState>()((set, get) => ({
   onlineUsers: new Set(),
+  lastSeen: {},
   typingUsers: {},
 
   setOnline: (userId) =>
-    set((state) => ({
-      onlineUsers: new Set([...state.onlineUsers, userId]),
-    })),
+    set((state) =>
+      state.onlineUsers.has(userId)
+        ? state
+        : { onlineUsers: new Set([...state.onlineUsers, userId]) },
+    ),
 
-  setOffline: (userId) =>
+  setOffline: (userId, lastSeen) =>
     set((state) => {
-      const updated = new Set(state.onlineUsers);
-      updated.delete(userId);
-      return { onlineUsers: updated };
+      const onlineUsers = new Set(state.onlineUsers);
+      onlineUsers.delete(userId);
+      return {
+        onlineUsers,
+        ...(lastSeen && { lastSeen: { ...state.lastSeen, [userId]: lastSeen } }),
+      };
     }),
 
-  setInitialPresence: (userIds) =>
-    set({ onlineUsers: new Set(userIds) }),
+  setInitialPresence: (userIds) => set({ onlineUsers: new Set(userIds) }),
 
   addTyping: (chatId, userId, name) =>
     set((state) => {
       const current = state.typingUsers[chatId] ?? [];
-      // Avoid duplicates
       if (current.some((u) => u.userId === userId)) return state;
       return {
-        typingUsers: {
-          ...state.typingUsers,
-          [chatId]: [...current, { userId, name }],
-        },
+        typingUsers: { ...state.typingUsers, [chatId]: [...current, { userId, name }] },
       };
     }),
 
   removeTyping: (chatId, userId) =>
-    set((state) => ({
-      typingUsers: {
-        ...state.typingUsers,
-        [chatId]: (state.typingUsers[chatId] ?? []).filter(
-          (u) => u.userId !== userId,
-        ),
-      },
-    })),
+    set((state) => {
+      const current = state.typingUsers[chatId] ?? [];
+      if (!current.some((u) => u.userId === userId)) return state;
+      return {
+        typingUsers: {
+          ...state.typingUsers,
+          [chatId]: current.filter((u) => u.userId !== userId),
+        },
+      };
+    }),
 
   isOnline: (userId) => get().onlineUsers.has(userId),
+
+  reset: () => set({ onlineUsers: new Set(), lastSeen: {}, typingUsers: {} }),
 }));

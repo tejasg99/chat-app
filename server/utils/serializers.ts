@@ -12,6 +12,7 @@ import type {
   MessageDTO,
   PublicUserDTO,
   ReactionDTO,
+  ReadStateDTO,
   ReplyToDTO,
   SelfUserDTO,
   UserSummaryDTO,
@@ -121,8 +122,8 @@ export const toMessageDTO = (raw: unknown): MessageDTO => {
         : null,
     replyTo: toReplyTo(m.replyTo),
     reactions: isDeleted ? [] : toReactionDTOs(m.reactions),
-    readBy: Array.isArray(m.readBy) ? m.readBy.map(id) : [],
     isDeleted,
+    clientId: typeof m.clientId === "string" ? m.clientId : null,
     createdAt: iso(m.createdAt),
     updatedAt: iso(m.updatedAt),
   };
@@ -130,11 +131,30 @@ export const toMessageDTO = (raw: unknown): MessageDTO => {
 
 // ─── Chats ────────────────────────────────────────────────────────────────────
 
-export const toChatDTO = (raw: unknown): ChatDTO => {
+const isoOrNull = (value: unknown): string | null => (value ? iso(value) : null);
+
+export const toReadStateDTO = (raw: unknown): ReadStateDTO => {
+  const r = asLoose(raw);
+  return {
+    user: id(r.user),
+    lastReadAt: isoOrNull(r.lastReadAt),
+    lastDeliveredAt: isoOrNull(r.lastDeliveredAt),
+  };
+};
+
+export interface ChatDTOExtras {
+  /** Member state documents for this chat (others are ignored) */
+  readStates?: unknown[];
+  unreadCount?: number;
+}
+
+export const toChatDTO = (raw: unknown, extras: ChatDTOExtras = {}): ChatDTO => {
   const c = asLoose(raw);
+  const chatId = id(c._id);
+  const memberIds = new Set((Array.isArray(c.members) ? c.members : []).map(id));
   const members = Array.isArray(c.members) ? c.members : [];
   return {
-    _id: id(c._id),
+    _id: chatId,
     type: (c.type as ChatDTO["type"]) ?? "direct",
     name: c.name ? String(c.name) : undefined,
     avatar: String(c.avatar ?? ""),
@@ -143,6 +163,12 @@ export const toChatDTO = (raw: unknown): ChatDTO => {
     lastMessage: isPopulated(c.lastMessage) ? toMessageDTO(c.lastMessage) : null,
     createdBy: id(c.createdBy),
     isActive: c.isActive !== false,
+    readStates: (extras.readStates ?? [])
+      .map(asLoose)
+      // Only this chat's current members
+      .filter((r) => id(r.chat) === chatId && memberIds.has(id(r.user)))
+      .map(toReadStateDTO),
+    ...(extras.unreadCount !== undefined && { unreadCount: extras.unreadCount }),
     createdAt: iso(c.createdAt),
     updatedAt: iso(c.updatedAt),
   };

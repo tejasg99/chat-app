@@ -80,28 +80,49 @@ export const softDeleteMessage = async (
     .lean<IMessage>()
     .exec();
 
+export const findMessageByClientId = async (
+  senderId: string,
+  clientId: string,
+): Promise<IMessage | null> =>
+  Message.findOne({ sender: senderId, clientId })
+    .populate(MESSAGE_POPULATE)
+    .lean<IMessage>()
+    .exec();
+
+/** The most recent message in a chat (deleted or not), or null if there are none. */
+export const findNewestMessage = async (
+  chatId: string,
+): Promise<Pick<IMessage, "_id" | "createdAt"> | null> =>
+  Message.findOne({ chat: chatId })
+    .sort({ _id: -1 })
+    .select("_id createdAt")
+    .lean<Pick<IMessage, "_id" | "createdAt">>()
+    .exec();
+
 /**
- * Adds `userId` to `readBy` on every message in the chat they haven't read
- * (excluding their own and deleted ones). Returns the ids that changed so
- * clients can update exactly those messages.
+ * Unread messages per chat for one user: messages from others, not deleted,
+ * sent after the user's read mark. Chats with no read mark yet (older data)
+ * fall back to the per-message `readBy` list.
  */
-export const markMessagesAsRead = async (chatId: string, userId: string): Promise<string[]> => {
-  const filter = {
-    chat: chatId,
-    readBy: { $ne: userId },
-    sender: { $ne: userId },
-    isDeleted: false,
-  };
+export const countUnreadByChat = async (
+  userId: string,
+  chats: { chatId: string; lastReadAt: Date | null }[],
+): Promise<Map<string, number>> => {
+  const counts = new Map<string, number>();
+  if (chats.length === 0) return counts;
 
-  const unread = await Message.find(filter).select("_id").lean<{ _id: Types.ObjectId }[]>().exec();
-  if (unread.length === 0) return [];
+  const user = new Types.ObjectId(userId);
+  const branches = chats.map(({ chatId, lastReadAt }) =>
+    lastReadAt
+      ? { chat: new Types.ObjectId(chatId), createdAt: { $gt: lastReadAt } }
+      : { chat: new Types.ObjectId(chatId), readBy: { $ne: user } },
+  );
 
-  const ids = unread.map((m) => m._id);
-  // Re-apply the filter so a concurrent read can't make us report stale ids
-  await Message.updateMany(
-    { ...filter, _id: { $in: ids } },
-    { $addToSet: { readBy: userId } },
-  ).exec();
+  const rows = await Message.aggregate<{ _id: Types.ObjectId; count: number }>([
+    { $match: { $or: branches, sender: { $ne: user }, isDeleted: false } },
+    { $group: { _id: "$chat", count: { $sum: 1 } } },
+  ]).exec();
 
-  return ids.map((objectId) => objectId.toString());
+  for (const row of rows) counts.set(row._id.toString(), row.count);
+  return counts;
 };

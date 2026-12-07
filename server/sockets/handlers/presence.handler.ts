@@ -1,6 +1,10 @@
 import type { Server, Socket } from "socket.io";
-import { setUserOnlineStatus } from "../../repositories/user.repository.ts";
-import { addOnlineUser, removeOnlineUser } from "../../config/redis.ts";
+import {
+  onlineContacts,
+  userSocketConnected,
+  userSocketDisconnected,
+} from "../../services/presence.service.ts";
+import { markDeliveredOnConnectService } from "../../services/message.service.ts";
 import { logger } from "../../utils/logger.ts";
 import type {
   ServerToClientEvents,
@@ -12,34 +16,28 @@ import type {
 type IoType = Server<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
 type SocketType = Socket<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
 
-export const registerPresenceHandlers = (io: IoType, socket: SocketType): void => {
-  const userId = socket.data.userId;
+export const registerPresenceHandlers = (_io: IoType, socket: SocketType): void => {
+  const { userId } = socket.data;
 
-  const handleConnect = async () => {
+  const connected = (async () => {
     try {
-      // Write to both MongoDB (persistent) and Redis (fast lookup)
-      await Promise.all([setUserOnlineStatus(userId, true), addOnlineUser(userId)]);
-
-      socket.broadcast.emit("user:online", { userId });
-      logger.debug(`User ${userId} is now online`);
+      const firstSocket = await userSocketConnected(userId, socket.id);
+      socket.emit("presence:snapshot", { online: await onlineContacts(userId) });
+      // Coming online receives everything sent while the user had no devices up
+      if (firstSocket) await markDeliveredOnConnectService(userId, socket.data.chatIds);
     } catch (error) {
-      logger.error({ error }, `Failed to set online status for ${userId}`);
+      logger.error({ error }, `Presence setup failed for ${userId}`);
     }
-  };
+  })();
 
-  const handleDisconnect = async () => {
+  socket.on("disconnect", async () => {
+    // Never uncount a socket before it was counted
+    await connected;
     try {
-      const lastSeen = new Date();
-
-      await Promise.all([setUserOnlineStatus(userId, false), removeOnlineUser(userId)]);
-
-      socket.broadcast.emit("user:offline", { userId, lastSeen });
-      logger.info(`Socket disconnected: ${socket.id} | User: ${userId}`);
+      await userSocketDisconnected(userId, socket.id);
     } catch (error) {
-      logger.error({ error }, `Failed to set offline status for ${userId}`);
+      logger.error({ error }, `Presence teardown failed for ${userId}`);
     }
-  };
-
-  handleConnect();
-  socket.on("disconnect", handleDisconnect);
+    logger.info(`Socket disconnected: ${socket.id} | User: ${userId}`);
+  });
 };

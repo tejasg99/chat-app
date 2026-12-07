@@ -131,10 +131,21 @@ export interface IMessage extends Document {
   /** Pixel size of an image message, from the upload provider */
   image?: { width: number; height: number };
   reactions: IReaction[];
+  /** Legacy: only used to count unread messages in chats with no read state yet */
   readBy: Types.ObjectId[];
   isDeleted: boolean;
+  clientId?: string;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** How far one member has read / received one chat (see chatMemberState.model.ts) */
+export interface IChatMemberState extends Document {
+  _id: Types.ObjectId;
+  chat: Types.ObjectId;
+  user: Types.ObjectId;
+  lastReadAt: Date | null;
+  lastDeliveredAt: Date | null;
 }
 
 // ─── Chat Service Inputs ──────────────────────────────────────────────────────
@@ -158,6 +169,8 @@ export interface SendMessageInput {
   type?: MessageType;
   replyTo?: string;
   image?: { width: number; height: number };
+  /** Client-made id that makes retries idempotent */
+  clientId?: string;
 }
 
 export interface GetMessagesInput {
@@ -219,10 +232,22 @@ export interface MessageDTO {
   image: { width: number; height: number } | null;
   replyTo: ReplyToDTO | null;
   reactions: ReactionDTO[];
-  readBy: string[];
   isDeleted: boolean;
+  /** Echo of the sender's client-made id, so the sender can match its pending copy */
+  clientId: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** A live message, plus which recipients had a device online to receive it */
+export interface NewMessagePayload extends MessageDTO {
+  deliveredTo: string[];
+}
+
+export interface ReadStateDTO {
+  user: string;
+  lastReadAt: string | null;
+  lastDeliveredAt: string | null;
 }
 
 export interface ChatDTO {
@@ -235,6 +260,10 @@ export interface ChatDTO {
   lastMessage: MessageDTO | null;
   createdBy: string;
   isActive: boolean;
+  /** Read/delivery progress of each member, for receipts */
+  readStates: ReadStateDTO[];
+  /** Messages from others the requesting user hasn't read. Absent on broadcasts to many users. */
+  unreadCount?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -291,25 +320,38 @@ export interface SocketUser {
   socketId: string;
 }
 
-export interface ReadReceiptPayload {
+/** A member's read or delivery mark moved forward */
+export interface ReceiptPayload {
   chatId: string;
   userId: string;
-  messageIds: string[];
-  readAt: Date;
+  /** ISO time; everything sent up to then is covered */
+  at: string;
 }
 
+export type SendMessageAck = { ok: true; message: MessageDTO } | { ok: false; error: string };
+
 export interface ServerToClientEvents {
-  "message:new": (message: MessageDTO) => void;
+  "message:new": (message: NewMessagePayload) => void;
   "message:deleted": (data: { messageId: string; chatId: string }) => void;
   "message:reaction": (data: {
     messageId: string;
     chatId: string;
     reactions: ReactionDTO[];
   }) => void;
-  "message:read": (data: ReadReceiptPayload) => void;
+  /** A member read the chat up to `at` (also reaches the reader's other tabs) */
+  "chat:read": (data: ReceiptPayload) => void;
+  /** Messages up to `at` reached one of the member's devices */
+  "chat:delivered": (data: ReceiptPayload) => void;
+  /** You were added to a chat (or created one) */
   "chat:new": (chat: ChatDTO) => void;
+  /** A chat you're in changed: members, admins, name or avatar */
+  "chat:updated": (chat: ChatDTO) => void;
+  /** You are no longer a member of this chat */
+  "chat:removed": (data: { chatId: string }) => void;
   "user:online": (data: { userId: string }) => void;
-  "user:offline": (data: { userId: string; lastSeen: Date }) => void;
+  "user:offline": (data: { userId: string; lastSeen: string }) => void;
+  /** Sent once on connect: which of your contacts are online right now */
+  "presence:snapshot": (data: { online: string[] }) => void;
   "typing:start": (data: { chatId: string; userId: string; name: string }) => void;
   "typing:stop": (data: { chatId: string; userId: string }) => void;
   error: (data: { message: string }) => void;
@@ -318,20 +360,21 @@ export interface ServerToClientEvents {
 }
 
 export interface ClientToServerEvents {
-  "message:send": (data: {
-    chatId: string;
-    content: string;
-    type?: MessageType;
-    replyTo?: string;
-  }) => void;
+  "message:send": (
+    data: {
+      chatId: string;
+      content: string;
+      type?: MessageType;
+      replyTo?: string;
+      clientId?: string;
+    },
+    ack?: (res: SendMessageAck) => void,
+  ) => void;
   "message:delete": (data: { messageId: string; chatId: string }) => void;
   "message:read": (data: { chatId: string }) => void;
   "message:react": (data: { messageId: string; chatId: string; emoji: string }) => void;
   "typing:start": (data: { chatId: string }) => void;
   "typing:stop": (data: { chatId: string }) => void;
-  /** Optional ack reports whether the join succeeded */
-  "chat:join": (chatId: string, ack?: (res: { ok: boolean }) => void) => void;
-  "chat:leave": (chatId: string) => void;
   /** Hands the socket a refreshed access token so it isn't disconnected at expiry */
   "auth:refresh": (token: string, ack?: (res: { ok: boolean }) => void) => void;
 }
@@ -342,6 +385,8 @@ export interface InterServerEvents {
 
 export interface SocketData {
   userId: string;
+  /** Chats the user belonged to at handshake; their rooms are joined on connect */
+  chatIds: string[];
   name: string;
   email: string;
   sessionId: string;

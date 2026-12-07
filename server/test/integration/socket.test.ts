@@ -57,13 +57,6 @@ describe("socket auth handshake", () => {
 
 // ─── Messaging ────────────────────────────────────────────────────────────────
 
-const join = (socket: Socket, chatId: string): Promise<void> =>
-  new Promise((resolve, reject) =>
-    socket.emit("chat:join", chatId, (res: { ok: boolean }) =>
-      res.ok ? resolve() : reject(new Error("join failed")),
-    ),
-  );
-
 const next = <T>(socket: Socket, event: string): Promise<T> =>
   new Promise((resolve) => socket.once(event, resolve));
 
@@ -72,7 +65,6 @@ describe("socket messaging", () => {
     const [a, b] = await Promise.all([createTestUser(), createTestUser()]);
     const chat = await createDirectChat(a, b);
     const [sa, sb] = await Promise.all([connect(a.accessToken), connect(b.accessToken)]);
-    await Promise.all([join(sa, chat._id), join(sb, chat._id)]);
 
     const first = next<MessageDTO>(sb, "message:new");
     sb.emit("message:send", { chatId: chat._id, content: "lunch?" });
@@ -92,19 +84,18 @@ describe("socket messaging", () => {
     sb.close();
   });
 
-  it("read receipts tell the room which messages the reader read (B4)", async () => {
+  it("read receipts tell the room how far the reader has read", async () => {
     const [a, b] = await Promise.all([createTestUser(), createTestUser()]);
     const chat = await createDirectChat(a, b);
     const [sa, sb] = await Promise.all([connect(a.accessToken), connect(b.accessToken)]);
-    await Promise.all([join(sa, chat._id), join(sb, chat._id)]);
 
     const delivered = next<MessageDTO>(sb, "message:new");
     sa.emit("message:send", { chatId: chat._id, content: "hi" });
     const message = await delivered;
 
-    const receipt = next<{ userId: string; messageIds: string[] }>(sa, "message:read");
+    const receipt = next<{ chatId: string; userId: string; at: string }>(sa, "chat:read");
     sb.emit("message:read", { chatId: chat._id });
-    expect(await receipt).toMatchObject({ userId: b._id, messageIds: [message._id] });
+    expect(await receipt).toEqual({ chatId: chat._id, userId: b._id, at: message.createdAt });
     sa.close();
     sb.close();
   });
@@ -113,7 +104,6 @@ describe("socket messaging", () => {
     const [a, b] = await Promise.all([createTestUser(), createTestUser()]);
     const chat = await createDirectChat(a, b);
     const sb = await connect(b.accessToken);
-    await join(sb, chat._id);
 
     const created = await request(app)
       .post(`/api/chats/${chat._id}/messages`)
@@ -129,15 +119,33 @@ describe("socket messaging", () => {
     sb.close();
   });
 
-  it("a non-member cannot join a chat room", async () => {
+  it("a non-member gets nothing from a chat and can't type into it", async () => {
     const [a, b, outsider] = await Promise.all([
       createTestUser(),
       createTestUser(),
       createTestUser(),
     ]);
     const chat = await createDirectChat(a, b);
-    const so = await connect(outsider.accessToken);
-    await expect(join(so, chat._id)).rejects.toThrow("join failed");
-    so.close();
+    const [sa, sb, so] = await Promise.all([
+      connect(a.accessToken),
+      connect(b.accessToken),
+      connect(outsider.accessToken),
+    ]);
+    const leaked: string[] = [];
+    so.onAny((event) => leaked.push(event));
+    sb.onAny((event) => leaked.push(`b:${event}`));
+
+    so.emit("typing:start", { chatId: chat._id });
+    const ack = await new Promise<{ ok: boolean }>((resolve) =>
+      so.emit("message:send", { chatId: chat._id, content: "let me in" }, resolve),
+    );
+    expect(ack.ok).toBe(false);
+
+    const delivered = next<MessageDTO>(sb, "message:new");
+    sa.emit("message:send", { chatId: chat._id, content: "private" });
+    await delivered;
+    expect(leaked.filter((e) => !e.startsWith("b:"))).not.toContain("message:new");
+    expect(leaked).not.toContain("b:typing:start");
+    [sa, sb, so].forEach((s) => s.close());
   });
 });

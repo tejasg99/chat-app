@@ -35,6 +35,8 @@ export function fitImage(width: number, height: number) {
 export function ImageMessage({ src, size, senderName }: ImageMessageProps) {
   const [open, setOpen] = useState(false);
   const alt = `Image from ${senderName}`;
+  // A local preview of an image still uploading: nothing to optimize
+  const unoptimized = src.startsWith("blob:");
   const display = size
     ? fitImage(size.width, size.height)
     : { width: FALLBACK_SIZE, height: FALLBACK_SIZE };
@@ -51,6 +53,7 @@ export function ImageMessage({ src, size, senderName }: ImageMessageProps) {
         {size ? (
           <Image
             src={src}
+            unoptimized={unoptimized}
             alt={alt}
             width={size.width}
             height={size.height}
@@ -60,6 +63,7 @@ export function ImageMessage({ src, size, senderName }: ImageMessageProps) {
         ) : (
           <Image
             src={src}
+            unoptimized={unoptimized}
             alt={alt}
             fill
             sizes={`${FALLBACK_SIZE}px`}
@@ -77,6 +81,7 @@ export function ImageMessage({ src, size, senderName }: ImageMessageProps) {
           <div className="relative h-[85vh] w-[90vw]">
             <Image
               src={src}
+              unoptimized={unoptimized}
               alt={alt}
               fill
               sizes="90vw"

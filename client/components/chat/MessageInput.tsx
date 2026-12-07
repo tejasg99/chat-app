@@ -3,9 +3,8 @@
 import { useState, useRef, useCallback } from "react";
 import { Send, ImageIcon } from "lucide-react";
 import { IMessage } from "@/types";
-import { getSocket } from "@/lib/socket";
+import { sendImage, sendText } from "@/lib/messaging";
 import { useTyping } from "@/hooks/useTyping";
-import api from "@/lib/axios";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -23,7 +22,6 @@ export function MessageInput({
   onClearReply,
 }: MessageInputProps) {
   const [content, setContent] = useState("");
-  const [isUploadingImage, setIsUploadingImage] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const { onTypingInput, stopTyping } = useTyping(chatId);
@@ -33,12 +31,8 @@ export function MessageInput({
     const trimmed = content.trim();
     if (!trimmed) return;
 
-    getSocket().emit("message:send", {
-      chatId,
-      content: trimmed,
-      type: "text",
-      ...(replyTo ? { replyTo: replyTo._id } : {}),
-    });
+    // Shows at once as "sending"; lib/messaging handles the ack and retries
+    sendText(chatId, trimmed, replyTo);
 
     setContent("");
     onClearReply();
@@ -68,8 +62,11 @@ export function MessageInput({
   }
 
   // ── Image upload ──────────────────────────────────────────────────────────
-  async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+  // Appears in the conversation immediately with upload progress
+  function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    // Clear the input so picking the same file again still fires onChange
+    e.target.value = "";
     if (!file) return;
 
     if (!file.type.startsWith("image/")) {
@@ -83,22 +80,8 @@ export function MessageInput({
       return;
     }
 
-    setIsUploadingImage(true);
-    try {
-      const formData = new FormData();
-      formData.append("image", file);
-      if (replyTo) formData.append("replyTo", replyTo._id);
-      await api.post(`/chats/${chatId}/messages/image`, formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-      });
-      // Backend broadcasts via socket — no manual append needed
-      onClearReply();
-    } catch {
-      toast.error("Failed to upload image.");
-    } finally {
-      setIsUploadingImage(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-    }
+    void sendImage(chatId, file, replyTo);
+    onClearReply();
   }
 
   return (
@@ -128,7 +111,6 @@ export function MessageInput({
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          disabled={isUploadingImage}
           className="
             w-8 h-8 rounded-full shrink-0 mb-0.5
             flex items-center justify-center
@@ -170,7 +152,7 @@ export function MessageInput({
           type="button"
           size="icon"
           onClick={sendMessage}
-          disabled={!content.trim() || isUploadingImage}
+          disabled={!content.trim()}
           className="
             w-8 h-8 rounded-full shrink-0 mb-0.5
             bg-brand-primary hover:bg-brand-secondary-container

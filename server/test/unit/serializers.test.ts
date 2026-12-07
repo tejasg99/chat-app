@@ -71,6 +71,7 @@ describe("toMessageDTO", () => {
       reactions: [{ emoji: "👍", reactedBy: [sender._id] }],
       readBy: [sender._id],
       isDeleted: false,
+      clientId: "c_abcdef12",
       createdAt: new Date(),
     });
 
@@ -79,7 +80,8 @@ describe("toMessageDTO", () => {
       sender: { _id: parentSender._id.toString(), name: "Grace" },
     });
     expect(dto.reactions).toEqual([{ emoji: "👍", reactedBy: [sender._id.toString()] }]);
-    expect(dto.readBy).toEqual([sender._id.toString()]);
+    expect(dto.clientId).toBe("c_abcdef12");
+    expect(dto).not.toHaveProperty("readBy");
   });
 
   it("clears the content of deleted messages and deleted reply targets", () => {
@@ -145,5 +147,30 @@ describe("toChatDTO", () => {
     expect(dto.members[0]._id).toBe(member._id.toString());
     expect(dto.lastMessage?.content).toBe("hi");
     expect(dto.createdBy).toBe(member._id.toString());
+  });
+
+  it("keeps read states of current members only, and the unread count when given", () => {
+    const [ada, grace] = [userDoc(), userDoc()];
+    const chatId = oid();
+    const at = new Date("2026-01-01T00:00:00Z");
+    const dto = toChatDTO(
+      { _id: chatId, type: "direct", members: [ada, grace], admins: [], createdBy: ada._id },
+      {
+        readStates: [
+          { chat: chatId, user: ada._id, lastReadAt: at, lastDeliveredAt: at },
+          { chat: chatId, user: grace._id, lastReadAt: null, lastDeliveredAt: at },
+          { chat: chatId, user: oid(), lastReadAt: at, lastDeliveredAt: at }, // ex-member
+          { chat: oid(), user: ada._id, lastReadAt: at, lastDeliveredAt: at }, // other chat
+        ],
+        unreadCount: 3,
+      },
+    );
+
+    expect(dto.readStates).toEqual([
+      { user: ada._id.toString(), lastReadAt: at.toISOString(), lastDeliveredAt: at.toISOString() },
+      { user: grace._id.toString(), lastReadAt: null, lastDeliveredAt: at.toISOString() },
+    ]);
+    expect(dto.unreadCount).toBe(3);
+    expect(toChatDTO({ _id: chatId, members: [] })).not.toHaveProperty("unreadCount");
   });
 });

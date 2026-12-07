@@ -49,6 +49,12 @@ export const env = {
   clientUrl,
   mobileOrigins: optional("MOBILE_ORIGINS"),
 
+  /**
+   * How long a user with no open sockets still counts as online, so a page
+   * reload or a brief network drop doesn't flash "offline" to their contacts.
+   */
+  presenceGraceMs: parseInt(optional("PRESENCE_GRACE_MS") || "5000", 10),
+
   // ── Cookies & proxies ──
   /** Secure (HTTPS-only) cookies. Defaults to on in production; override with COOKIE_SECURE. */
   cookieSecure: (optional("COOKIE_SECURE") || String(nodeEnv === "production")) === "true",

@@ -155,6 +155,12 @@ Sizes: **S** ≈ a session, **M** ≈ 2–3 sessions, **L** ≈ 4+ sessions.
 **Tests:** socket integration tests with two or three `socket.io-client` instances against a test server (delivery to non-open chats, `chat:new` on group create, unread counts, presence with multiple tabs, ack/dedupe, resync after a forced disconnect). Client tests for query-cache updaters.
 **Exit:** with three users in two browsers, every chat's order, preview, unread badge, presence and receipts update live. Killing the network for 30 seconds and restoring it loses nothing.
 
+**Built (2026-12-07), with these choices:**
+- Unread counts and receipts both come from a per-member read state (`ChatMemberState`: `lastReadAt`, `lastDeliveredAt`), not per-message `readBy`. Reading a chat is one small write; receipt events carry a time, not message ids. `readBy` is kept only to count unread in chats from before this change.
+- Reconnect resync refetches the chat list and the open conversation (other cached conversations refetch when reopened) instead of a "messages after X" endpoint. This also catches deletions and reactions missed while offline.
+- Presence tracks each socket as an expiring Redis entry refreshed by a heartbeat, so a crashed or restarted node can't leave users "online" forever.
+- Fixed in passing: the new-group modal posted `memberIds` instead of `members`, so creating a group from the UI always failed.
+
 ### Milestone 4: Feature completion (M)
 **Goal:** close the functional gaps a user would hit in normal use.
 

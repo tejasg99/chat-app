@@ -8,9 +8,8 @@ import { Search, Loader2 } from "lucide-react";
 
 import api from "@/lib/axios";
 import { ApiResponse, IChat, IUserWithEmail } from "@/types";
-import { useChatStore } from "@/stores/chatStore";
+import { chatCache } from "@/lib/chatCache";
 import { useAuthStore } from "@/stores/authStore";
-import { getSocket } from "@/lib/socket";
 import { UserAvatar } from "@/components/user/UserAvatar";
 import { usePresenceStore } from "@/stores/presenceStore";
 
@@ -21,7 +20,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 interface NewDirectChatModalProps {
   open: boolean;
@@ -34,8 +33,9 @@ export function NewDirectChatModal({
 }: NewDirectChatModalProps) {
   const router = useRouter();
   const currentUser = useAuthStore((s) => s.user);
-  const { addChat, setActiveChat } = useChatStore();
-  const isOnline = usePresenceStore((s) => s.isOnline);
+  const queryClient = useQueryClient();
+  // Subscribe to the set (not the stable isOnline function) so this re-renders
+  const onlineUsers = usePresenceStore((s) => s.onlineUsers);
   const [search, setSearch] = useState("");
   const [creating, setCreating] = useState<string | null>(null);
   const [debouncedSearch] = useDebounce(search, 350);
@@ -69,12 +69,9 @@ export function NewDirectChatModal({
         });
         if (!data.data) throw new Error(data.message);
 
+        // The server already subscribed our sockets to the chat's room
         const chat = data.data;
-        addChat(chat);
-        setActiveChat(chat);
-
-        // Join socket room immediately
-        getSocket().emit("chat:join", chat._id);
+        chatCache(queryClient).upsertChat(chat);
 
         onOpenChange(false);
         setSearch("");
@@ -88,7 +85,7 @@ export function NewDirectChatModal({
         setCreating(null);
       }
     },
-    [addChat, setActiveChat, onOpenChange, router],
+    [queryClient, onOpenChange, router],
   );
 
   return (
@@ -176,7 +173,7 @@ export function NewDirectChatModal({
                   <UserAvatar
                     name={u.name}
                     avatar={u.avatar}
-                    isOnline={isOnline(u._id) || u.isOnline}
+                    isOnline={onlineUsers.has(u._id) || u.isOnline}
                     size="md"
                   />
                   <div className="flex-1 min-w-0">

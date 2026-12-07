@@ -8,6 +8,7 @@ process.env.JWT_REFRESH_SECRET = "test-refresh-secret";
 process.env.JWT_ACCESS_EXPIRES_IN = "15m";
 process.env.JWT_REFRESH_EXPIRES_IN = "7d";
 process.env.CLIENT_URL = "http://localhost:3000";
+process.env.PRESENCE_GRACE_MS = "100";
 for (const key of [
   "GOOGLE_CLIENT_ID",
   "GOOGLE_CLIENT_SECRET",
