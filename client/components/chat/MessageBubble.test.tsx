@@ -5,8 +5,12 @@ import { MessageBubble } from "./MessageBubble";
 import { useAuthStore } from "@/stores/authStore";
 import { me, grace, makeMessage } from "@/test/fixtures/messages";
 import type { IMessage } from "@/types";
+import type { ComponentProps } from "react";
 
-const renderBubble = (message: IMessage) =>
+const renderBubble = (
+  message: IMessage,
+  extra: Partial<ComponentProps<typeof MessageBubble>> = {},
+) =>
   render(
     <MessageBubble
       message={message}
@@ -14,6 +18,7 @@ const renderBubble = (message: IMessage) =>
       isGrouped={false}
       onReply={vi.fn()}
       onReact={vi.fn()}
+      {...extra}
     />,
   );
 
@@ -117,5 +122,46 @@ describe("MessageBubble", () => {
   it("does not show the sender name on your own messages", () => {
     renderBubble(makeMessage({ sender: { ...grace, _id: me._id, name: me.name } }));
     expect(screen.queryByText(me.name)).not.toBeInTheDocument();
+  });
+
+  describe("sending state and receipts", () => {
+    const own = () => makeMessage({ sender: { _id: me._id, name: me.name }, content: "hey" });
+    const outgoing = {
+      clientId: "c_pending",
+      chatId: "c-1",
+      type: "text" as const,
+      content: "hey",
+      replyTo: null,
+      createdAt: "2026-01-01T10:00:00.000Z",
+    };
+
+    it("shows a pending message as sending, without message actions", () => {
+      renderBubble(own(), { outgoing: { ...outgoing, status: "sending" } });
+      expect(screen.getByLabelText("Sending")).toBeInTheDocument();
+      expect(screen.queryByLabelText("Reply")).not.toBeInTheDocument();
+    });
+
+    it("offers Retry on a failed message", async () => {
+      renderBubble(own(), { outgoing: { ...outgoing, status: "failed", error: "No connection" } });
+      expect(screen.getByText("Not sent")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    });
+
+    it("shows sent, delivered and seen ticks", () => {
+      const { rerender } = renderBubble(own(), { receipt: { status: "sent", seenBy: [] } });
+      expect(screen.getByLabelText("Sent")).toBeInTheDocument();
+
+      const props = { message: own(), chatId: "c-1", isGrouped: false, onReply: vi.fn(), onReact: vi.fn() };
+      rerender(<MessageBubble {...props} receipt={{ status: "seen", seenBy: [] }} />);
+      expect(screen.getByLabelText("Seen")).toBeInTheDocument();
+    });
+
+    it("lists who has seen a group message", async () => {
+      const seenBy = [{ ...grace, isOnline: false, lastSeen: "" }];
+      renderBubble(own(), { receipt: { status: "delivered", seenBy }, showSeenBy: true });
+
+      await userEvent.click(screen.getByRole("button", { name: "Seen by 1" }));
+      expect(await screen.findByText(grace.name)).toBeInTheDocument();
+    });
   });
 });

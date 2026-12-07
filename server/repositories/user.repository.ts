@@ -10,10 +10,14 @@ export const updateUserById = async (
 ): Promise<IUser | null> =>
   User.findByIdAndUpdate(id, update, { returnDocument: "after", runValidators: true }).exec();
 
-export const setUserOnlineStatus = async (userId: string, isOnline: boolean): Promise<void> => {
+export const setUserOnlineStatus = async (
+  userId: string,
+  isOnline: boolean,
+  lastSeen: Date = new Date(),
+): Promise<void> => {
   await User.findByIdAndUpdate(userId, {
     isOnline,
-    ...(!isOnline && { lastSeen: new Date() }),
+    ...(!isOnline && { lastSeen }),
   }).exec();
 };
 

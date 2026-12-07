@@ -4,15 +4,16 @@ import { usePresenceStore } from "@/stores/presenceStore";
 import { IPublicUser } from "@/types";
 
 /**
- * Given a user object (from chat.members), returns their live online status.
- * Prioritises the socket presence store; falls back to user.isOnline from the
- * backend snapshot populated on initial load.
+ * Live online status from socket presence. The server sends a snapshot of
+ * your contacts on every connect and updates after that, so a stale
+ * `user.isOnline` from an earlier fetch is never trusted.
  */
 export function useOnlinePresence(user?: IPublicUser | null): boolean {
-  const isOnline = usePresenceStore((s) => s.isOnline);
+  return usePresenceStore((s) => (user ? s.onlineUsers.has(user._id) : false));
+}
 
-  if (!user) return false;
-
-  // Socket presence is the source of truth once connected
-  return isOnline(user._id) || user.isOnline;
+/** Most recent "last seen" we know of: from a live offline event, else the fetched user. */
+export function useLastSeen(user?: IPublicUser | null): string | undefined {
+  const live = usePresenceStore((s) => (user ? s.lastSeen[user._id] : undefined));
+  return live ?? user?.lastSeen;
 }

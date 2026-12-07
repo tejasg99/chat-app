@@ -1,4 +1,4 @@
-import type { IMessage, IUser } from "@/types";
+import type { IChat, IMessage, IUser } from "@/types";
 
 export const me: IUser = {
   _id: "u-me",
@@ -27,9 +27,26 @@ export const makeMessage = (overrides: Partial<IMessage> = {}): IMessage => {
     image: null,
     replyTo: null,
     reactions: [],
-    readBy: [],
     isDeleted: false,
     createdAt: "2026-01-01T10:00:00.000Z",
     ...overrides,
   };
 };
+
+export const makeChat = (overrides: Partial<IChat> = {}): IChat => ({
+  _id: "c-1",
+  type: "direct",
+  members: [
+    { ...me, isOnline: true },
+    { ...grace, isOnline: false, lastSeen: "2026-01-01T00:00:00.000Z" },
+  ],
+  admins: [],
+  lastMessage: null,
+  createdBy: me._id,
+  isActive: true,
+  readStates: [],
+  unreadCount: 0,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  ...overrides,
+});

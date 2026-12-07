@@ -1,5 +1,4 @@
 import { Request, Response } from "express";
-import type { Server } from "socket.io";
 import {
   sendMessageService,
   getMessagesService,
@@ -7,21 +6,18 @@ import {
   markAsReadService,
 } from "../services/message.service.ts";
 import { uploadImageService } from "../services/upload.service.ts";
-import { sendMessageSchema, messagePaginationSchema } from "../validations/chat.validation.ts";
+import {
+  sendMessageSchema,
+  messagePaginationSchema,
+  clientIdSchema,
+} from "../validations/chat.validation.ts";
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
 import { ApiError } from "../utils/ApiError.ts";
 import { toMessageDTO } from "../utils/serializers.ts";
-import type { ServerToClientEvents } from "../types/index.ts";
 
-// ─── io injection ─────────────────────────────────────────────────────────────
-// Injected after Socket.io initializes in sockets/index.ts
-// Allows this REST controller to broadcast socket events
-let ioInstance: Server<ServerToClientEvents> | null = null;
-
-export const setMessageIoInstance = (io: Server): void => {
-  ioInstance = io as Server<ServerToClientEvents>;
-};
+// Live delivery (message:new, message:deleted, chat:read) happens in the
+// services, so REST and socket paths behave the same.
 
 // ─── GET /api/chats/:chatId/messages ─────────────────────────────────────────
 // Query params:
@@ -52,17 +48,14 @@ export const sendMessage = asyncHandler(async (req: Request, res: Response) => {
   const parsed = sendMessageSchema.safeParse(req.body);
   if (!parsed.success) throw parsed.error;
 
-  const message = await sendMessageService({
+  const dto = await sendMessageService({
     chatId: req.params.chatId as string,
     senderId: req.user!._id.toString(),
     content: parsed.data.content,
     type: parsed.data.type,
     replyTo: parsed.data.replyTo,
+    clientId: parsed.data.clientId,
   });
-
-  const dto = toMessageDTO(message);
-  // REST-sent messages reach live clients the same way socket-sent ones do
-  ioInstance?.to(dto.chat).emit("message:new", dto);
 
   res.status(201).json(createApiResponse(201, "Message sent", dto));
 });
@@ -83,21 +76,17 @@ export const sendImageMessage = asyncHandler(async (req: Request, res: Response)
   // Then create the message with the CDN URL as content
   const replyTo =
     typeof req.body?.replyTo === "string" && req.body.replyTo ? req.body.replyTo : undefined;
-  const message = await sendMessageService({
+  const clientId = clientIdSchema.safeParse(req.body?.clientId).data;
+  const dto = await sendMessageService({
     chatId: req.params.chatId as string,
     senderId: req.user!._id.toString(),
     content: uploadResult.url,
     type: "image",
     replyTo,
+    clientId,
     ...(uploadResult.width &&
       uploadResult.height && { image: { width: uploadResult.width, height: uploadResult.height } }),
   });
-
-  const dto = toMessageDTO(message);
-
-  // Broadcast to the chat room so real-time clients receive the image message
-  // without needing a separate socket emit from the client side
-  ioInstance?.to(dto.chat).emit("message:new", dto);
 
   res.status(201).json(createApiResponse(201, "Image message sent", dto));
 });
@@ -108,22 +97,13 @@ export const deleteMessage = asyncHandler(async (req: Request, res: Response) =>
     req.params.messageId as string,
     req.user!._id.toString(),
   );
-  const dto = toMessageDTO(message);
-
-  ioInstance?.to(dto.chat).emit("message:deleted", { messageId: dto._id, chatId: dto.chat });
-
-  res.status(200).json(createApiResponse(200, "Message deleted", dto));
+  res.status(200).json(createApiResponse(200, "Message deleted", toMessageDTO(message)));
 });
 
 // ─── PATCH /api/chats/:chatId/messages/read — Mark all as read ───────────────
 export const markAsRead = asyncHandler(async (req: Request, res: Response) => {
-  const chatId = req.params.chatId as string;
-  const userId = req.user!._id.toString();
-  const messageIds = await markAsReadService(chatId, userId);
-
-  if (messageIds.length > 0) {
-    ioInstance?.to(chatId).emit("message:read", { chatId, userId, messageIds, readAt: new Date() });
-  }
-
-  res.status(200).json(createApiResponse(200, "Messages marked as read", { messageIds }));
+  const receipt = await markAsReadService(req.params.chatId as string, req.user!._id.toString());
+  res
+    .status(200)
+    .json(createApiResponse(200, "Messages marked as read", { lastReadAt: receipt?.at ?? null }));
 });

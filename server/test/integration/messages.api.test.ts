@@ -129,7 +129,7 @@ describe("messages", () => {
     await expect(deleteMessageService("nope", a._id)).rejects.toMatchObject({ statusCode: 404 });
   });
 
-  it("mark-as-read returns the ids that changed and rejects non-members (B4)", async () => {
+  it("mark-as-read moves the read mark to the newest message and rejects non-members", async () => {
     const [a, b, outsider] = await Promise.all([
       createTestUser(),
       createTestUser(),
@@ -140,7 +140,7 @@ describe("messages", () => {
 
     const res = await request(app).patch(`/api/chats/${chat._id}/messages/read`).set(auth(b));
     expect(res.status).toBe(200);
-    expect(res.body.data.messageIds).toEqual([m._id]);
+    expect(res.body.data.lastReadAt).toBe(m.createdAt);
 
     await expect(markAsReadService(chat._id, outsider._id)).rejects.toMatchObject({
       statusCode: 403,

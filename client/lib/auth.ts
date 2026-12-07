@@ -1,6 +1,10 @@
 import axios from "axios";
 import { API_URL } from "@/lib/config";
 import { useAuthStore } from "@/stores/authStore";
+import { useChatStore } from "@/stores/chatStore";
+import { useOutboxStore } from "@/stores/outboxStore";
+import { usePresenceStore } from "@/stores/presenceStore";
+import { queryClient } from "@/lib/queryClient";
 import { disconnectSocket } from "@/lib/socket";
 import type { ApiResponse, IUser } from "@/types";
 
@@ -101,6 +105,11 @@ export function endSession({ broadcast = true }: { broadcast?: boolean } = {}): 
   clearTimeout(refreshTimer);
   disconnectSocket();
   useAuthStore.getState().logout();
+  // Nothing from this account may survive into the next one
+  queryClient.clear();
+  useOutboxStore.getState().clear();
+  usePresenceStore.getState().reset();
+  useChatStore.getState().setActiveChatId(null);
   if (isBrowser) {
     // The server clears it too; this covers the case where it can't be reached
     document.cookie = `${SESSION_HINT_COOKIE}=; Max-Age=0; path=/`;

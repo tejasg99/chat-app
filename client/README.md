@@ -37,13 +37,14 @@ The client-side of Chat2vent, a real-time messaging application. Built with Next
 - Emoji reactions with optimistic updates and live sync
 - Cursor-based infinite scroll for message history (scroll-position preserved on prepend)
 - Typing indicators with 2-second inactivity debounce
-- Read receipts emitted on open and on new message arrival
+- Read receipts: sent / delivered / seen ticks, "Seen by N" in groups
+- Pending messages with Retry, upload progress for images, resync after reconnect
 
 ### Chats
 
 - Direct messages and group chats
-- Chat list with live last-message preview and unread count
-- Real-time chat ordering (new messages bubble chat to top)
+- Every chat stays live: last-message preview, server-counted unread badge, ordering
+- Unread total in the tab title, optional browser notifications
 - New direct chat with user search
 - New group chat with multi-member selection
 
@@ -113,9 +114,11 @@ client/
 │
 ├── stores/
 │   ├── authStore.ts              # User + in-memory access token + auth status
-│   ├── chatStore.ts              # Chat list + active chat
-│   ├── messageStore.ts           # Messages map keyed by chatId
-│   └── presenceStore.ts          # Online users Set
+│   ├── chatStore.ts              # UI only: which chat is open
+│   ├── outboxStore.ts            # Messages still sending, or failed
+│   └── presenceStore.ts          # Online users, last seen, typing
+│   (Chats and messages are server data: they live in the TanStack Query
+│    cache and socket events write into it, see lib/chatCache.ts)
 │
 ├── types/index.ts                # All app types (mirrors backend, no Mongoose)
 ├── validations/index.ts          # Zod schemas (signup, login)

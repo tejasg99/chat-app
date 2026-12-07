@@ -1,0 +1,257 @@
+import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+import type {
+  IChat,
+  IMessage,
+  INewMessage,
+  IReaction,
+  IReadState,
+  PaginatedMessages,
+  ReceiptPayload,
+} from "@/types";
+
+/*
+ * Server data lives in the TanStack Query cache:
+ *   ["chats"]             IChat[], newest activity first
+ *   ["messages", chatId]  infinite query; pages[0] is the newest page and each
+ *                         page lists messages newest-first, as the API sends them
+ *
+ * Socket events and mutation results go through the pure updaters below, so
+ * every path that changes a chat or message changes it the same way.
+ */
+
+export const chatKeys = {
+  list: ["chats"] as const,
+  messages: (chatId: string) => ["messages", chatId] as const,
+  allMessages: ["messages"] as const,
+};
+
+export type MessagePages = InfiniteData<PaginatedMessages, string | undefined>;
+
+const time = (iso: string | null | undefined): number => (iso ? Date.parse(iso) : 0);
+
+// ─── Chat list ────────────────────────────────────────────────────────────────
+
+const activityAt = (chat: IChat): number =>
+  Math.max(time(chat.lastMessage?.createdAt), time(chat.createdAt));
+
+const byActivity = (a: IChat, b: IChat) => activityAt(b) - activityAt(a);
+
+/**
+ * Adds a chat or replaces the stored copy. Broadcast copies carry no
+ * unreadCount, so the one we have is kept.
+ */
+export function upsertChat(list: IChat[] | undefined, chat: IChat): IChat[] {
+  const current = list ?? [];
+  const existing = current.find((c) => c._id === chat._id);
+  const merged: IChat = {
+    ...chat,
+    unreadCount: chat.unreadCount ?? existing?.unreadCount ?? 0,
+    // A broadcast can be older than the newest message we already have
+    lastMessage:
+      existing?.lastMessage &&
+      time(existing.lastMessage.createdAt) > time(chat.lastMessage?.createdAt)
+        ? existing.lastMessage
+        : chat.lastMessage,
+  };
+  const rest = current.filter((c) => c._id !== chat._id);
+  return [...rest, merged].sort(byActivity);
+}
+
+export function removeChat(list: IChat[] | undefined, chatId: string): IChat[] | undefined {
+  return list?.filter((c) => c._id !== chatId);
+}
+
+/** Moves a member's read/delivered marks forward (never back). */
+function advanceState(
+  states: IReadState[],
+  userId: string,
+  marks: { read?: string; delivered?: string },
+): IReadState[] {
+  const later = (current: string | null, next?: string) =>
+    next && time(next) > time(current) ? next : current;
+
+  const existing = states.find((s) => s.user === userId) ?? {
+    user: userId,
+    lastReadAt: null,
+    lastDeliveredAt: null,
+  };
+  const lastReadAt = later(existing.lastReadAt, marks.read);
+  // Reading something means it was delivered
+  const lastDeliveredAt = later(later(existing.lastDeliveredAt, marks.delivered), marks.read);
+  if (lastReadAt === existing.lastReadAt && lastDeliveredAt === existing.lastDeliveredAt) {
+    return states;
+  }
+  return [
+    ...states.filter((s) => s.user !== userId),
+    { user: userId, lastReadAt, lastDeliveredAt },
+  ];
+}
+
+/**
+ * A new message arrived: it becomes the preview, the chat moves to the top,
+ * and the unread count goes up unless it's yours or you're looking at it.
+ * Returns undefined for a chat we don't have, so the caller can refetch.
+ */
+export function applyNewMessage(
+  list: IChat[] | undefined,
+  message: INewMessage,
+  { currentUserId, viewing }: { currentUserId: string; viewing: boolean },
+): IChat[] | undefined {
+  const chat = list?.find((c) => c._id === message.chat);
+  if (!list || !chat) return undefined;
+  if (chat.lastMessage?._id === message._id) return list;
+
+  const fromOther = message.sender._id !== currentUserId;
+  let readStates = advanceState(chat.readStates ?? [], message.sender._id, {
+    // Sending implies the sender has read everything before it
+    read: message.createdAt,
+  });
+  for (const userId of message.deliveredTo ?? []) {
+    readStates = advanceState(readStates, userId, { delivered: message.createdAt });
+  }
+
+  const isNewer = time(message.createdAt) >= time(chat.lastMessage?.createdAt);
+  const updated: IChat = {
+    ...chat,
+    lastMessage: isNewer ? message : chat.lastMessage,
+    readStates,
+    unreadCount: (chat.unreadCount ?? 0) + (fromOther && !viewing ? 1 : 0),
+  };
+  return [...list.filter((c) => c._id !== chat._id), updated].sort(byActivity);
+}
+
+/** A member read (or received) the chat up to `at`. Your own read clears your badge. */
+export function applyReceipt(
+  list: IChat[] | undefined,
+  { chatId, userId, at }: ReceiptPayload,
+  kind: "read" | "delivered",
+  currentUserId: string,
+): IChat[] | undefined {
+  return list?.map((chat) => {
+    if (chat._id !== chatId) return chat;
+    const readStates = advanceState(
+      chat.readStates ?? [],
+      userId,
+      kind === "read" ? { read: at } : { delivered: at },
+    );
+    const clearsBadge = kind === "read" && userId === currentUserId;
+    if (readStates === chat.readStates && !clearsBadge) return chat;
+    return { ...chat, readStates, ...(clearsBadge && { unreadCount: 0 }) };
+  });
+}
+
+export function clearUnread(list: IChat[] | undefined, chatId: string): IChat[] | undefined {
+  return list?.map((c) => (c._id === chatId && c.unreadCount ? { ...c, unreadCount: 0 } : c));
+}
+
+/** Turns the chat's preview into a tombstone if it was the deleted message. */
+export function applyDeletedPreview(
+  list: IChat[] | undefined,
+  chatId: string,
+  messageId: string,
+): IChat[] | undefined {
+  return list?.map((chat) =>
+    chat._id === chatId && chat.lastMessage?._id === messageId
+      ? { ...chat, lastMessage: { ...chat.lastMessage, isDeleted: true, content: "" } }
+      : chat,
+  );
+}
+
+// ─── Messages ─────────────────────────────────────────────────────────────────
+
+/** Oldest-first list for display. */
+export function flattenPages(data: MessagePages | undefined): IMessage[] {
+  if (!data) return [];
+  return data.pages.flatMap((p) => p.messages).reverse();
+}
+
+const mapMessages = (
+  data: MessagePages | undefined,
+  fn: (m: IMessage) => IMessage,
+): MessagePages | undefined =>
+  data && {
+    ...data,
+    pages: data.pages.map((page) => ({ ...page, messages: page.messages.map(fn) })),
+  };
+
+/** Adds a message to a loaded conversation, or replaces it if we have it already. */
+export function addMessage(
+  data: MessagePages | undefined,
+  message: IMessage,
+): MessagePages | undefined {
+  if (!data || data.pages.length === 0) return data;
+  const known = data.pages.some((p) => p.messages.some((m) => m._id === message._id));
+  if (known) return mapMessages(data, (m) => (m._id === message._id ? message : m));
+
+  const [newest, ...older] = data.pages;
+  // Keep newest-first order even if messages arrive out of order
+  const messages = [...newest.messages, message].sort(
+    (a, b) => time(b.createdAt) - time(a.createdAt),
+  );
+  return { ...data, pages: [{ ...newest, messages }, ...older] };
+}
+
+export function setReactions(
+  data: MessagePages | undefined,
+  messageId: string,
+  reactions: IReaction[],
+): MessagePages | undefined {
+  return mapMessages(data, (m) => (m._id === messageId ? { ...m, reactions } : m));
+}
+
+/** Tombstones the message, and blanks the quoted text in replies to it. */
+export function markDeleted(
+  data: MessagePages | undefined,
+  messageId: string,
+): MessagePages | undefined {
+  return mapMessages(data, (m) => {
+    if (m._id === messageId) {
+      return { ...m, isDeleted: true, content: "", reactions: [], image: null };
+    }
+    if (m.replyTo?._id === messageId) {
+      return { ...m, replyTo: { ...m.replyTo, isDeleted: true, content: "" } };
+    }
+    return m;
+  });
+}
+
+// ─── Bound to a QueryClient ───────────────────────────────────────────────────
+
+export function chatCache(queryClient: QueryClient) {
+  const setList = (fn: (list: IChat[] | undefined) => IChat[] | undefined) =>
+    queryClient.setQueryData<IChat[]>(chatKeys.list, fn);
+  const setMessages = (
+    chatId: string,
+    fn: (data: MessagePages | undefined) => MessagePages | undefined,
+  ) => queryClient.setQueryData<MessagePages>(chatKeys.messages(chatId), fn);
+
+  return {
+    getChats: () => queryClient.getQueryData<IChat[]>(chatKeys.list),
+    getChat: (chatId: string) =>
+      queryClient.getQueryData<IChat[]>(chatKeys.list)?.find((c) => c._id === chatId),
+    setList,
+    setMessages,
+    upsertChat: (chat: IChat) => setList((list) => upsertChat(list, chat)),
+    removeChat: (chatId: string) => {
+      setList((list) => removeChat(list, chatId));
+      queryClient.removeQueries({ queryKey: chatKeys.messages(chatId) });
+    },
+    /** Stores a confirmed message in the conversation and the chat list. */
+    addMessage: (
+      message: INewMessage,
+      opts: { currentUserId: string; viewing: boolean },
+    ): { knownChat: boolean } => {
+      setMessages(message.chat, (data) => addMessage(data, message));
+      let knownChat = true;
+      setList((list) => {
+        const next = applyNewMessage(list, message, opts);
+        if (next === undefined) {
+          knownChat = false;
+          return list;
+        }
+        return next;
+      });
+      return { knownChat };
+    },
+  };
+}

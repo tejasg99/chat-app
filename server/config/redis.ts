@@ -53,24 +53,4 @@ export const deleteCacheByPattern = async (pattern: string): Promise<void> => {
   }
 };
 
-// ─── Online presence helpers ──────────────────────────────────────────────────
-// We track online users in a Redis Set for O(1) lookups
-
-export const ONLINE_USERS_KEY = "online:users";
-
-export const addOnlineUser = async (userId: string): Promise<void> => {
-  await redisClient.sadd(ONLINE_USERS_KEY, userId);
-};
-
-export const removeOnlineUser = async (userId: string): Promise<void> => {
-  await redisClient.srem(ONLINE_USERS_KEY, userId);
-};
-
-export const isUserOnline = async (userId: string): Promise<boolean> => {
-  const result = await redisClient.sismember(ONLINE_USERS_KEY, userId);
-  return result === 1;
-};
-
-export const getOnlineUsers = async (): Promise<string[]> => {
-  return redisClient.smembers(ONLINE_USERS_KEY);
-};
+// Online presence lives in services/presence.service.ts

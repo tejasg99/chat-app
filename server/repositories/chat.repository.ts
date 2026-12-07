@@ -1,4 +1,4 @@
-import type { PopulateOptions } from "mongoose";
+import type { PopulateOptions, Types } from "mongoose";
 import { Chat } from "../models/chat.model.ts";
 import { MESSAGE_POPULATE } from "./message.repository.ts";
 import type { IChat } from "../types/index.ts";
@@ -41,6 +41,33 @@ export const updateChatLastMessage = async (chatId: string, messageId: string): 
     lastMessage: messageId,
     updatedAt: new Date(),
   }).exec();
+};
+
+/** Ids of the active chats a user belongs to. */
+export const findChatIdsByUserId = async (userId: string): Promise<string[]> => {
+  const chats = await Chat.find({ members: userId, isActive: true })
+    .select("_id")
+    .lean<{ _id: Types.ObjectId }[]>()
+    .exec();
+  return chats.map((c) => c._id.toString());
+};
+
+/** Everyone who shares at least one active chat with the user (not the user). */
+export const findContactIds = async (userId: string): Promise<string[]> => {
+  const ids: Types.ObjectId[] = await Chat.distinct("members", {
+    members: userId,
+    isActive: true,
+  }).exec();
+  return ids.map(String).filter((id) => id !== userId);
+};
+
+/** Member ids of an active chat, or null if it doesn't exist. */
+export const findChatMemberIds = async (chatId: string): Promise<string[] | null> => {
+  const chat = await Chat.findOne({ _id: chatId, isActive: true })
+    .select("members")
+    .lean<{ members: Types.ObjectId[] }>()
+    .exec();
+  return chat ? chat.members.map(String) : null;
 };
 
 export const isChatMember = async (chatId: string, userId: string): Promise<boolean> => {

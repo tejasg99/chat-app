@@ -8,7 +8,7 @@ import { Search, Loader2, UserPlus, X } from "lucide-react";
 
 import api from "@/lib/axios";
 import { ApiResponse, IChat, IUserWithEmail } from "@/types";
-import { useChatStore } from "@/stores/chatStore";
+import { chatCache } from "@/lib/chatCache";
 import { useAuthStore } from "@/stores/authStore";
 import { UserAvatar } from "@/components/user/UserAvatar";
 
@@ -33,7 +33,6 @@ export function AddMembersModal({
   chat,
 }: AddMembersModalProps) {
   const currentUser = useAuthStore((s) => s.user);
-  const { setActiveChat } = useChatStore();
   const queryClient = useQueryClient();
 
   const [search, setSearch] = useState("");
@@ -84,12 +83,8 @@ export function AddMembersModal({
       );
       if (!data.data) throw new Error(data.message);
 
-      // Sync updated chat into store
-      setActiveChat(data.data);
-
-      // Invalidate so ChatPage re-fetches fresh member list
-      queryClient.invalidateQueries({ queryKey: ["chat", chat._id] });
-      queryClient.invalidateQueries({ queryKey: ["chats"] });
+      // Everyone else gets chat:updated; update our copy from the response
+      chatCache(queryClient).upsertChat(data.data);
 
       const names = selectedUsers.map((u) => u.name).join(", ");
       toast.success(`Added ${names} to ${chat.name ?? "the group"}.`);

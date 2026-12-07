@@ -2,10 +2,26 @@
 
 import { useState } from "react";
 import { format } from "date-fns";
-import { Trash2, Reply, MoreHorizontal, Flag } from "lucide-react";
+import {
+  Trash2,
+  Reply,
+  MoreHorizontal,
+  Flag,
+  Check,
+  CheckCheck,
+  Clock,
+  AlertCircle,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 
-import { IMessage } from "@/types";
+import { IMessage, IOutgoingMessage } from "@/types";
+import type { Receipt } from "@/lib/receipts";
+import { discardMessage, retryMessage } from "@/lib/messaging";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { useAuthStore } from "@/stores/authStore";
 import { getSocket } from "@/lib/socket";
 import { UserAvatar } from "@/components/user/UserAvatar";
@@ -28,6 +44,68 @@ interface MessageBubbleProps {
   isGrouped: boolean; // same sender as previous message (within time window)
   onReply: (message: IMessage) => void;
   onReact: (messageId: string, emoji: string) => void;
+  /** Set while the message is still being sent (or failed to send) */
+  outgoing?: IOutgoingMessage;
+  /** Delivery state of your own confirmed messages */
+  receipt?: Receipt;
+  /** Groups: show "Seen by N" under this message */
+  showSeenBy?: boolean;
+}
+
+function ReceiptTicks({ receipt }: { receipt: Receipt }) {
+  const label =
+    receipt.status === "seen"
+      ? "Seen"
+      : receipt.status === "delivered"
+        ? "Delivered"
+        : "Sent";
+  const Icon = receipt.status === "sent" ? Check : CheckCheck;
+  return (
+    <Icon
+      role="img"
+      aria-label={label}
+      className={cn(
+        "w-3.5 h-3.5",
+        receipt.status === "seen"
+          ? "text-brand-primary"
+          : "text-muted-foreground",
+      )}
+    />
+  );
+}
+
+function SeenBy({ receipt }: { receipt: Receipt }) {
+  if (receipt.seenBy.length === 0) return null;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="text-[10px] text-muted-foreground hover:text-foreground transition-smooth"
+        >
+          Seen by {receipt.seenBy.length}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        className="w-48 p-2 bg-surface-container-lowest border-0 shadow-ambient rounded-xl"
+      >
+        <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">
+          Seen by
+        </p>
+        <ul>
+          {receipt.seenBy.map((member) => (
+            <li
+              key={member._id}
+              className="px-2 py-1 text-sm text-foreground truncate"
+            >
+              {member.name}
+            </li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 export function MessageBubble({
@@ -36,6 +114,9 @@ export function MessageBubble({
   isGrouped,
   onReply,
   onReact,
+  outgoing,
+  receipt,
+  showSeenBy = false,
 }: MessageBubbleProps) {
   const currentUser = useAuthStore((s) => s.user);
   const [showActions, setShowActions] = useState(false);
@@ -45,6 +126,12 @@ export function MessageBubble({
   const isDeleted = message.isDeleted;
   const isSystem = message.type === "system";
   const isImage = message.type === "image" && !isDeleted && !!message.content;
+  const isPending = !!outgoing;
+  const failed = outgoing?.status === "failed";
+  const uploading =
+    outgoing?.type === "image" && outgoing.status === "sending"
+      ? (outgoing.progress ?? 0)
+      : null;
 
   // ── System message ────────────────────────────────────────────────────────
   if (isSystem) {
@@ -82,7 +169,7 @@ export function MessageBubble({
           isOwn ? "flex-row-reverse" : "flex-row",
           isGrouped ? "mt-1" : "mt-4",
         )}
-        onMouseEnter={() => setShowActions(true)}
+        onMouseEnter={() => setShowActions(!isPending)}
         onMouseLeave={() => setShowActions(false)}
       >
         {/* Avatar */}
@@ -131,99 +218,103 @@ export function MessageBubble({
               isOwn ? "flex-row-reverse" : "flex-row",
             )}
           >
-            {/* Action buttons */}
-            <div
-              className={cn(
-                "flex items-center gap-1 mb-1 transition-smooth",
-                showActions ? "opacity-100" : "opacity-0 pointer-events-none",
-              )}
-            >
-              {!isDeleted && (
-                <ReactionPicker
-                  onReact={(emoji) => onReact(message._id, emoji)}
-                  side="top"
-                  align={isOwn ? "end" : "start"}
-                />
-              )}
+            {/* Action buttons (none until the server has the message) */}
+            {!isPending && (
+              <div
+                className={cn(
+                  "flex items-center gap-1 mb-1 transition-smooth",
+                  showActions ? "opacity-100" : "opacity-0 pointer-events-none",
+                )}
+              >
+                {!isDeleted && (
+                  <ReactionPicker
+                    onReact={(emoji) => onReact(message._id, emoji)}
+                    side="top"
+                    align={isOwn ? "end" : "start"}
+                  />
+                )}
 
-              {!isDeleted && (
-                <button
-                  onClick={() => onReply(message)}
-                  className="
+                {!isDeleted && (
+                  <button
+                    onClick={() => onReply(message)}
+                    className="
                     w-7 h-7 rounded-full
                     bg-surface-container-low hover:bg-surface-container
                     flex items-center justify-center
                     transition-smooth text-muted-foreground
                   "
-                  aria-label="Reply"
-                >
-                  <Reply className="w-3.5 h-3.5" />
-                </button>
-              )}
+                    aria-label="Reply"
+                  >
+                    <Reply className="w-3.5 h-3.5" />
+                  </button>
+                )}
 
-              {/* More actions dropdown */}
-              {!isDeleted && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      className="
+                {/* More actions dropdown */}
+                {!isDeleted && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        className="
                         w-7 h-7 rounded-full
                         bg-surface-container-low hover:bg-surface-container
                         flex items-center justify-center
                         transition-smooth text-muted-foreground
                       "
-                      aria-label="More options"
-                    >
-                      <MoreHorizontal className="w-3.5 h-3.5" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    className="
+                        aria-label="More options"
+                      >
+                        <MoreHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      className="
                       bg-surface-container-lowest
                       border-0 shadow-ambient rounded-xl
                     "
-                  >
-                    {/* Delete — own messages only */}
-                    {isOwn && (
-                      <>
-                        <DropdownMenuItem
-                          onClick={handleDelete}
-                          className="
+                    >
+                      {/* Delete — own messages only */}
+                      {isOwn && (
+                        <>
+                          <DropdownMenuItem
+                            onClick={handleDelete}
+                            className="
                             gap-2 px-3 py-2.5 rounded-lg
                             text-sm text-destructive
                             hover:bg-surface-container-low cursor-pointer
                           "
-                        >
-                          <Trash2 className="w-4 h-4" />
-                          Delete message
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator className="bg-surface-container-high mx-2" />
-                      </>
-                    )}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                            Delete message
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator className="bg-surface-container-high mx-2" />
+                        </>
+                      )}
 
-                    {/* Report — other messages only */}
-                    {!isOwn && (
-                      <DropdownMenuItem
-                        onClick={() => setShowReport(true)}
-                        className="
+                      {/* Report — other messages only */}
+                      {!isOwn && (
+                        <DropdownMenuItem
+                          onClick={() => setShowReport(true)}
+                          className="
                           gap-2 px-3 py-2.5 rounded-lg
                           text-sm text-destructive
                           hover:bg-surface-container-low cursor-pointer
                         "
-                      >
-                        <Flag className="w-4 h-4" />
-                        Report message
-                      </DropdownMenuItem>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-            </div>
+                        >
+                          <Flag className="w-4 h-4" />
+                          Report message
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </div>
+            )}
 
             {/* Bubble */}
             <div
               className={cn(
-                "rounded-[20px] wrap-break-word",
+                "relative rounded-[20px] wrap-break-word",
+                isPending && !failed && "opacity-70",
+                failed && "ring-1 ring-destructive",
                 isImage ? "p-1" : "px-4 py-2.5",
                 isDeleted
                   ? "bg-surface-container italic text-muted-foreground text-sm"
@@ -235,11 +326,28 @@ export function MessageBubble({
               {isDeleted ? (
                 <span>This message was deleted</span>
               ) : isImage ? (
-                <ImageMessage
-                  src={message.content}
-                  size={message.image}
-                  senderName={message.sender.name}
-                />
+                <>
+                  <ImageMessage
+                    src={message.content}
+                    size={message.image}
+                    senderName={message.sender.name}
+                  />
+                  {uploading !== null && (
+                    <div
+                      className="absolute inset-x-3 bottom-3 h-1 rounded-full bg-black/30 overflow-hidden"
+                      role="progressbar"
+                      aria-label="Uploading image"
+                      aria-valuenow={Math.round(uploading * 100)}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                    >
+                      <div
+                        className="h-full bg-white transition-[width]"
+                        style={{ width: `${Math.round(uploading * 100)}%` }}
+                      />
+                    </div>
+                  )}
+                </>
               ) : (
                 <p className="text-sm leading-relaxed whitespace-pre-wrap">
                   {message.content}
@@ -281,9 +389,43 @@ export function MessageBubble({
               isOwn ? "flex-row-reverse" : "flex-row",
             )}
           >
-            <span className="text-[10px] text-muted-foreground">
-              {format(new Date(message.createdAt), "HH:mm")}
-            </span>
+            {failed ? (
+              <span className="flex items-center gap-1.5 text-[10px] text-destructive">
+                <AlertCircle className="w-3 h-3" />
+                Not sent
+                <button
+                  type="button"
+                  onClick={() => retryMessage(outgoing.clientId)}
+                  className="font-semibold underline-offset-2 hover:underline"
+                >
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => discardMessage(outgoing.clientId)}
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  Discard
+                </button>
+              </span>
+            ) : (
+              <>
+                <span className="text-[10px] text-muted-foreground">
+                  {format(new Date(message.createdAt), "HH:mm")}
+                </span>
+                {isPending && (
+                  <Clock
+                    role="img"
+                    aria-label="Sending"
+                    className="w-3 h-3 text-muted-foreground"
+                  />
+                )}
+                {receipt && !isDeleted && <ReceiptTicks receipt={receipt} />}
+                {receipt && showSeenBy && !isDeleted && (
+                  <SeenBy receipt={receipt} />
+                )}
+              </>
+            )}
           </div>
         </div>
       </div>

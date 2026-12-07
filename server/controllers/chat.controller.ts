@@ -13,18 +13,17 @@ import { uploadImageService } from "../services/upload.service.ts";
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
 import { ApiError } from "../utils/ApiError.ts";
-import { toChatDTO } from "../utils/serializers.ts";
 
 // ─── GET /api/chats — Get all chats for logged-in user ───────────────────────
 export const getUserChats = asyncHandler(async (req: Request, res: Response) => {
   const chats = await getUserChatsService(req.user!._id.toString());
-  res.status(200).json(createApiResponse(200, "Chats fetched", chats.map(toChatDTO)));
+  res.status(200).json(createApiResponse(200, "Chats fetched", chats));
 });
 
 // ─── GET /api/chats/:chatId — Get a single chat ───────────────────────────────
 export const getChatById = asyncHandler(async (req: Request, res: Response) => {
   const chat = await getChatByIdService(req.params.chatId as string, req.user!._id.toString());
-  res.status(200).json(createApiResponse(200, "Chat fetched", toChatDTO(chat)));
+  res.status(200).json(createApiResponse(200, "Chat fetched", chat));
 });
 
 // ─── POST /api/chats/direct — Create or get a direct chat ────────────────────
@@ -40,11 +39,7 @@ export const createDirectChat = asyncHandler(async (req: Request, res: Response)
   res
     .status(isNew ? 201 : 200)
     .json(
-      createApiResponse(
-        isNew ? 201 : 200,
-        isNew ? "Chat created" : "Chat already exists",
-        toChatDTO(chat),
-      ),
+      createApiResponse(isNew ? 201 : 200, isNew ? "Chat created" : "Chat already exists", chat),
     );
 });
 
@@ -58,7 +53,7 @@ export const createGroupChat = asyncHandler(async (req: Request, res: Response) 
     createdBy: req.user!._id.toString(),
   });
 
-  res.status(201).json(createApiResponse(201, "Group chat created", toChatDTO(chat)));
+  res.status(201).json(createApiResponse(201, "Group chat created", chat));
 });
 
 // ─── POST /api/chats/:chatId/members — Add members ───────────────────────────
@@ -74,7 +69,7 @@ export const addMembers = asyncHandler(async (req: Request, res: Response) => {
     req.user!._id.toString(),
     members,
   );
-  res.status(200).json(createApiResponse(200, "Members added", toChatDTO(chat)));
+  res.status(200).json(createApiResponse(200, "Members added", chat));
 });
 
 // ─── DELETE /api/chats/:chatId/members/:memberId — Remove a member ────────────
@@ -84,7 +79,7 @@ export const removeMember = asyncHandler(async (req: Request, res: Response) => 
     req.user!._id.toString(),
     req.params.memberId as string,
   );
-  res.status(200).json(createApiResponse(200, "Member removed", toChatDTO(chat)));
+  res.status(200).json(createApiResponse(200, "Member removed", chat));
 });
 
 // ─── PATCH /api/chats/:chatId/avatar ─────────────────────────────────────────
@@ -106,7 +101,7 @@ export const updateGroupAvatarHandler = asyncHandler(async (req: Request, res: R
   res.status(200).json(
     createApiResponse(200, "Group avatar updated", {
       avatar: chat.avatar,
-      chat: toChatDTO(chat),
+      chat,
     }),
   );
 });

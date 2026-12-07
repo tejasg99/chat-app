@@ -53,6 +53,13 @@ export interface ISession {
 
 export type ChatType = "direct" | "group";
 
+/** How far a member has read / received a chat. ISO times, null = unknown. */
+export interface IReadState {
+  user: string;
+  lastReadAt: string | null;
+  lastDeliveredAt: string | null;
+}
+
 export interface IChat {
   _id: string;
   type: ChatType;
@@ -63,6 +70,9 @@ export interface IChat {
   lastMessage: IMessage | null;
   createdBy: string;
   isActive: boolean;
+  readStates: IReadState[];
+  /** Your unread messages in this chat. Missing on chat:updated broadcasts. */
+  unreadCount?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -96,10 +106,36 @@ export interface IMessage {
   image?: { width: number; height: number } | null;
   replyTo?: IReplyTo | null;
   reactions: IReaction[];
-  readBy: string[];
   isDeleted: boolean;
+  /** The sender's own id for the message, used to match it to its pending copy */
+  clientId?: string | null;
   createdAt: string;
   updatedAt?: string;
+}
+
+/** A live message, plus the recipients who had a device online to receive it */
+export interface INewMessage extends IMessage {
+  deliveredTo?: string[];
+}
+
+/** A message this tab is still sending (or failed to send). Lives in the outbox. */
+export interface IOutgoingMessage {
+  clientId: string;
+  chatId: string;
+  type: "text" | "image";
+  /** Text, or empty for images */
+  content: string;
+  replyTo: IReplyTo | null;
+  createdAt: string;
+  status: "sending" | "failed";
+  error?: string;
+  /** The server's copy has arrived; the entry is about to be removed */
+  confirmed?: boolean;
+  /** Images: the file (kept for retry), a local preview and upload progress 0–1 */
+  file?: File;
+  previewUrl?: string;
+  image?: { width: number; height: number } | null;
+  progress?: number;
 }
 
 // ─── Pagination ───────────────────────────────────────────────────────────────
@@ -147,25 +183,33 @@ export interface IReport {
 
 // ─── Socket ──────────────────────────────────────────────────────────────────
 
-export interface ReadReceiptPayload {
+/** A member's read or delivered mark moved forward to `at` */
+export interface ReceiptPayload {
   chatId: string;
   userId: string;
-  messageIds: string[];
-  readAt: string;
+  at: string;
 }
 
+export type SendMessageAck =
+  | { ok: true; message: IMessage }
+  | { ok: false; error: string };
+
 export interface ServerToClientEvents {
-  "message:new": (message: IMessage) => void;
+  "message:new": (message: INewMessage) => void;
   "message:deleted": (data: { messageId: string; chatId: string }) => void;
   "message:reaction": (data: {
     messageId: string;
     chatId: string;
     reactions: IReaction[];
   }) => void;
-  "message:read": (data: ReadReceiptPayload) => void;
+  "chat:read": (data: ReceiptPayload) => void;
+  "chat:delivered": (data: ReceiptPayload) => void;
   "chat:new": (chat: IChat) => void;
+  "chat:updated": (chat: IChat) => void;
+  "chat:removed": (data: { chatId: string }) => void;
   "user:online": (data: { userId: string }) => void;
   "user:offline": (data: { userId: string; lastSeen: string }) => void;
+  "presence:snapshot": (data: { online: string[] }) => void;
   "typing:start": (data: {
     chatId: string;
     userId: string;
@@ -178,12 +222,15 @@ export interface ServerToClientEvents {
 }
 
 export interface ClientToServerEvents {
-  "message:send": (data: {
-    chatId: string;
-    content: string;
-    type?: MessageType;
-    replyTo?: string;
-  }) => void;
+  "message:send": (
+    data: {
+      chatId: string;
+      content: string;
+      replyTo?: string;
+      clientId?: string;
+    },
+    ack: (res: SendMessageAck) => void,
+  ) => void;
   "message:delete": (data: { messageId: string; chatId: string }) => void;
   "message:read": (data: { chatId: string }) => void;
   "message:react": (data: {
@@ -193,8 +240,6 @@ export interface ClientToServerEvents {
   }) => void;
   "typing:start": (data: { chatId: string }) => void;
   "typing:stop": (data: { chatId: string }) => void;
-  "chat:join": (chatId: string, ack?: (res: { ok: boolean }) => void) => void;
-  "chat:leave": (chatId: string) => void;
   /** Hand the live socket a refreshed access token */
   "auth:refresh": (token: string, ack?: (res: { ok: boolean }) => void) => void;
 }

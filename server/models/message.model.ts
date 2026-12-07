@@ -64,6 +64,12 @@ const messageSchema = new Schema<IMessage>(
       type: Boolean,
       default: false,
     },
+    // Id the sending client made up for this message, so a retried send
+    // returns the original instead of creating a duplicate
+    clientId: {
+      type: String,
+      default: undefined,
+    },
   },
   {
     timestamps: true,
@@ -75,5 +81,10 @@ const messageSchema = new Schema<IMessage>(
 // Primary access pattern: get all messages for a chat, sorted by time
 messageSchema.index({ chat: 1, createdAt: -1 });
 messageSchema.index({ sender: 1 });
+// One message per (sender, clientId): retries are idempotent
+messageSchema.index(
+  { sender: 1, clientId: 1 },
+  { unique: true, partialFilterExpression: { clientId: { $type: "string" } } },
+);
 
 export const Message = mongoose.model<IMessage>("Message", messageSchema);

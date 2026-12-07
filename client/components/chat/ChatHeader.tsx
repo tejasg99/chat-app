@@ -15,8 +15,9 @@ import { toast } from "sonner";
 
 import { IChat, IPublicUser } from "@/types";
 import { useAuthStore } from "@/stores/authStore";
-import { useOnlinePresence } from "@/hooks/useOnlinePresence";
-import { useChatStore } from "@/stores/chatStore";
+import { useOnlinePresence, useLastSeen } from "@/hooks/useOnlinePresence";
+import { useQueryClient } from "@tanstack/react-query";
+import { chatCache } from "@/lib/chatCache";
 import api from "@/lib/axios";
 import { UserAvatar } from "@/components/user/UserAvatar";
 import { AddMembersModal } from "@/components/modals/AddMembersModal";
@@ -58,7 +59,7 @@ function getHeaderInfo(
 export function ChatHeader({ chat }: ChatHeaderProps) {
   const router = useRouter();
   const currentUser = useAuthStore((s) => s.user);
-  const { chats, setChats, setActiveChat } = useChatStore();
+  const queryClient = useQueryClient();
 
   const [showAddMembers, setShowAddMembers] = useState(false);
   const [showMembersSheet, setShowMembersSheet] = useState(false);
@@ -76,6 +77,7 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
   const isOnline = useOnlinePresence(
     chat.type === "direct" ? otherMember : null,
   );
+  const lastSeen = useLastSeen(chat.type === "direct" ? otherMember : null);
 
   const isAdmin = currentUser ? chat.admins.includes(currentUser._id) : false;
 
@@ -93,9 +95,7 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
     setLeavingGroup(true);
     try {
       await api.delete(`/chats/${chat._id}/members/${currentUser._id}`);
-      // Remove chat from store
-      setChats(chats.filter((c) => c._id !== chat._id));
-      setActiveChat(null);
+      chatCache(queryClient).removeChat(chat._id);
       toast.success(`You left ${chat.name ?? "the group"}.`);
       router.push("/chats");
     } catch (err: unknown) {
@@ -179,11 +179,8 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
               </button>
             ) : isOnline ? (
               <span className="text-green-500 font-medium">Online</span>
-            ) : otherMember?.lastSeen ? (
-              `Last seen ${format(
-                new Date(otherMember.lastSeen),
-                "MMM d, h:mm a",
-              )}`
+            ) : lastSeen ? (
+              `Last seen ${format(new Date(lastSeen), "MMM d, h:mm a")}`
             ) : (
               "Offline"
             )}

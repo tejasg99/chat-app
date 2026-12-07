@@ -1,15 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useMemo } from "react";
 import { formatDistanceToNowStrict } from "date-fns";
 import { cn } from "@/lib/utils";
-import { IChat, IPublicUser, IMessage } from "@/types";
+import { IChat, IPublicUser } from "@/types";
 import { UserAvatar } from "@/components/user/UserAvatar";
 import { useAuthStore } from "@/stores/authStore";
-import { usePresenceStore } from "@/stores/presenceStore";
-import { useMessageStore } from "@/stores/messageStore";
 import { useChatStore } from "@/stores/chatStore";
+import { useOnlinePresence } from "@/hooks/useOnlinePresence";
 
 interface ChatListItemProps {
   chat: IChat;
@@ -33,34 +31,19 @@ function getChatDisplayInfo(
 export function ChatListItem({ chat }: ChatListItemProps) {
   const router = useRouter();
   const currentUser = useAuthStore((s) => s.user);
-  const activeChat = useChatStore((s) => s.activeChat);
-  const setActiveChat = useChatStore((s) => s.setActiveChat);
-  const isOnline = usePresenceStore((s) => s.isOnline);
-  const messagesMap = useMessageStore((s) => s.messages);
-  const messages = useMemo<IMessage[]>(
-    () => messagesMap[chat._id] ?? [],
-    [messagesMap, chat._id]
+  const isActive = useChatStore((s) => s.activeChatId === chat._id);
+  const { name, avatar, otherMember } = getChatDisplayInfo(
+    chat,
+    currentUser?._id ?? "",
   );
+  const otherOnline = useOnlinePresence(otherMember);
 
   if (!currentUser) return null;
 
-  const { name, avatar, otherMember } = getChatDisplayInfo(
-    chat,
-    currentUser._id,
-  );
+  const online = chat.type === "direct" && otherOnline;
 
-  // Derive online status for direct chats
-  const online =
-    chat.type === "direct" && otherMember
-      ? // Prefer socket presence, fall back to user.isOnline from backend
-        isOnline(otherMember._id) || otherMember.isOnline
-      : false;
-
-  // Unread count — messages where readBy doesn't include currentUser
-  const unreadCount = messages.filter(
-    (m) =>
-      !m.readBy.includes(currentUser._id) && m.sender._id !== currentUser._id,
-  ).length;
+  // Counted by the server, kept live by socket events
+  const unreadCount = chat.unreadCount ?? 0;
 
   // Last message preview
   const lastMsg = chat.lastMessage;
@@ -68,7 +51,7 @@ export function ChatListItem({ chat }: ChatListItemProps) {
     ? lastMsg.isDeleted
       ? "Message deleted"
       : lastMsg.type === "image"
-        ? "📷 Image"
+        ? "📷 Photo"
         : lastMsg.content
     : null;
 
@@ -78,10 +61,7 @@ export function ChatListItem({ chat }: ChatListItemProps) {
       })
     : null;
 
-  const isActive = activeChat?._id === chat._id;
-
   function handleClick() {
-    setActiveChat(chat);
     router.push(`/chats/${chat._id}`);
   }
 

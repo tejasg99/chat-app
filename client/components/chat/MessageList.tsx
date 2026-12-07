@@ -3,19 +3,43 @@
 import { useEffect, useRef, useCallback, useMemo } from "react";
 import { Loader2 } from "lucide-react";
 
-import { useMessageStore } from "@/stores/messageStore";
 import { useMessages } from "@/hooks/useMessages";
-import { IMessage } from "@/types";
+import { useAuthStore } from "@/stores/authStore";
+import { useOutboxStore } from "@/stores/outboxStore";
+import { receiptFor } from "@/lib/receipts";
+import { IChat, IMessage, IOutgoingMessage } from "@/types";
 import { MessageBubble } from "./MessageBubble";
 import { InfiniteScrollTrigger } from "@/components/shared/InfiniteScrollTrigger";
 import { MessageListSkeleton } from "@/components/skeletons/MessageListSkeleton";
 import { EmptyMessages } from "@/components/empty-states/EmptyMessages";
 
 interface MessageListProps {
-  chatId: string;
+  chat: IChat;
   chatName: string;
   onReply: (message: IMessage) => void;
   onReact: (messageId: string, emoji: string) => void;
+}
+
+const NO_OUTGOING: IOutgoingMessage[] = [];
+
+/** A pending message shaped like a message so it renders as a bubble. */
+function asMessage(
+  m: IOutgoingMessage,
+  sender: IMessage["sender"],
+): IMessage {
+  return {
+    _id: m.clientId,
+    chat: m.chatId,
+    sender,
+    content: m.type === "image" ? (m.previewUrl ?? "") : m.content,
+    type: m.type,
+    image: m.image ?? null,
+    replyTo: m.replyTo,
+    reactions: [],
+    isDeleted: false,
+    clientId: m.clientId,
+    createdAt: m.createdAt,
+  };
 }
 
 // Messages within 5 minutes of each other from the same sender are "grouped"
@@ -34,19 +58,50 @@ function shouldGroup(
 }
 
 export function MessageList({
-  chatId,
+  chat,
   chatName,
   onReply,
   onReact,
 }: MessageListProps) {
-  const messagesMap = useMessageStore((s) => s.messages);
-  const messages = useMemo<IMessage[]>(
-    () => messagesMap[chatId] ?? [],
-    [messagesMap, chatId],
-  );
-
-  const { isLoading, isFetchingOlder, hasMore, loadOlder } =
+  const chatId = chat._id;
+  const currentUser = useAuthStore((s) => s.user);
+  const outgoing = useOutboxStore((s) => s.byChat[chatId] ?? NO_OUTGOING);
+  const { messages, isLoading, isFetchingOlder, hasMore, loadOlder } =
     useMessages(chatId);
+
+  // Pending sends render after everything the server has confirmed
+  const pending = useMemo(
+    () =>
+      currentUser
+        ? outgoing.map((m) =>
+            asMessage(m, {
+              _id: currentUser._id,
+              name: currentUser.name,
+              avatar: currentUser.avatar,
+            }),
+          )
+        : [],
+    [outgoing, currentUser],
+  );
+  const outgoingById = useMemo(
+    () => new Map(outgoing.map((m) => [m.clientId, m])),
+    [outgoing],
+  );
+  const items = useMemo(() => {
+    // The confirmed copy may land a moment before its pending one is retired
+    const confirmed = new Set(messages.map((m) => m.clientId).filter(Boolean));
+    return [...messages, ...pending.filter((m) => !confirmed.has(m.clientId))];
+  }, [messages, pending]);
+
+  // "Seen by N" goes under your latest delivered message only
+  const lastOwnId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].sender._id === currentUser?._id && !messages[i].isDeleted) {
+        return messages[i]._id;
+      }
+    }
+    return null;
+  }, [messages, currentUser?._id]);
 
   const listRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -54,7 +109,7 @@ export function MessageList({
   const isNearBottomRef = useRef(true);
 
   // ── Scroll to bottom on initial load ─────────────────────────────────────
-  const hasMessages = messages.length > 0;
+  const hasMessages = items.length > 0;
   useEffect(() => {
     if (!isLoading && hasMessages) {
       bottomRef.current?.scrollIntoView({ behavior: "instant" });
@@ -67,6 +122,16 @@ export function MessageList({
       bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     }
   }, [messages.length]);
+
+  // ── Always show what you just sent ────────────────────────────────────────
+  const outgoingCount = outgoing.length;
+  const prevOutgoingRef = useRef(outgoingCount);
+  useEffect(() => {
+    if (outgoingCount > prevOutgoingRef.current) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+    prevOutgoingRef.current = outgoingCount;
+  }, [outgoingCount]);
 
   // ── Save scroll height before prepending older messages ───────────────────
   const handleLoadOlder = useCallback(async () => {
@@ -108,7 +173,7 @@ export function MessageList({
   }
 
   // ── Empty state ───────────────────────────────────────────────────────────
-  if (messages.length === 0) {
+  if (items.length === 0) {
     return <EmptyMessages chatName={chatName} />;
   }
 
@@ -135,18 +200,26 @@ export function MessageList({
       )}
 
       {/* Messages */}
-      {messages.map((message, index) => {
-        const previous = index > 0 ? messages[index - 1] : undefined;
-        const grouped = shouldGroup(message, previous);
+      {items.map((message, index) => {
+        const previous = index > 0 ? items[index - 1] : undefined;
+        const outgoingEntry = outgoingById.get(message._id);
+        const isOwn = message.sender._id === currentUser?._id;
 
         return (
           <MessageBubble
-            key={message._id}
+            key={message.clientId ?? message._id}
             message={message}
             chatId={chatId}
-            isGrouped={grouped}
+            isGrouped={shouldGroup(message, previous)}
             onReply={onReply}
             onReact={onReact}
+            outgoing={outgoingEntry}
+            receipt={
+              isOwn && !outgoingEntry && currentUser
+                ? receiptFor(message.createdAt, chat, currentUser._id)
+                : undefined
+            }
+            showSeenBy={chat.type === "group" && message._id === lastOwnId}
           />
         );
       })}

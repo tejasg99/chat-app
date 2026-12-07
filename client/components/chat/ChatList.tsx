@@ -1,14 +1,12 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Plus, Users, MessageCircle, Search, Settings, Moon, Sun, LogOut } from "lucide-react";
 import { toast } from "sonner";
 
-import api from "@/lib/axios";
 import { signOut } from "@/lib/auth";
-import { ApiResponse, IChat } from "@/types";
-import { useChatStore } from "@/stores/chatStore";
+import { IChat } from "@/types";
+import { useChats } from "@/hooks/useChats";
 import { useAuth } from "@/hooks/useAuth";
 import { useTheme } from "@/hooks/useTheme";
 import { ChatListItem } from "./ChatListItem";
@@ -18,6 +16,7 @@ import { NewGroupChatModal } from "@/components/modals/NewGroupChatModal";
 import { EditProfileModal } from "@/components/user/EditProfileModal";
 import { ChatListSkeleton } from "@/components/skeletons/ChatListSkeleton";
 import { EmptyChats } from "@/components/empty-states/EmptyChats";
+import { NotificationPrompt } from "./NotificationPrompt";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -30,29 +29,13 @@ import {
 
 export function ChatList() {
   const { user } = useAuth();
-  const { chats, setChats } = useChatStore();
+  const { data, isLoading, error } = useChats();
+  const chats: IChat[] = data ?? [];
   const { isDark, toggleTheme } = useTheme();
   const [search, setSearch] = useState("");
   const [showDirectModal, setShowDirectModal] = useState(false);
   const [showGroupModal, setShowGroupModal] = useState(false);
   const [showEditProfile, setShowEditProfile] = useState(false);
-
-  // ── Fetch all chats on mount ──────────────────────────────────────────────
-  const { data, isLoading, error } = useQuery({
-    queryKey: ["chats"],
-    queryFn: async () => {
-      const { data } = await api.get<ApiResponse<IChat[]>>("/chats");
-      if (!data.data) throw new Error(data.message);
-      return data.data;
-    },
-  });
-
-  // success handler
-  useEffect(() => {
-    if (data) {
-      setChats(data);
-    }
-  }, [data, setChats]);
 
   // error handler
   useEffect(() => {
@@ -210,6 +193,8 @@ export function ChatList() {
             />
           </div>
         </div>
+
+        <NotificationPrompt />
 
         {/* List body */}
         <div className="flex-1 overflow-y-auto pb-4 px-2">
