@@ -7,8 +7,11 @@ import {
   unblockUserHandler,
   searchUsers,
   getUserProfile,
+  getBlockedUsers,
+  deleteAccount,
 } from "../controllers/user.controller.ts";
 import { protect } from "../middlewares/auth.middleware.ts";
+import { sensitiveRateLimiter } from "../middlewares/rateLimiter.middleware.ts";
 import { uploadAvatar as uploadAvatarMiddleware } from "../middlewares/upload.middleware.ts";
 
 const router = Router();
@@ -18,6 +21,8 @@ router.use(protect);
 
 router.get("/me", getProfile);
 router.patch("/me", updateProfile);
+router.delete("/me", sensitiveRateLimiter, deleteAccount);
+router.get("/me/blocked", getBlockedUsers);
 router.post("/me/avatar", uploadAvatarMiddleware, uploadAvatar); // Multer middleware runs before the controller to parse the multipart form
 
 // Search must come before /:userId to avoid route shadowing

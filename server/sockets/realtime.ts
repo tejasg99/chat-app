@@ -46,3 +46,8 @@ export const joinChatRoom = (userIds: string[], chatId: string): void => {
 export const leaveChatRoom = (userIds: string[], chatId: string): void => {
   if (io && userIds.length > 0) io.in(userIds.map(userRoom)).socketsLeave(chatRoom(chatId));
 };
+
+/** Drops every socket of a user, on every node (ban, account deletion). */
+export const disconnectUser = (userId: string): void => {
+  if (io) io.in(userRoom(userId)).disconnectSockets(true);
+};

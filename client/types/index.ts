@@ -11,22 +11,37 @@ export interface IPublicUser {
   avatar?: string;
   isOnline: boolean;
   lastSeen: string;
+  /** The account was deleted */
+  deleted?: boolean;
 }
 
-/** A user from search results or a profile lookup (includes email). */
-export interface IUserWithEmail extends IPublicUser {
-  email: string;
+/**
+ * A user from search results. The email is only present when it's exactly
+ * what was searched for; other people's emails are never shown otherwise.
+ */
+export interface ISearchUser extends IPublicUser {
+  email?: string;
 }
 
-/** Another user's profile, as shown in the profile panel. */
-export interface IUserProfile extends IUserWithEmail {
+/** Another user's profile, as shown in the profile panel (never their email). */
+export interface IUserProfile extends IPublicUser {
   createdAt: string;
 }
 
+/** Just enough to show someone in a list (e.g. the blocked list) */
+export interface IUserSummary {
+  _id: string;
+  name: string;
+  avatar: string;
+}
+
 /** The signed-in user's own profile. */
-export interface IUser extends IUserWithEmail {
+export interface IUser extends IPublicUser {
+  email: string;
   role: UserRole;
   blockedUsers: string[];
+  /** False for Google-only accounts. Only present on GET /users/me. */
+  hasPassword?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -73,6 +88,8 @@ export interface IChat {
   readStates: IReadState[];
   /** Your unread messages in this chat. Missing on chat:updated broadcasts. */
   unreadCount?: number;
+  /** Direct chats: the other person has blocked you. Missing on broadcasts. */
+  blockedByOther?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -80,6 +97,25 @@ export interface IChat {
 // ─── Message ─────────────────────────────────────────────────────────────────
 
 export type MessageType = "text" | "image" | "system";
+
+export type SystemEvent =
+  | "group_created"
+  | "member_added"
+  | "member_left"
+  | "member_removed"
+  | "group_renamed"
+  | "group_avatar_changed"
+  | "admin_promoted"
+  | "admin_demoted"
+  | "admin_assigned";
+
+/** What a system message records; names are as they were at the time */
+export interface ISystemInfo {
+  event: SystemEvent;
+  actor: { _id: string; name: string };
+  targets: { _id: string; name: string }[];
+  value: string | null;
+}
 
 export interface IReaction {
   emoji: string;
@@ -107,6 +143,10 @@ export interface IMessage {
   replyTo?: IReplyTo | null;
   reactions: IReaction[];
   isDeleted: boolean;
+  /** When the text was last edited (missing or null if never) */
+  editedAt?: string | null;
+  /** System messages (group changes) */
+  system?: ISystemInfo | null;
   /** The sender's own id for the message, used to match it to its pending copy */
   clientId?: string | null;
   createdAt: string;
@@ -193,10 +233,12 @@ export interface ReceiptPayload {
 export type SendMessageAck =
   | { ok: true; message: IMessage }
   | { ok: false; error: string };
+export type MessageAck = SendMessageAck;
 
 export interface ServerToClientEvents {
   "message:new": (message: INewMessage) => void;
   "message:deleted": (data: { messageId: string; chatId: string }) => void;
+  "message:updated": (message: IMessage) => void;
   "message:reaction": (data: {
     messageId: string;
     chatId: string;
@@ -210,6 +252,8 @@ export interface ServerToClientEvents {
   "user:online": (data: { userId: string }) => void;
   "user:offline": (data: { userId: string; lastSeen: string }) => void;
   "presence:snapshot": (data: { online: string[] }) => void;
+  /** Your block list changed (this or another device) */
+  "user:blocks": (data: { blockedUsers: string[] }) => void;
   "typing:start": (data: {
     chatId: string;
     userId: string;
@@ -232,6 +276,10 @@ export interface ClientToServerEvents {
     ack: (res: SendMessageAck) => void,
   ) => void;
   "message:delete": (data: { messageId: string; chatId: string }) => void;
+  "message:edit": (
+    data: { messageId: string; content: string },
+    ack: (res: MessageAck) => void,
+  ) => void;
   "message:read": (data: { chatId: string }) => void;
   "message:react": (data: {
     messageId: string;
@@ -242,4 +290,20 @@ export interface ClientToServerEvents {
   "typing:stop": (data: { chatId: string }) => void;
   /** Hand the live socket a refreshed access token */
   "auth:refresh": (token: string, ack?: (res: { ok: boolean }) => void) => void;
+}
+
+// ─── Moderation ───────────────────────────────────────────────────────────────
+
+/** A report as the admin page sees it (GET /reports) */
+export interface IAdminReport {
+  _id: string;
+  reason: ReportReason;
+  description: string;
+  status: ReportStatus;
+  createdAt: string;
+  reportedBy: { _id: string; name: string; email: string } | null;
+  targetType: ReportTargetType;
+  /** The reported user, or the sender of the reported message */
+  user: { _id: string; name: string; email: string; isBanned: boolean; isDeleted: boolean } | null;
+  message: { _id: string; content: string; type: string; isDeleted: boolean } | null;
 }

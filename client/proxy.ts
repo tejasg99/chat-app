@@ -4,7 +4,7 @@ import type { NextRequest } from "next/server";
 // Auth route prefixes
 const AUTH_ROUTES = ["/login", "/signup"];
 // Protected route matcher — everything under /(main)/
-const PROTECTED_ROUTES = ["/chats"];
+const PROTECTED_ROUTES = ["/chats", "/settings", "/admin"];
 
 /**
  * Set by the API alongside the httpOnly refresh-token cookie, with the same

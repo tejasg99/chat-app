@@ -6,7 +6,7 @@ import type { IChat } from "../types/index.ts";
 // Members (public fields only) and the last message in the same shape as a
 // fetched message, so the chat list can render previews and reply banners.
 const CHAT_POPULATE: PopulateOptions[] = [
-  { path: "members", select: "name avatar isOnline lastSeen" },
+  { path: "members", select: "name avatar isOnline lastSeen deletedAt" },
   { path: "lastMessage", populate: MESSAGE_POPULATE },
 ];
 
@@ -70,6 +70,33 @@ export const findChatMemberIds = async (chatId: string): Promise<string[] | null
   return chat ? chat.members.map(String) : null;
 };
 
+/** Type and member ids of an active chat, or null if it doesn't exist. */
+export const findChatAccess = async (
+  chatId: string,
+): Promise<{ type: IChat["type"]; members: string[] } | null> => {
+  const chat = await Chat.findOne({ _id: chatId, isActive: true })
+    .select("type members")
+    .lean<{ type: IChat["type"]; members: Types.ObjectId[] }>()
+    .exec();
+  return chat ? { type: chat.type, members: chat.members.map(String) } : null;
+};
+
+/** Active group chats a user belongs to. */
+export const findGroupIdsByUserId = async (userId: string): Promise<string[]> => {
+  const chats = await Chat.find({ members: userId, type: "group", isActive: true })
+    .select("_id")
+    .lean<{ _id: Types.ObjectId }[]>()
+    .exec();
+  return chats.map((c) => c._id.toString());
+};
+
+/** Active direct chats a user belongs to, populated like the chat list. */
+export const findDirectChatsByUserId = async (userId: string): Promise<IChat[]> =>
+  Chat.find({ members: userId, type: "direct", isActive: true })
+    .populate(CHAT_POPULATE)
+    .lean<IChat[]>()
+    .exec();
+
 export const isChatMember = async (chatId: string, userId: string): Promise<boolean> => {
   const chat = await Chat.findOne({
     _id: chatId,
@@ -112,3 +139,26 @@ export const updateGroupAvatar = async (chatId: string, avatarUrl: string): Prom
     .populate(CHAT_POPULATE)
     .lean<IChat>()
     .exec();
+
+const updateGroup = async (
+  chatId: string,
+  update: Record<string, unknown>,
+): Promise<IChat | null> =>
+  Chat.findByIdAndUpdate(chatId, update, { returnDocument: "after", runValidators: true })
+    .populate(CHAT_POPULATE)
+    .lean<IChat>()
+    .exec();
+
+export const renameGroup = async (chatId: string, name: string): Promise<IChat | null> =>
+  updateGroup(chatId, { name });
+
+export const addGroupAdmin = async (chatId: string, memberId: string): Promise<IChat | null> =>
+  updateGroup(chatId, { $addToSet: { admins: memberId } });
+
+export const removeGroupAdmin = async (chatId: string, memberId: string): Promise<IChat | null> =>
+  updateGroup(chatId, { $pull: { admins: memberId } });
+
+/** An empty group is closed rather than deleted, so its history stays intact. */
+export const deactivateChat = async (chatId: string): Promise<void> => {
+  await Chat.updateOne({ _id: chatId }, { isActive: false }).exec();
+};

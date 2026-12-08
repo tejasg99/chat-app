@@ -3,9 +3,10 @@ import {
   sendMessageService,
   deleteMessageService,
   markAsReadService,
+  editMessageService,
 } from "../../services/message.service.ts";
 import { toggleReactionService } from "../../services/reaction.service.ts";
-import { sendMessageSchema } from "../../validations/chat.validation.ts";
+import { editMessageSchema, sendMessageSchema } from "../../validations/chat.validation.ts";
 import { toReactionDTOs } from "../../utils/serializers.ts";
 import { chatRoom, toChat } from "../realtime.ts";
 import { logger } from "../../utils/logger.ts";
@@ -48,7 +49,7 @@ export const registerChatHandlers = (_io: IoType, socket: SocketType): void => {
         chatId: data.chatId,
         senderId: userId,
         content: parsed.data.content,
-        type: parsed.data.type,
+        type: "text",
         replyTo: parsed.data.replyTo,
         clientId: parsed.data.clientId,
       });
@@ -56,6 +57,24 @@ export const registerChatHandlers = (_io: IoType, socket: SocketType): void => {
     } catch (error) {
       const message = errorMessage(error, "Failed to send message");
       logger.debug({ error }, "message:send failed");
+      if (reply) reply({ ok: false, error: message });
+      else socket.emit("error", { message });
+    }
+  });
+
+  // ─── Edit a message ───────────────────────────────────────────────────────
+  // Acks with the edited message; the room gets message:updated.
+  socket.on("message:edit", async (data, ack) => {
+    const reply = typeof ack === "function" ? ack : undefined;
+    try {
+      const parsed = editMessageSchema.safeParse(data ?? {});
+      if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "Invalid message");
+      if (typeof data?.messageId !== "string") throw new Error("Message not found");
+      const message = await editMessageService(data.messageId, userId, parsed.data.content);
+      reply?.({ ok: true, message });
+    } catch (error) {
+      const message = errorMessage(error, "Failed to edit message");
+      logger.debug({ error }, "message:edit failed");
       if (reply) reply({ ok: false, error: message });
       else socket.emit("error", { message });
     }

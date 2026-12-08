@@ -1,12 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useCallback, useMemo } from "react";
-import { Loader2 } from "lucide-react";
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useCallback,
+  useMemo,
+  useState,
+} from "react";
+import { ArrowDown, Loader2 } from "lucide-react";
 
 import { useMessages } from "@/hooks/useMessages";
 import { useAuthStore } from "@/stores/authStore";
 import { useOutboxStore } from "@/stores/outboxStore";
 import { receiptFor } from "@/lib/receipts";
+import { dayLabel, isNewDay } from "@/lib/dates";
 import { IChat, IMessage, IOutgoingMessage } from "@/types";
 import { MessageBubble } from "./MessageBubble";
 import { InfiniteScrollTrigger } from "@/components/shared/InfiniteScrollTrigger";
@@ -18,15 +26,13 @@ interface MessageListProps {
   chatName: string;
   onReply: (message: IMessage) => void;
   onReact: (messageId: string, emoji: string) => void;
+  onEdit: (message: IMessage) => void;
 }
 
 const NO_OUTGOING: IOutgoingMessage[] = [];
 
 /** A pending message shaped like a message so it renders as a bubble. */
-function asMessage(
-  m: IOutgoingMessage,
-  sender: IMessage["sender"],
-): IMessage {
+function asMessage(m: IOutgoingMessage, sender: IMessage["sender"]): IMessage {
   return {
     _id: m.clientId,
     chat: m.chatId,
@@ -51,6 +57,11 @@ function shouldGroup(
 ): boolean {
   if (!previous) return false;
   if (current.sender._id !== previous.sender._id) return false;
+  if (
+    previous.type === "system" ||
+    isNewDay(current.createdAt, previous.createdAt)
+  )
+    return false;
   const diff =
     new Date(current.createdAt).getTime() -
     new Date(previous.createdAt).getTime();
@@ -62,6 +73,7 @@ export function MessageList({
   chatName,
   onReply,
   onReact,
+  onEdit,
 }: MessageListProps) {
   const chatId = chat._id;
   const currentUser = useAuthStore((s) => s.user);
@@ -96,7 +108,12 @@ export function MessageList({
   // "Seen by N" goes under your latest delivered message only
   const lastOwnId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].sender._id === currentUser?._id && !messages[i].isDeleted) {
+      const m = messages[i];
+      if (
+        m.sender._id === currentUser?._id &&
+        !m.isDeleted &&
+        m.type !== "system"
+      ) {
         return messages[i]._id;
       }
     }
@@ -107,6 +124,25 @@ export function MessageList({
   const bottomRef = useRef<HTMLDivElement>(null);
   const prevScrollHeightRef = useRef<number>(0);
   const isNearBottomRef = useRef(true);
+  // Rendered state of the same thing, for the "jump to latest" button
+  const [atBottom, setAtBottom] = useState(true);
+  const [newCount, setNewCount] = useState(0);
+
+  // Count messages from others that arrive while you're scrolled up. Older
+  // pages are prepended, so only a change of the newest id means new arrivals.
+  const lastId = messages.at(-1)?._id;
+  const [tracked, setTracked] = useState({ lastId, length: messages.length });
+  if (lastId !== tracked.lastId) {
+    setTracked({ lastId, length: messages.length });
+    if (tracked.lastId && !atBottom) {
+      const arrived = messages
+        .slice(Math.max(0, tracked.length))
+        .filter(
+          (m) => m.sender._id !== currentUser?._id && m.type !== "system",
+        ).length;
+      if (arrived > 0) setNewCount((n) => n + arrived);
+    }
+  }
 
   // ── Scroll to bottom on initial load ─────────────────────────────────────
   const hasMessages = items.length > 0;
@@ -160,7 +196,15 @@ export function MessageList({
     const el = listRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    isNearBottomRef.current = distanceFromBottom < 100;
+    const near = distanceFromBottom < 100;
+    isNearBottomRef.current = near;
+    setAtBottom((was) => (was === near ? was : near));
+    if (near) setNewCount((n) => (n === 0 ? n : 0));
+  }, []);
+
+  const jumpToLatest = useCallback(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    setNewCount(0);
   }, []);
 
   // ── Loading skeleton ──────────────────────────────────────────────────────
@@ -178,54 +222,85 @@ export function MessageList({
   }
 
   return (
-    <div
-      ref={listRef}
-      onScroll={handleScroll}
-      className="flex-1 overflow-y-auto px-4 py-4"
-    >
-      {/* Infinite scroll sentinel — sits at top */}
-      {hasMore && (
-        <InfiniteScrollTrigger
-          onTrigger={handleLoadOlder}
-          isLoading={isFetchingOlder}
-          className="h-1"
-        />
-      )}
-
-      {/* Older messages spinner */}
-      {isFetchingOlder && (
-        <div className="flex justify-center py-3">
-          <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
-        </div>
-      )}
-
-      {/* Messages */}
-      {items.map((message, index) => {
-        const previous = index > 0 ? items[index - 1] : undefined;
-        const outgoingEntry = outgoingById.get(message._id);
-        const isOwn = message.sender._id === currentUser?._id;
-
-        return (
-          <MessageBubble
-            key={message.clientId ?? message._id}
-            message={message}
-            chatId={chatId}
-            isGrouped={shouldGroup(message, previous)}
-            onReply={onReply}
-            onReact={onReact}
-            outgoing={outgoingEntry}
-            receipt={
-              isOwn && !outgoingEntry && currentUser
-                ? receiptFor(message.createdAt, chat, currentUser._id)
-                : undefined
-            }
-            showSeenBy={chat.type === "group" && message._id === lastOwnId}
+    <div className="relative flex-1 min-h-0 flex flex-col">
+      <div
+        ref={listRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto px-4 py-4"
+        aria-label="Messages"
+      >
+        {/* Infinite scroll sentinel — sits at top */}
+        {hasMore && (
+          <InfiniteScrollTrigger
+            onTrigger={handleLoadOlder}
+            isLoading={isFetchingOlder}
+            className="h-1"
           />
-        );
-      })}
+        )}
 
-      {/* Invisible bottom anchor */}
-      <div ref={bottomRef} className="h-1" />
+        {/* Older messages spinner */}
+        {isFetchingOlder && (
+          <div className="flex justify-center py-3">
+            <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
+          </div>
+        )}
+
+        {/* Messages */}
+        {items.map((message, index) => {
+          const previous = index > 0 ? items[index - 1] : undefined;
+          const outgoingEntry = outgoingById.get(message._id);
+          const isOwn = message.sender._id === currentUser?._id;
+          const startsDay = isNewDay(message.createdAt, previous?.createdAt);
+
+          return (
+            <Fragment key={message.clientId ?? message._id}>
+              {startsDay && (
+                <div className="flex justify-center pt-4 pb-1" role="separator">
+                  <span className="text-xs font-medium text-muted-foreground bg-surface-container-low px-3 py-1 rounded-full">
+                    {dayLabel(new Date(message.createdAt))}
+                  </span>
+                </div>
+              )}
+              <MessageBubble
+                message={message}
+                chatId={chatId}
+                isGrouped={shouldGroup(message, previous)}
+                onReply={onReply}
+                onReact={onReact}
+                onEdit={onEdit}
+                outgoing={outgoingEntry}
+                receipt={
+                  isOwn && !outgoingEntry && currentUser
+                    ? receiptFor(message.createdAt, chat, currentUser._id)
+                    : undefined
+                }
+                showSeenBy={chat.type === "group" && message._id === lastOwnId}
+              />
+            </Fragment>
+          );
+        })}
+
+        {/* Invisible bottom anchor */}
+        <div ref={bottomRef} className="h-1" />
+      </div>
+
+      {!atBottom && (
+        <button
+          type="button"
+          onClick={jumpToLatest}
+          className="absolute bottom-3 right-4 flex items-center gap-1.5 h-9 rounded-full bg-surface-container-lowest px-3 text-sm text-foreground shadow-ambient hover:bg-surface-container-low transition-smooth"
+          aria-label={
+            newCount > 0 ? `Jump to latest, ${newCount} new` : "Jump to latest"
+          }
+        >
+          {newCount > 0 && (
+            <span className="min-w-5 h-5 px-1.5 rounded-full bg-brand-primary text-on-primary text-xs font-semibold flex items-center justify-center">
+              {newCount > 99 ? "99+" : newCount}
+            </span>
+          )}
+          <ArrowDown className="w-4 h-4" />
+        </button>
+      )}
     </div>
   );
 }

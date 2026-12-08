@@ -1,3 +1,5 @@
+import bcrypt from "bcrypt";
+import { Types } from "mongoose";
 import { ApiError } from "../utils/ApiError.ts";
 import {
   findUserByIdFull,
@@ -6,10 +8,19 @@ import {
   blockUser,
   unblockUser,
   searchUsers,
+  findBlockedUsersOf,
+  anonymiseUser,
+  setUserBanned,
 } from "../repositories/user.repository.ts";
-import { findUserById } from "../repositories/auth.repository.ts";
+import { findUserById, findUserByIdWithPassword } from "../repositories/auth.repository.ts";
+import { findDirectChatsByUserId, findGroupIdsByUserId } from "../repositories/chat.repository.ts";
 import { getCache, setCache, deleteCache, CACHE_TTL } from "../config/redis.ts";
-import type { IUser, UpdateProfileInput } from "../types/index.ts";
+import { refreshDirectChatFor, removeMemberService } from "./chat.service.ts";
+import { endAllSessions } from "./session.service.ts";
+import { disconnectUser, toChat, toUsers } from "../sockets/realtime.ts";
+import { toChatDTO, toUserSummary } from "../utils/serializers.ts";
+import { logger } from "../utils/logger.ts";
+import type { IUser, UpdateProfileInput, UserSummaryDTO } from "../types/index.ts";
 
 // ─── Cache key factory — keeps key format consistent ──────────────────────────
 const userCacheKey = (userId: string) => `user:profile:${userId}`;
@@ -45,21 +56,90 @@ export const setOnlineStatusService = async (userId: string, isOnline: boolean):
   await setUserOnlineStatus(userId, isOnline);
 };
 
-export const blockUserService = async (userId: string, targetId: string): Promise<void> => {
+/** After a block list changes: the blocker's tabs, and both sides' direct chat. */
+const announceBlockChange = async (userId: string, targetId: string): Promise<string[]> => {
+  await deleteCache(userCacheKey(userId));
+  const user = await findUserById(userId);
+  const blockedUsers = (user?.blockedUsers ?? []).map(String);
+  toUsers([userId]).emit("user:blocks", { blockedUsers });
+  await refreshDirectChatFor(userId, targetId);
+  return blockedUsers;
+};
+
+export const blockUserService = async (userId: string, targetId: string): Promise<string[]> => {
   if (userId === targetId) throw new ApiError(400, "Cannot block yourself");
 
+  if (!Types.ObjectId.isValid(targetId)) throw new ApiError(404, "User to block not found");
   const target = await findUserById(targetId);
   if (!target) throw new ApiError(404, "User to block not found");
 
   await blockUser(userId, targetId);
-
-  // Bust cache for the blocking user since blockedUsers array changed
-  await deleteCache(userCacheKey(userId));
+  return announceBlockChange(userId, targetId);
 };
 
-export const unblockUserService = async (userId: string, targetId: string): Promise<void> => {
+export const unblockUserService = async (userId: string, targetId: string): Promise<string[]> => {
+  if (!Types.ObjectId.isValid(targetId)) throw new ApiError(404, "User not found");
   await unblockUser(userId, targetId);
+  return announceBlockChange(userId, targetId);
+};
+
+export const getBlockedUsersService = async (userId: string): Promise<UserSummaryDTO[]> =>
+  (await findBlockedUsersOf(userId)).map(toUserSummary);
+
+// ─── Delete account ───────────────────────────────────────────────────────────
+// Leaves every group (so admin hand-over and "X left" happen as usual),
+// anonymises the user, ends every session and drops their sockets. Their
+// messages stay, from "Deleted account". Accounts with a password must
+// confirm it.
+
+export const deleteAccountService = async (userId: string, password?: string): Promise<void> => {
+  const user = await findUserByIdWithPassword(userId);
+  if (!user || user.deletedAt) throw new ApiError(404, "User not found");
+  if (user.password) {
+    if (!password) throw new ApiError(400, "Enter your password to delete your account");
+    if (!(await bcrypt.compare(password, user.password))) {
+      throw new ApiError(401, "Password is incorrect");
+    }
+  }
+
+  for (const chatId of await findGroupIdsByUserId(userId)) {
+    try {
+      await removeMemberService(chatId, userId, userId);
+    } catch (err) {
+      logger.warn({ err, chatId, userId }, "Leaving group during account deletion failed");
+    }
+  }
+
+  await anonymiseUser(userId);
+  await endAllSessions(userId, "account_deleted");
   await deleteCache(userCacheKey(userId));
+  disconnectUser(userId);
+
+  // The other side of each direct chat now sees "Deleted account"
+  for (const chat of await findDirectChatsByUserId(userId)) {
+    toChat(chat._id.toString()).emit("chat:updated", toChatDTO(chat));
+  }
+};
+
+// ─── Moderation ───────────────────────────────────────────────────────────────
+
+export const setBanService = async (
+  adminId: string,
+  targetId: string,
+  banned: boolean,
+): Promise<void> => {
+  if (!Types.ObjectId.isValid(targetId)) throw new ApiError(404, "User not found");
+  if (adminId === targetId) throw new ApiError(400, "You can't ban yourself");
+  const target = await findUserById(targetId);
+  if (!target || target.deletedAt) throw new ApiError(404, "User not found");
+  if (banned && target.role === "admin") throw new ApiError(400, "Admins can't be banned");
+
+  await setUserBanned(targetId, banned);
+  await deleteCache(userCacheKey(targetId));
+  if (banned) {
+    await endAllSessions(targetId, "banned");
+    disconnectUser(targetId);
+  }
 };
 
 // ─── Search ───────────────────────────────────────────────────────────────────

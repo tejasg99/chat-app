@@ -80,6 +80,21 @@ export const softDeleteMessage = async (
     .lean<IMessage>()
     .exec();
 
+/** Replaces the text of the sender's own text message. Null if that doesn't apply. */
+export const editMessageContent = async (
+  messageId: string,
+  userId: string,
+  content: string,
+): Promise<IMessage | null> =>
+  Message.findOneAndUpdate(
+    { _id: messageId, sender: userId, type: "text", isDeleted: false },
+    { $set: { content, editedAt: new Date() } },
+    { returnDocument: "after", runValidators: true },
+  )
+    .populate(MESSAGE_POPULATE)
+    .lean<IMessage>()
+    .exec();
+
 export const findMessageByClientId = async (
   senderId: string,
   clientId: string,
@@ -100,8 +115,8 @@ export const findNewestMessage = async (
     .exec();
 
 /**
- * Unread messages per chat for one user: messages from others, not deleted,
- * sent after the user's read mark. Chats with no read mark yet (older data)
+ * Unread messages per chat for one user: messages from others, not deleted
+ * and not system notices, sent after the user's read mark. Chats with no read mark yet (older data)
  * fall back to the per-message `readBy` list.
  */
 export const countUnreadByChat = async (
@@ -119,7 +134,8 @@ export const countUnreadByChat = async (
   );
 
   const rows = await Message.aggregate<{ _id: Types.ObjectId; count: number }>([
-    { $match: { $or: branches, sender: { $ne: user }, isDeleted: false } },
+    // System messages (group changes) never count as unread
+    { $match: { $or: branches, sender: { $ne: user }, isDeleted: false, type: { $ne: "system" } } },
     { $group: { _id: "$chat", count: { $sum: 1 } } },
   ]).exec();
 

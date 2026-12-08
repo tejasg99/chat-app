@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { format } from "date-fns";
 import { toast } from "sonner";
@@ -10,7 +10,6 @@ import {
   Shield,
   Flag,
   Clock,
-  Mail,
   UserX,
   UserCheck,
 } from "lucide-react";
@@ -31,8 +30,8 @@ interface ProfilePanelProps {
 }
 
 export function ProfilePanel({ userId, onClose }: ProfilePanelProps) {
-  const { user: currentUser, setUser } = useAuthStore();
-  const queryClient = useQueryClient();
+  const currentUser = useAuthStore((s) => s.user);
+  const updateUser = useAuthStore((s) => s.updateUser);
   // Profiles open from chats, so this is a contact: live presence is authoritative
   const online = usePresenceStore((s) => s.onlineUsers.has(userId));
   const [showReport, setShowReport] = useState(false);
@@ -67,24 +66,11 @@ export function ProfilePanel({ userId, onClose }: ProfilePanelProps) {
     if (!currentUser) return;
     setBlockLoading(true);
     try {
-      if (isBlocked) {
-        // Unblock
-        await api.delete(`/users/block/${userId}`);
-        setUser({
-          ...currentUser,
-          blockedUsers: currentUser.blockedUsers.filter((id) => id !== userId),
-        });
-        toast.success(`Unblocked ${profile?.name ?? "user"}.`);
-      } else {
-        // Block
-        await api.post(`/users/block/${userId}`);
-        setUser({
-          ...currentUser,
-          blockedUsers: [...currentUser.blockedUsers, userId],
-        });
-        toast.success(`Blocked ${profile?.name ?? "user"}.`);
-      }
-      queryClient.invalidateQueries({ queryKey: ["user-profile", userId] });
+      const url = `/users/block/${userId}`;
+      const { data } = isBlocked
+        ? await api.delete<ApiResponse<{ blockedUsers: string[] }>>(url)
+        : await api.post<ApiResponse<{ blockedUsers: string[] }>>(url);
+      if (data.data) updateUser({ blockedUsers: data.data.blockedUsers });
     } catch (err: unknown) {
       const message =
         (err as { response?: { data?: { message?: string } } })?.response?.data
@@ -189,24 +175,6 @@ export function ProfilePanel({ userId, onClose }: ProfilePanelProps) {
 
               {/* ── Info rows ── */}
               <div className="space-y-2">
-                {/* Email */}
-                <div
-                  className="
-                    flex items-center gap-3 px-4 py-3
-                    bg-surface-container-low rounded-xl
-                  "
-                >
-                  <Mail className="w-4 h-4 text-muted-foreground shrink-0" />
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider mb-0.5">
-                      Email
-                    </p>
-                    <p className="text-sm text-foreground truncate">
-                      {profile.email}
-                    </p>
-                  </div>
-                </div>
-
                 {/* Last seen (only for others) */}
                 {!isSelf && !online && profile.lastSeen && (
                   <div

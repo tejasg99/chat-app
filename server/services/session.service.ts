@@ -155,7 +155,7 @@ export const endSession = async (sessionId: string): Promise<boolean> =>
 
 export const endAllSessions = async (
   userId: string,
-  reason: "logout_all" | "password_change" | "banned" = "logout_all",
+  reason: "logout_all" | "password_change" | "banned" | "account_deleted" = "logout_all",
   exceptSessionId?: string,
 ): Promise<string[]> => revokeUserSessions(userId, reason, exceptSessionId);
 

@@ -5,7 +5,7 @@ import { chatCache, clearUnread } from "@/lib/chatCache";
 import { useAuthStore } from "@/stores/authStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useOutboxStore } from "@/stores/outboxStore";
-import type { ApiResponse, IMessage, IOutgoingMessage, IReplyTo } from "@/types";
+import type { ApiResponse, IMessage, IOutgoingMessage, IReplyTo, MessageAck } from "@/types";
 
 /*
  * Reliable sending.
@@ -139,6 +139,15 @@ const readImageSize = (url: string): Promise<{ width: number; height: number } |
     img.src = url;
   });
 
+const MAX_IMAGE_MB = 5;
+
+/** Why this file can't be sent as an image, or null if it can. */
+export function imageFileError(file: File): string | null {
+  if (!file.type.startsWith("image/")) return "Please select an image file.";
+  if (file.size > MAX_IMAGE_MB * 1024 * 1024) return `Image must be under ${MAX_IMAGE_MB}MB.`;
+  return null;
+}
+
 export async function sendImage(
   chatId: string,
   file: File,
@@ -176,6 +185,24 @@ export function retryFailed(): void {
     .all()
     .filter((m) => m.status === "failed")
     .forEach((m) => retryMessage(m.clientId));
+}
+
+/**
+ * Changes the text of one of your messages. Resolves once the server has it
+ * (the bubble updates then, from the ack or the broadcast); rejects with the
+ * server's reason.
+ */
+export function editMessage(messageId: string, content: string): Promise<IMessage> {
+  return new Promise((resolve, reject) => {
+    getSocket()
+      .timeout(SEND_TIMEOUT_MS)
+      .emit("message:edit", { messageId, content }, (err: Error | null, res: MessageAck) => {
+        if (err) return reject(new Error("No connection. Try again."));
+        if (!res.ok) return reject(new Error(res.error));
+        chatCache(queryClient).applyEdited(res.message);
+        resolve(res.message);
+      });
+  });
 }
 
 export function discardMessage(clientId: string): void {

@@ -17,6 +17,22 @@ const reactionSchema = new Schema<IReaction>(
   { _id: false }, // No separate _id for subdocuments
 );
 
+const systemUserSchema = new Schema(
+  { user: { type: Schema.Types.ObjectId, ref: "User" }, name: String },
+  { _id: false },
+);
+
+// Structured record of a group change; `content` holds a plain-text fallback
+const systemSchema = new Schema(
+  {
+    event: { type: String, required: true },
+    actor: { type: systemUserSchema, required: true },
+    targets: { type: [systemUserSchema], default: [] },
+    value: { type: String },
+  },
+  { _id: false },
+);
+
 const messageSchema = new Schema<IMessage>(
   {
     chat: {
@@ -63,6 +79,14 @@ const messageSchema = new Schema<IMessage>(
     isDeleted: {
       type: Boolean,
       default: false,
+    },
+    editedAt: {
+      type: Date,
+      default: null,
+    },
+    system: {
+      type: systemSchema,
+      default: undefined,
     },
     // Id the sending client made up for this message, so a retried send
     // returns the original instead of creating a duplicate

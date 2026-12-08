@@ -7,6 +7,9 @@ import {
   addMembers,
   removeMember,
   updateGroupAvatarHandler,
+  updateGroup,
+  addAdmin,
+  removeAdmin,
 } from "../controllers/chat.controller.ts";
 import {
   getMessages,
@@ -29,6 +32,9 @@ router.post("/direct", createDirectChat);
 router.post("/group", createGroupChat);
 router.post("/:chatId/members", addMembers);
 router.delete("/:chatId/members/:memberId", removeMember);
+router.patch("/:chatId", updateGroup);
+router.put("/:chatId/admins/:memberId", addAdmin);
+router.delete("/:chatId/admins/:memberId", removeAdmin);
 
 // uploadChatImage middleware parses the multipart body before the controller
 router.patch("/:chatId/avatar", uploadChatImage, updateGroupAvatarHandler);

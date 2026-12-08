@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { Search, Loader2 } from "lucide-react";
 
 import api from "@/lib/axios";
-import { ApiResponse, IChat, IUserWithEmail } from "@/types";
+import { ApiResponse, IChat, ISearchUser } from "@/types";
 import { chatCache } from "@/lib/chatCache";
 import { useAuthStore } from "@/stores/authStore";
 import { UserAvatar } from "@/components/user/UserAvatar";
@@ -45,7 +45,7 @@ export function NewDirectChatModal({
     queryKey: ["user-search", debouncedSearch],
     queryFn: async () => {
       if (!debouncedSearch.trim()) return [];
-      const { data } = await api.get<ApiResponse<IUserWithEmail[]>>(
+      const { data } = await api.get<ApiResponse<ISearchUser[]>>(
         `/users/search?q=${encodeURIComponent(debouncedSearch)}`,
       );
       return data.data ?? [];
@@ -61,7 +61,7 @@ export function NewDirectChatModal({
 
   // ── Create or open direct chat ────────────────────────────────────────────
   const handleSelectUser = useCallback(
-    async (targetUser: IUserWithEmail) => {
+    async (targetUser: ISearchUser) => {
       setCreating(targetUser._id);
       try {
         const { data } = await api.post<ApiResponse<IChat>>("/chats/direct", {
@@ -180,9 +180,11 @@ export function NewDirectChatModal({
                     <p className="text-sm font-medium text-foreground truncate">
                       {u.name}
                     </p>
-                    <p className="text-xs text-muted-foreground truncate">
-                      {u.email}
-                    </p>
+                    {u.email && (
+                      <p className="text-xs text-muted-foreground truncate">
+                        {u.email}
+                      </p>
+                    )}
                   </div>
                   {creating === u._id && (
                     <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />

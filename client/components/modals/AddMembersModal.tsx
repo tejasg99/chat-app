@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { Search, Loader2, UserPlus, X } from "lucide-react";
 
 import api from "@/lib/axios";
-import { ApiResponse, IChat, IUserWithEmail } from "@/types";
+import { ApiResponse, IChat, ISearchUser } from "@/types";
 import { chatCache } from "@/lib/chatCache";
 import { useAuthStore } from "@/stores/authStore";
 import { UserAvatar } from "@/components/user/UserAvatar";
@@ -36,7 +36,7 @@ export function AddMembersModal({
   const queryClient = useQueryClient();
 
   const [search, setSearch] = useState("");
-  const [selectedUsers, setSelectedUsers] = useState<IUserWithEmail[]>([]);
+  const [selectedUsers, setSelectedUsers] = useState<ISearchUser[]>([]);
   const [adding, setAdding] = useState(false);
   const [debouncedSearch] = useDebounce(search, 350);
 
@@ -47,7 +47,7 @@ export function AddMembersModal({
     queryKey: ["user-search-add-members", debouncedSearch],
     queryFn: async () => {
       if (!debouncedSearch.trim()) return [];
-      const { data } = await api.get<ApiResponse<IUserWithEmail[]>>(
+      const { data } = await api.get<ApiResponse<ISearchUser[]>>(
         `/users/search?q=${encodeURIComponent(debouncedSearch)}`,
       );
       return data.data ?? [];
@@ -64,7 +64,7 @@ export function AddMembersModal({
       !currentUser?.blockedUsers?.includes(u._id),
   );
 
-  function toggleUser(user: IUserWithEmail) {
+  function toggleUser(user: ISearchUser) {
     setSelectedUsers((prev) =>
       prev.some((u) => u._id === user._id)
         ? prev.filter((u) => u._id !== user._id)
@@ -234,9 +234,11 @@ export function AddMembersModal({
                     <p className="text-sm font-medium text-foreground truncate">
                       {u.name}
                     </p>
-                    <p className="text-xs text-muted-foreground truncate">
-                      {u.email}
-                    </p>
+                    {u.email && (
+                      <p className="text-xs text-muted-foreground truncate">
+                        {u.email}
+                      </p>
+                    )}
                   </div>
                 </button>
               ))}

@@ -175,6 +175,15 @@ Sizes: **S** ≈ a session, **M** ≈ 2–3 sessions, **L** ≈ 4+ sessions.
 
 **Tests:** service tests for group rules and block enforcement. Component tests for settings forms. E2E for group lifecycle and blocking.
 
+**Built (2026-12-08), with these choices:**
+- System messages are real `Message` documents (`type: "system"`) with a structured `system` field (event, actor, targets, value). The client writes the text from the viewer's side ("You removed Linus"). They don't count as unread and don't notify.
+- When the last admin leaves, the longest-standing remaining member becomes admin. When the last member leaves, the group is deactivated. Removing the only admin with "Remove as admin" is refused; leave instead.
+- A blocked DM stays in the list and readable, but the composer is replaced. The other person only sees that they can't message. Starting a DM with someone blocked returns the existing chat if there is one.
+- Delete account anonymises the user ("Deleted account") instead of hard-deleting, so their messages and groups stay intact. It asks for the password when the account has one.
+- Search shows an email only when the query is that exact address.
+- Editing goes over the socket with an ack (`message:edit`). `PATCH /messages/:id` exists too.
+- Not done: delete-for-me, in-chat message search (both optional), and the E2E tests (moved to M7).
+
 ### Milestone 5: Hardening and performance (S–M)
 **Goal:** safe under misuse and fine at moderate scale.
 

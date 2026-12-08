@@ -19,19 +19,40 @@ export const createGroupChatSchema = z.object({
   avatar: z.url("Avatar must be a valid URL").optional(),
 });
 
+const groupName = z
+  .string({ error: "Group name is required" })
+  .trim()
+  .min(2, "Group name must be at least 2 characters")
+  .max(100, "Group name cannot exceed 100 characters");
+
+export const renameGroupSchema = z.object({ name: groupName });
+
+export const addMembersSchema = z.object({
+  members: z
+    .array(z.string().min(1), { error: "Members array is required" })
+    .min(1, "Members array is required")
+    .max(49, "A group cannot exceed 50 members"),
+});
+
 /** Id a client makes up for a message it sends, so retries don't duplicate it */
 export const clientIdSchema = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/, "Invalid client id");
 
+const messageContent = z
+  .string({ error: "Message content is required" })
+  .trim()
+  .min(1, "Message cannot be empty")
+  .max(5000, "Message cannot exceed 5000 characters");
+
 export const sendMessageSchema = z.object({
-  content: z
-    .string({ error: "Message content is required" })
-    .trim()
-    .min(1, "Message cannot be empty")
-    .max(5000, "Message cannot exceed 5000 characters"),
-  type: z.enum(["text", "image", "system"]).default("text"),
+  content: messageContent,
+  // Clients send text. Images come from the upload route, system messages
+  // only from the server, so neither can be faked.
+  type: z.literal("text", { error: "Only text messages can be sent here" }).default("text"),
   replyTo: z.string().optional(),
   clientId: clientIdSchema.optional(),
 });
+
+export const editMessageSchema = z.object({ content: messageContent });
 
 // ─── Cursor-based pagination schema ───────────────────────────────────────────
 // cursor = the _id of the oldest message the client currently has
