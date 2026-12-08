@@ -15,8 +15,11 @@ export interface IUser extends Document {
   isOnline: boolean;
   lastSeen: Date;
   googleId?: string;
+  /** Banned by a moderator, or the account was deleted: can't sign in */
   isBlocked: boolean;
   blockedUsers: Types.ObjectId[];
+  /** Set when the owner deleted the account (the document stays, anonymised) */
+  deletedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -116,6 +119,33 @@ export interface IChat extends Document {
 
 export type MessageType = "text" | "image" | "system";
 
+/** What a system message records (group changes). Rendered by the client. */
+export type SystemEvent =
+  | "group_created"
+  | "member_added"
+  | "member_left"
+  | "member_removed"
+  | "group_renamed"
+  | "group_avatar_changed"
+  | "admin_promoted"
+  | "admin_demoted"
+  /** Nobody was admin any more, so the server made `actor` one */
+  | "admin_assigned";
+
+/** A user named in a system message, with their name at the time */
+export interface ISystemUser {
+  user: Types.ObjectId;
+  name: string;
+}
+
+export interface ISystemInfo {
+  event: SystemEvent;
+  actor: ISystemUser;
+  targets: ISystemUser[];
+  /** Event detail, e.g. the new group name */
+  value?: string;
+}
+
 export interface IReaction {
   emoji: string;
   reactedBy: Types.ObjectId[];
@@ -134,6 +164,10 @@ export interface IMessage extends Document {
   /** Legacy: only used to count unread messages in chats with no read state yet */
   readBy: Types.ObjectId[];
   isDeleted: boolean;
+  /** When the text was last edited, null if never */
+  editedAt?: Date | null;
+  /** Set on type "system" */
+  system?: ISystemInfo;
   clientId?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -199,6 +233,8 @@ export interface UserSummaryDTO {
 export interface PublicUserDTO extends UserSummaryDTO {
   isOnline: boolean;
   lastSeen: string;
+  /** The account was deleted */
+  deleted?: true;
   email?: string;
 }
 
@@ -206,8 +242,22 @@ export interface SelfUserDTO extends PublicUserDTO {
   email: string;
   role: UserRole;
   blockedUsers: string[];
+  /** False for accounts that only sign in with Google. Only on GET /users/me. */
+  hasPassword?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+/** Another user's profile: public fields plus when they joined. Never the email. */
+export interface UserProfileDTO extends PublicUserDTO {
+  createdAt: string;
+}
+
+export interface SystemInfoDTO {
+  event: SystemEvent;
+  actor: { _id: string; name: string };
+  targets: { _id: string; name: string }[];
+  value: string | null;
 }
 
 export interface ReactionDTO {
@@ -233,6 +283,10 @@ export interface MessageDTO {
   replyTo: ReplyToDTO | null;
   reactions: ReactionDTO[];
   isDeleted: boolean;
+  /** ISO time of the last edit, null if never edited */
+  editedAt: string | null;
+  /** Details of a system message, null for other types */
+  system: SystemInfoDTO | null;
   /** Echo of the sender's client-made id, so the sender can match its pending copy */
   clientId: string | null;
   createdAt: string;
@@ -264,6 +318,8 @@ export interface ChatDTO {
   readStates: ReadStateDTO[];
   /** Messages from others the requesting user hasn't read. Absent on broadcasts to many users. */
   unreadCount?: number;
+  /** Direct chats: the other person blocked the requesting user. Absent on broadcasts. */
+  blockedByOther?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -329,10 +385,13 @@ export interface ReceiptPayload {
 }
 
 export type SendMessageAck = { ok: true; message: MessageDTO } | { ok: false; error: string };
+export type MessageAck = SendMessageAck;
 
 export interface ServerToClientEvents {
   "message:new": (message: NewMessagePayload) => void;
   "message:deleted": (data: { messageId: string; chatId: string }) => void;
+  /** A message's text was edited */
+  "message:updated": (message: MessageDTO) => void;
   "message:reaction": (data: {
     messageId: string;
     chatId: string;
@@ -352,6 +411,8 @@ export interface ServerToClientEvents {
   "user:offline": (data: { userId: string; lastSeen: string }) => void;
   /** Sent once on connect: which of your contacts are online right now */
   "presence:snapshot": (data: { online: string[] }) => void;
+  /** Your block list changed (from this or another device) */
+  "user:blocks": (data: { blockedUsers: string[] }) => void;
   "typing:start": (data: { chatId: string; userId: string; name: string }) => void;
   "typing:stop": (data: { chatId: string; userId: string }) => void;
   error: (data: { message: string }) => void;
@@ -371,6 +432,10 @@ export interface ClientToServerEvents {
     ack?: (res: SendMessageAck) => void,
   ) => void;
   "message:delete": (data: { messageId: string; chatId: string }) => void;
+  "message:edit": (
+    data: { messageId: string; content: string },
+    ack?: (res: MessageAck) => void,
+  ) => void;
   "message:read": (data: { chatId: string }) => void;
   "message:react": (data: { messageId: string; chatId: string; emoji: string }) => void;
   "typing:start": (data: { chatId: string }) => void;

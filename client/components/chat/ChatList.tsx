@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Plus, Users, MessageCircle, Search, Settings, Moon, Sun, LogOut } from "lucide-react";
+import { Plus, Users, MessageCircle, Search, Settings, Moon, Sun, LogOut, ShieldAlert } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
 import { signOut } from "@/lib/auth";
@@ -13,7 +14,6 @@ import { ChatListItem } from "./ChatListItem";
 import { UserAvatar } from "@/components/user/UserAvatar";
 import { NewDirectChatModal } from "@/components/modals/NewDirectChatModal";
 import { NewGroupChatModal } from "@/components/modals/NewGroupChatModal";
-import { EditProfileModal } from "@/components/user/EditProfileModal";
 import { ChatListSkeleton } from "@/components/skeletons/ChatListSkeleton";
 import { EmptyChats } from "@/components/empty-states/EmptyChats";
 import { NotificationPrompt } from "./NotificationPrompt";
@@ -35,7 +35,7 @@ export function ChatList() {
   const [search, setSearch] = useState("");
   const [showDirectModal, setShowDirectModal] = useState(false);
   const [showGroupModal, setShowGroupModal] = useState(false);
-  const [showEditProfile, setShowEditProfile] = useState(false);
+  const router = useRouter();
 
   // error handler
   useEffect(() => {
@@ -242,15 +242,27 @@ export function ChatList() {
               "
             >
               <DropdownMenuItem
-                onClick={() => setShowEditProfile(true)}
+                onClick={() => router.push("/settings")}
                 className="
                   gap-2.5 px-3 py-2.5 rounded-lg text-sm text-foreground
                   hover:bg-surface-container-low cursor-pointer
                 "
               >
                 <Settings className="w-4 h-4 text-muted-foreground" />
-                Edit profile
+                Settings
               </DropdownMenuItem>
+              {user?.role === "admin" && (
+                <DropdownMenuItem
+                  onClick={() => router.push("/admin/reports")}
+                  className="
+                    gap-2.5 px-3 py-2.5 rounded-lg text-sm text-foreground
+                    hover:bg-surface-container-low cursor-pointer
+                  "
+                >
+                  <ShieldAlert className="w-4 h-4 text-muted-foreground" />
+                  Moderation
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 onClick={toggleTheme}
                 className="
@@ -297,10 +309,6 @@ export function ChatList() {
       <NewGroupChatModal
         open={showGroupModal}
         onOpenChange={setShowGroupModal}
-      />
-      <EditProfileModal
-        open={showEditProfile}
-        onOpenChange={setShowEditProfile}
       />
     </>
   );

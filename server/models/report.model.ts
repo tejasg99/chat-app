@@ -16,8 +16,10 @@ const reportSchema = new Schema<IReport>(
     targetId: {
       type: Schema.Types.ObjectId,
       required: [true, "Target ID is required"],
-      // refPath makes Mongoose dynamically resolve the ref based on targetType
-      refPath: "targetType",
+      // targetType is lowercase ("user"/"message"); model names are not
+      ref: function (this: IReport) {
+        return this.targetType === "message" ? "Message" : "User";
+      },
     },
     reason: {
       type: String,

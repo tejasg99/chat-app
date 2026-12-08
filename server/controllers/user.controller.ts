@@ -5,30 +5,42 @@ import {
   blockUserService,
   unblockUserService,
   searchUsersService,
+  getBlockedUsersService,
+  deleteAccountService,
+  setBanService,
 } from "../services/user.service.ts";
 import { uploadAvatarService } from "../services/upload.service.ts";
-import { updateProfileSchema, searchUsersSchema } from "../validations/user.validation.ts";
+import {
+  updateProfileSchema,
+  searchUsersSchema,
+  deleteAccountSchema,
+} from "../validations/user.validation.ts";
+import { userHasPassword } from "../repositories/user.repository.ts";
+import { clearSessionCookies } from "../utils/authCookies.ts";
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
 import { ApiError } from "../utils/ApiError.ts";
-import { toPublicUser, toSelfUser } from "../utils/serializers.ts";
+import { toPublicUser, toSelfUser, toUserProfile } from "../utils/serializers.ts";
 
 export const getProfile = asyncHandler(async (req: Request, res: Response) => {
-  const user = await getProfileService(req.user!._id.toString());
+  const userId = req.user!._id.toString();
+  const [user, hasPassword] = await Promise.all([
+    getProfileService(userId),
+    userHasPassword(userId),
+  ]);
 
-  res.status(200).json(createApiResponse(200, "Profile fetched", toSelfUser(user)));
+  res
+    .status(200)
+    .json(createApiResponse(200, "Profile fetched", toSelfUser(user, { hasPassword })));
 });
 
 export const getUserProfile = asyncHandler(async (req: Request, res: Response) => {
-  const user = await getProfileService(req.params.userId as string);
+  const userId = req.params.userId as string;
+  if (!/^[a-f0-9]{24}$/i.test(userId)) throw new ApiError(404, "User not found");
+  const user = await getProfileService(userId);
 
-  // Public fields only, plus what the profile panel shows (email, member since)
-  res.status(200).json(
-    createApiResponse(200, "Profile fetched", {
-      ...toPublicUser(user, { includeEmail: true }),
-      createdAt: toSelfUser(user).createdAt,
-    }),
-  );
+  // Public fields and join date only: never email, block list or role (S1)
+  res.status(200).json(createApiResponse(200, "Profile fetched", toUserProfile(user)));
 });
 
 export const updateProfile = asyncHandler(async (req: Request, res: Response) => {
@@ -57,22 +69,50 @@ export const uploadAvatar = asyncHandler(async (req: Request, res: Response) => 
 
 export const blockUserHandler = asyncHandler(async (req: Request, res: Response) => {
   const { targetId } = req.params;
-  await blockUserService(req.user!._id.toString(), targetId as string);
+  const blockedUsers = await blockUserService(req.user!._id.toString(), targetId as string);
 
-  res.status(200).json(createApiResponse(200, "User blocked successfully"));
+  res.status(200).json(createApiResponse(200, "User blocked successfully", { blockedUsers }));
 });
 
 export const unblockUserHandler = asyncHandler(async (req: Request, res: Response) => {
   const { targetId } = req.params;
-  await unblockUserService(req.user!._id.toString(), targetId as string);
+  const blockedUsers = await unblockUserService(req.user!._id.toString(), targetId as string);
 
-  res.status(200).json(createApiResponse(200, "User unblocked successfully"));
+  res.status(200).json(createApiResponse(200, "User unblocked successfully", { blockedUsers }));
 });
+
+// ─── GET /api/users/me/blocked — People you've blocked ───────────────────────
+export const getBlockedUsers = asyncHandler(async (req: Request, res: Response) => {
+  const users = await getBlockedUsersService(req.user!._id.toString());
+  res.status(200).json(createApiResponse(200, "Blocked users fetched", users));
+});
+
+// ─── DELETE /api/users/me — Delete your account ──────────────────────────────
+export const deleteAccount = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = deleteAccountSchema.safeParse(req.body ?? {});
+  if (!parsed.success) throw parsed.error;
+
+  await deleteAccountService(req.user!._id.toString(), parsed.data.password);
+  clearSessionCookies(res);
+  res.status(200).json(createApiResponse(200, "Account deleted"));
+});
+
+// ─── POST / DELETE /api/admin/users/:userId/ban — Moderation ─────────────────
+const setBan = (banned: boolean) =>
+  asyncHandler(async (req: Request, res: Response) => {
+    await setBanService(req.user!._id.toString(), req.params.userId as string, banned);
+    res.status(200).json(createApiResponse(200, banned ? "User banned" : "User unbanned"));
+  });
+
+export const banUser = setBan(true);
+export const unbanUser = setBan(false);
 
 // ─── GET /api/users/search?q=&limit= ─────────────────────────────────────────
 // Searches users by name or email
 // Excludes: self, blocked users, system-blocked accounts
-// Returns: name, email, avatar, isOnline, lastSeen only (no sensitive fields)
+// Returns public fields only. The email is included only when it's exactly
+// what was searched for (so you can confirm whom you found, but browsing by
+// name doesn't reveal anyone's address).
 export const searchUsers = asyncHandler(async (req: Request, res: Response) => {
   const parsed = searchUsersSchema.safeParse(req.query);
   if (!parsed.success) throw parsed.error;
@@ -87,7 +127,9 @@ export const searchUsers = asyncHandler(async (req: Request, res: Response) => {
     createApiResponse(
       200,
       "Search results",
-      users.map((u) => toPublicUser(u, { includeEmail: true })),
+      users.map((u) =>
+        toPublicUser(u, { includeEmail: u.email?.toLowerCase() === parsed.data.q.toLowerCase() }),
+      ),
     ),
   );
 });

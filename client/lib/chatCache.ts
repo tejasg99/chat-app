@@ -38,7 +38,7 @@ const byActivity = (a: IChat, b: IChat) => activityAt(b) - activityAt(a);
 
 /**
  * Adds a chat or replaces the stored copy. Broadcast copies carry no
- * unreadCount, so the one we have is kept.
+ * per-user fields (unreadCount, blockedByOther), so the ones we have are kept.
  */
 export function upsertChat(list: IChat[] | undefined, chat: IChat): IChat[] {
   const current = list ?? [];
@@ -46,6 +46,7 @@ export function upsertChat(list: IChat[] | undefined, chat: IChat): IChat[] {
   const merged: IChat = {
     ...chat,
     unreadCount: chat.unreadCount ?? existing?.unreadCount ?? 0,
+    blockedByOther: chat.blockedByOther ?? existing?.blockedByOther ?? false,
     // A broadcast can be older than the newest message we already have
     lastMessage:
       existing?.lastMessage &&
@@ -89,7 +90,8 @@ function advanceState(
 
 /**
  * A new message arrived: it becomes the preview, the chat moves to the top,
- * and the unread count goes up unless it's yours or you're looking at it.
+ * and the unread count goes up unless it's yours, a system notice, or you're
+ * looking at it.
  * Returns undefined for a chat we don't have, so the caller can refetch.
  */
 export function applyNewMessage(
@@ -101,7 +103,7 @@ export function applyNewMessage(
   if (!list || !chat) return undefined;
   if (chat.lastMessage?._id === message._id) return list;
 
-  const fromOther = message.sender._id !== currentUserId;
+  const counts = message.sender._id !== currentUserId && message.type !== "system";
   let readStates = advanceState(chat.readStates ?? [], message.sender._id, {
     // Sending implies the sender has read everything before it
     read: message.createdAt,
@@ -115,7 +117,7 @@ export function applyNewMessage(
     ...chat,
     lastMessage: isNewer ? message : chat.lastMessage,
     readStates,
-    unreadCount: (chat.unreadCount ?? 0) + (fromOther && !viewing ? 1 : 0),
+    unreadCount: (chat.unreadCount ?? 0) + (counts && !viewing ? 1 : 0),
   };
   return [...list.filter((c) => c._id !== chat._id), updated].sort(byActivity);
 }
@@ -153,6 +155,21 @@ export function applyDeletedPreview(
   return list?.map((chat) =>
     chat._id === chatId && chat.lastMessage?._id === messageId
       ? { ...chat, lastMessage: { ...chat.lastMessage, isDeleted: true, content: "" } }
+      : chat,
+  );
+}
+
+/** Swaps in the edited text if the edited message is the chat's preview. */
+export function applyEditedPreview(
+  list: IChat[] | undefined,
+  message: IMessage,
+): IChat[] | undefined {
+  return list?.map((chat) =>
+    chat._id === message.chat && chat.lastMessage?._id === message._id
+      ? {
+          ...chat,
+          lastMessage: { ...chat.lastMessage, content: message.content, editedAt: message.editedAt },
+        }
       : chat,
   );
 }
@@ -199,6 +216,22 @@ export function setReactions(
   return mapMessages(data, (m) => (m._id === messageId ? { ...m, reactions } : m));
 }
 
+/** New text for an edited message, and for the quote in replies to it. */
+export function applyEdited(
+  data: MessagePages | undefined,
+  edited: IMessage,
+): MessagePages | undefined {
+  return mapMessages(data, (m) => {
+    if (m._id === edited._id) {
+      return { ...m, content: edited.content, editedAt: edited.editedAt };
+    }
+    if (m.replyTo?._id === edited._id) {
+      return { ...m, replyTo: { ...m.replyTo, content: edited.content } };
+    }
+    return m;
+  });
+}
+
 /** Tombstones the message, and blanks the quoted text in replies to it. */
 export function markDeleted(
   data: MessagePages | undefined,
@@ -235,6 +268,11 @@ export function chatCache(queryClient: QueryClient) {
     removeChat: (chatId: string) => {
       setList((list) => removeChat(list, chatId));
       queryClient.removeQueries({ queryKey: chatKeys.messages(chatId) });
+    },
+    /** A message was edited: its bubble, quotes of it and the chat preview. */
+    applyEdited: (message: IMessage) => {
+      setMessages(message.chat, (data) => applyEdited(data, message));
+      setList((list) => applyEditedPreview(list, message));
     },
     /** Stores a confirmed message in the conversation and the chat list. */
     addMessage: (

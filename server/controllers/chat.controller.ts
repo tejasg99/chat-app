@@ -7,8 +7,15 @@ import {
   addMembersService,
   removeMemberService,
   updateGroupAvatarService,
+  renameGroupService,
+  setAdminService,
 } from "../services/chat.service.ts";
-import { createDirectChatSchema, createGroupChatSchema } from "../validations/chat.validation.ts";
+import {
+  addMembersSchema,
+  createDirectChatSchema,
+  createGroupChatSchema,
+  renameGroupSchema,
+} from "../validations/chat.validation.ts";
 import { uploadImageService } from "../services/upload.service.ts";
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
@@ -58,21 +65,19 @@ export const createGroupChat = asyncHandler(async (req: Request, res: Response) 
 
 // ─── POST /api/chats/:chatId/members — Add members ───────────────────────────
 export const addMembers = asyncHandler(async (req: Request, res: Response) => {
-  const { members } = req.body;
-  if (!Array.isArray(members) || members.length === 0) {
-    res.status(400).json(createApiResponse(400, "Members array is required"));
-    return;
-  }
+  const parsed = addMembersSchema.safeParse(req.body);
+  if (!parsed.success) throw parsed.error;
 
   const chat = await addMembersService(
     req.params.chatId as string,
     req.user!._id.toString(),
-    members,
+    parsed.data.members,
   );
   res.status(200).json(createApiResponse(200, "Members added", chat));
 });
 
-// ─── DELETE /api/chats/:chatId/members/:memberId — Remove a member ────────────
+// ─── DELETE /api/chats/:chatId/members/:memberId — Remove a member / leave ────
+// data is null when the last member left and the group closed
 export const removeMember = asyncHandler(async (req: Request, res: Response) => {
   const chat = await removeMemberService(
     req.params.chatId as string,
@@ -81,6 +86,34 @@ export const removeMember = asyncHandler(async (req: Request, res: Response) => 
   );
   res.status(200).json(createApiResponse(200, "Member removed", chat));
 });
+
+// ─── PATCH /api/chats/:chatId — Rename a group (admins) ──────────────────────
+export const updateGroup = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = renameGroupSchema.safeParse(req.body);
+  if (!parsed.success) throw parsed.error;
+
+  const chat = await renameGroupService(
+    req.params.chatId as string,
+    req.user!._id.toString(),
+    parsed.data.name,
+  );
+  res.status(200).json(createApiResponse(200, "Group updated", chat));
+});
+
+// ─── PUT / DELETE /api/chats/:chatId/admins/:memberId — Promote / demote ─────
+const setAdmin = (makeAdmin: boolean) =>
+  asyncHandler(async (req: Request, res: Response) => {
+    const chat = await setAdminService(
+      req.params.chatId as string,
+      req.user!._id.toString(),
+      req.params.memberId as string,
+      makeAdmin,
+    );
+    res.status(200).json(createApiResponse(200, makeAdmin ? "Admin added" : "Admin removed", chat));
+  });
+
+export const addAdmin = setAdmin(true);
+export const removeAdmin = setAdmin(false);
 
 // ─── PATCH /api/chats/:chatId/avatar ─────────────────────────────────────────
 // Accepts a multipart/form-data request with field name "avatar"

@@ -165,3 +165,30 @@ describe("MessageBubble", () => {
     });
   });
 });
+
+describe("MessageBubble (Milestone 4)", () => {
+  beforeEach(() => {
+    useAuthStore.setState({ user: me, status: "authenticated" });
+  });
+
+  it("marks edited messages", () => {
+    renderBubble(makeMessage({ content: "fixed typo", editedAt: "2026-01-01T10:05:00.000Z" }));
+    expect(screen.getByText("edited")).toBeInTheDocument();
+  });
+
+  it("words system messages for the reader", () => {
+    renderBubble(
+      makeMessage({
+        type: "system",
+        content: "Grace Hopper added Ada Lovelace",
+        system: {
+          event: "member_added",
+          actor: { _id: grace._id, name: grace.name },
+          targets: [{ _id: me._id, name: me.name }],
+          value: null,
+        },
+      }),
+    );
+    expect(screen.getByText("Grace Hopper added you")).toBeInTheDocument();
+  });
+});

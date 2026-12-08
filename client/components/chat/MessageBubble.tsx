@@ -11,12 +11,14 @@ import {
   CheckCheck,
   Clock,
   AlertCircle,
+  Pencil,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 import { IMessage, IOutgoingMessage } from "@/types";
 import type { Receipt } from "@/lib/receipts";
 import { discardMessage, retryMessage } from "@/lib/messaging";
+import { systemText } from "@/lib/systemMessage";
 import {
   Popover,
   PopoverContent,
@@ -44,6 +46,8 @@ interface MessageBubbleProps {
   isGrouped: boolean; // same sender as previous message (within time window)
   onReply: (message: IMessage) => void;
   onReact: (messageId: string, emoji: string) => void;
+  /** Start editing one of your text messages */
+  onEdit?: (message: IMessage) => void;
   /** Set while the message is still being sent (or failed to send) */
   outgoing?: IOutgoingMessage;
   /** Delivery state of your own confirmed messages */
@@ -114,6 +118,7 @@ export function MessageBubble({
   isGrouped,
   onReply,
   onReact,
+  onEdit,
   outgoing,
   receipt,
   showSeenBy = false,
@@ -137,8 +142,8 @@ export function MessageBubble({
   if (isSystem) {
     return (
       <div className="flex justify-center py-1">
-        <span className="text-xs text-muted-foreground bg-surface-container px-3 py-1 rounded-full">
-          {message.content}
+        <span className="text-xs text-muted-foreground bg-surface-container px-3 py-1 rounded-full text-center">
+          {systemText(message, currentUser?._id ?? "")}
         </span>
       </div>
     );
@@ -271,6 +276,21 @@ export function MessageBubble({
                       border-0 shadow-ambient rounded-xl
                     "
                     >
+                      {/* Edit — own text messages only */}
+                      {isOwn && message.type === "text" && onEdit && (
+                        <DropdownMenuItem
+                          onClick={() => onEdit(message)}
+                          className="
+                          gap-2 px-3 py-2.5 rounded-lg
+                          text-sm text-foreground
+                          hover:bg-surface-container-low cursor-pointer
+                        "
+                        >
+                          <Pencil className="w-4 h-4" />
+                          Edit message
+                        </DropdownMenuItem>
+                      )}
+
                       {/* Delete — own messages only */}
                       {isOwn && (
                         <>
@@ -413,6 +433,14 @@ export function MessageBubble({
                 <span className="text-[10px] text-muted-foreground">
                   {format(new Date(message.createdAt), "HH:mm")}
                 </span>
+                {message.editedAt && !isDeleted && (
+                  <span
+                    className="text-[10px] text-muted-foreground"
+                    title={`Edited ${format(new Date(message.editedAt), "MMM d, HH:mm")}`}
+                  >
+                    edited
+                  </span>
+                )}
                 {isPending && (
                   <Clock
                     role="img"

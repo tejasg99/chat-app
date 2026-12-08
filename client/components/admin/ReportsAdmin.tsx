@@ -1,0 +1,268 @@
+"use client";
+
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { formatDistanceToNowStrict } from "date-fns";
+import { toast } from "sonner";
+import api from "@/lib/axios";
+import { apiErrorMessage } from "@/lib/errors";
+import { cn } from "@/lib/utils";
+import type { ApiResponse, IAdminReport, ReportStatus } from "@/types";
+import { Skeleton } from "@/components/ui/skeleton";
+
+type Filter = ReportStatus | "all";
+
+const FILTERS: { value: Filter; label: string }[] = [
+  { value: "pending", label: "Open" },
+  { value: "reviewed", label: "Reviewed" },
+  { value: "resolved", label: "Resolved" },
+  { value: "dismissed", label: "Dismissed" },
+  { value: "all", label: "All" },
+];
+
+const REASONS: Record<IAdminReport["reason"], string> = {
+  spam: "Spam",
+  harassment: "Harassment",
+  hate_speech: "Hate speech",
+  inappropriate_content: "Inappropriate content",
+  other: "Other",
+};
+
+const reportsKey = (filter: Filter) => ["admin", "reports", filter] as const;
+
+const button =
+  "h-8 rounded-lg px-3 text-sm disabled:opacity-50 hover:bg-surface-container-low text-foreground";
+
+/** Review reports, close them, and ban the people they're about. */
+export function ReportsAdmin() {
+  const queryClient = useQueryClient();
+  const [filter, setFilter] = useState<Filter>("pending");
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const { data, isLoading, isError } = useQuery({
+    queryKey: reportsKey(filter),
+    queryFn: async () => {
+      const { data } = await api.get<
+        ApiResponse<{
+          reports: IAdminReport[];
+          total: number;
+          totalPages: number;
+        }>
+      >("/reports", {
+        params: { limit: 50, ...(filter !== "all" && { status: filter }) },
+      });
+      return data.data!;
+    },
+  });
+
+  async function act(
+    key: string,
+    action: () => Promise<unknown>,
+    failure: string,
+  ) {
+    setBusy(key);
+    try {
+      await action();
+      await queryClient.invalidateQueries({ queryKey: ["admin", "reports"] });
+    } catch (error) {
+      toast.error(apiErrorMessage(error, failure));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const setStatus = (report: IAdminReport, status: ReportStatus) =>
+    act(
+      report._id,
+      () => api.patch(`/reports/${report._id}`, { status }),
+      "Couldn't update the report.",
+    );
+
+  const setBan = (report: IAdminReport, banned: boolean) => {
+    const user = report.user;
+    if (!user) return;
+    if (
+      banned &&
+      !window.confirm(`Ban ${user.name}? They'll be signed out everywhere.`)
+    )
+      return;
+    return act(
+      report._id,
+      async () => {
+        const url = `/admin/users/${user._id}/ban`;
+        await (banned ? api.post(url) : api.delete(url));
+        if (
+          banned &&
+          (report.status === "pending" || report.status === "reviewed")
+        ) {
+          await api.patch(`/reports/${report._id}`, { status: "resolved" });
+        }
+      },
+      banned ? "Couldn't ban this user." : "Couldn't unban this user.",
+    );
+  };
+
+  return (
+    <div>
+      <div
+        role="tablist"
+        aria-label="Report status"
+        className="flex flex-wrap gap-1 mb-4"
+      >
+        {FILTERS.map((f) => (
+          <button
+            key={f.value}
+            role="tab"
+            aria-selected={filter === f.value}
+            onClick={() => setFilter(f.value)}
+            className={cn(
+              "h-8 rounded-lg px-3 text-sm",
+              filter === f.value
+                ? "bg-surface-container-lowest text-foreground font-medium"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+
+      {isLoading ? (
+        <div className="space-y-3">
+          {[0, 1, 2].map((i) => (
+            <Skeleton
+              key={i}
+              className="h-28 w-full rounded-2xl bg-surface-container"
+            />
+          ))}
+        </div>
+      ) : isError ? (
+        <p className="text-sm text-destructive">Couldn&apos;t load reports.</p>
+      ) : data && data.reports.length > 0 ? (
+        <ul className="space-y-3">
+          {data.reports.map((report) => {
+            const open =
+              report.status === "pending" || report.status === "reviewed";
+            return (
+              <li
+                key={report._id}
+                className="rounded-2xl bg-surface-container-lowest p-5"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-sm font-semibold text-foreground">
+                    {REASONS[report.reason]}{" "}
+                    <span className="font-normal text-muted-foreground">
+                      · {report.targetType === "message" ? "message" : "user"} ·{" "}
+                      {report.status}
+                    </span>
+                  </p>
+                  <span className="text-xs text-muted-foreground">
+                    {formatDistanceToNowStrict(new Date(report.createdAt), {
+                      addSuffix: true,
+                    })}
+                  </span>
+                </div>
+
+                <dl className="mt-3 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
+                  <dt className="text-muted-foreground">Reported</dt>
+                  <dd className="text-foreground">
+                    {report.user ? (
+                      <>
+                        {report.user.name}{" "}
+                        <span className="text-muted-foreground">
+                          {report.user.email}
+                        </span>
+                        {report.user.isBanned && (
+                          <span className="ml-2 text-xs font-medium text-destructive">
+                            Banned
+                          </span>
+                        )}
+                        {report.user.isDeleted && (
+                          <span className="ml-2 text-xs text-muted-foreground">
+                            Deleted
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      "Unknown"
+                    )}
+                  </dd>
+                  {report.message && (
+                    <>
+                      <dt className="text-muted-foreground">Message</dt>
+                      <dd className="text-foreground whitespace-pre-wrap break-words">
+                        {report.message.isDeleted ? (
+                          <span className="italic text-muted-foreground">
+                            Deleted by the sender
+                          </span>
+                        ) : report.message.type === "image" ? (
+                          <a
+                            href={report.message.content}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="underline"
+                          >
+                            Image
+                          </a>
+                        ) : (
+                          report.message.content
+                        )}
+                      </dd>
+                    </>
+                  )}
+                  {report.description && (
+                    <>
+                      <dt className="text-muted-foreground">Details</dt>
+                      <dd className="text-foreground">{report.description}</dd>
+                    </>
+                  )}
+                  <dt className="text-muted-foreground">By</dt>
+                  <dd className="text-foreground">
+                    {report.reportedBy?.name ?? "Unknown"}
+                  </dd>
+                </dl>
+
+                <div className="mt-4 flex flex-wrap gap-1">
+                  {open && (
+                    <>
+                      <button
+                        className={button}
+                        disabled={busy === report._id}
+                        onClick={() => void setStatus(report, "resolved")}
+                      >
+                        Mark resolved
+                      </button>
+                      <button
+                        className={button}
+                        disabled={busy === report._id}
+                        onClick={() => void setStatus(report, "dismissed")}
+                      >
+                        Dismiss
+                      </button>
+                    </>
+                  )}
+                  {report.user && !report.user.isDeleted && (
+                    <button
+                      className={cn(
+                        button,
+                        !report.user.isBanned && "text-destructive",
+                      )}
+                      disabled={busy === report._id}
+                      onClick={() =>
+                        void setBan(report, !report.user!.isBanned)
+                      }
+                    >
+                      {report.user.isBanned ? "Unban" : "Ban user"}
+                    </button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted-foreground">Nothing here.</p>
+      )}
+    </div>
+  );
+}

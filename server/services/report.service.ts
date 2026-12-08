@@ -1,3 +1,4 @@
+import { Types } from "mongoose";
 import { ApiError } from "../utils/ApiError.ts";
 import {
   createReport,
@@ -9,7 +10,90 @@ import {
 } from "../repositories/report.repository.ts";
 import { findMessageById } from "../repositories/message.repository.ts";
 import { findUserById } from "../repositories/auth.repository.ts";
+import { User } from "../models/user.model.ts";
+import { Message } from "../models/message.model.ts";
 import type { IReport, ReportStatus, ReportTargetType, ReportReason } from "../types/index.ts";
+
+/** What the moderation page shows about one report */
+export interface AdminReportDTO {
+  _id: string;
+  reason: ReportReason;
+  description: string;
+  status: ReportStatus;
+  createdAt: string;
+  reportedBy: { _id: string; name: string; email: string } | null;
+  targetType: ReportTargetType;
+  /** The reported user, or the sender of the reported message */
+  user: { _id: string; name: string; email: string; isBanned: boolean; isDeleted: boolean } | null;
+  /** Only for message reports */
+  message: { _id: string; content: string; type: string; isDeleted: boolean } | null;
+}
+
+interface LeanUser {
+  _id: unknown;
+  name: string;
+  email: string;
+  isBlocked?: boolean;
+  deletedAt?: Date | null;
+}
+
+const userSummary = (u: LeanUser | undefined) =>
+  u
+    ? {
+        _id: String(u._id),
+        name: u.name,
+        email: u.email,
+        isBanned: !!u.isBlocked && !u.deletedAt,
+        isDeleted: !!u.deletedAt,
+      }
+    : null;
+
+/** Adds reporter, reported user and reported message to each report. */
+const toAdminReports = async (reports: IReport[]): Promise<AdminReportDTO[]> => {
+  const messageIds = reports.filter((r) => r.targetType === "message").map((r) => r.targetId);
+  const messages = await Message.find({ _id: { $in: messageIds } })
+    .select("content type isDeleted sender")
+    .lean<{ _id: unknown; content: string; type: string; isDeleted: boolean; sender: unknown }[]>()
+    .exec();
+  const messageById = new Map(messages.map((m) => [String(m._id), m]));
+
+  const userIds = new Set<string>();
+  for (const r of reports) {
+    userIds.add(String((r.reportedBy as unknown as { _id?: unknown })?._id ?? r.reportedBy));
+    if (r.targetType === "user") userIds.add(String(r.targetId));
+  }
+  for (const m of messages) userIds.add(String(m.sender));
+  const users = await User.find({ _id: { $in: [...userIds] } })
+    .select("name email isBlocked deletedAt")
+    .lean<LeanUser[]>()
+    .exec();
+  const userById = new Map(users.map((u) => [String(u._id), u]));
+
+  return reports.map((r) => {
+    const reporterId = String((r.reportedBy as unknown as { _id?: unknown })?._id ?? r.reportedBy);
+    const reporter = userById.get(reporterId);
+    const message = r.targetType === "message" ? messageById.get(String(r.targetId)) : undefined;
+    const targetUserId = message ? String(message.sender) : String(r.targetId);
+    return {
+      _id: String(r._id),
+      reason: r.reason,
+      description: r.description ?? "",
+      status: r.status,
+      createdAt: r.createdAt.toISOString(),
+      reportedBy: reporter ? { _id: reporterId, name: reporter.name, email: reporter.email } : null,
+      targetType: r.targetType,
+      user: userSummary(userById.get(targetUserId)),
+      message: message
+        ? {
+            _id: String(message._id),
+            content: message.isDeleted ? "" : message.content,
+            type: message.type,
+            isDeleted: message.isDeleted,
+          }
+        : null,
+    };
+  });
+};
 
 // ─── Submit a new report ──────────────────────────────────────────────────────
 
@@ -28,6 +112,12 @@ export const createReportService = async (input: {
   }
 
   // Verify the reported target actually exists
+  if (!Types.ObjectId.isValid(targetId)) {
+    throw new ApiError(
+      404,
+      targetType === "user" ? "Reported user not found" : "Reported message not found",
+    );
+  }
   if (targetType === "user") {
     const target = await findUserById(targetId);
     if (!target) throw new ApiError(404, "Reported user not found");
@@ -57,10 +147,10 @@ export const getAllReportsService = async (
   status?: ReportStatus,
   page?: number,
   limit?: number,
-): Promise<{ reports: IReport[]; total: number; totalPages: number }> => {
+): Promise<{ reports: AdminReportDTO[]; total: number; totalPages: number }> => {
   const { reports, total } = await findAllReports(status, page, limit);
   const totalPages = Math.ceil(total / (limit ?? 20));
-  return { reports, total, totalPages };
+  return { reports: await toAdminReports(reports), total, totalPages };
 };
 
 // ─── Update report status (admin only) ───────────────────────────────────────
@@ -70,6 +160,7 @@ export const updateReportStatusService = async (
   status: ReportStatus,
   adminId: string,
 ): Promise<IReport> => {
+  if (!Types.ObjectId.isValid(reportId)) throw new ApiError(404, "Report not found");
   const report = await findReportById(reportId);
   if (!report) throw new ApiError(404, "Report not found");
 

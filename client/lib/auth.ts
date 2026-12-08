@@ -4,6 +4,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useOutboxStore } from "@/stores/outboxStore";
 import { usePresenceStore } from "@/stores/presenceStore";
+import { useDraftStore } from "@/stores/draftStore";
 import { queryClient } from "@/lib/queryClient";
 import { disconnectSocket } from "@/lib/socket";
 import type { ApiResponse, IUser } from "@/types";
@@ -109,6 +110,7 @@ export function endSession({ broadcast = true }: { broadcast?: boolean } = {}): 
   queryClient.clear();
   useOutboxStore.getState().clear();
   usePresenceStore.getState().reset();
+  useDraftStore.getState().clearAll();
   useChatStore.getState().setActiveChatId(null);
   if (isBrowser) {
     // The server clears it too; this covers the case where it can't be reached

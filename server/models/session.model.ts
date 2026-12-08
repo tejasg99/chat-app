@@ -20,7 +20,14 @@ export interface ISession {
   /** Sliding expiry: pushed forward on every refresh. A TTL index deletes the doc afterwards. */
   expiresAt: Date;
   revokedAt?: Date;
-  revokedReason?: "logout" | "logout_all" | "revoked" | "reuse" | "password_change" | "banned";
+  revokedReason?:
+    | "logout"
+    | "logout_all"
+    | "revoked"
+    | "reuse"
+    | "password_change"
+    | "banned"
+    | "account_deleted";
   createdAt: Date;
   updatedAt: Date;
 }

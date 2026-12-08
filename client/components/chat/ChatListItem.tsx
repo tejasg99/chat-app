@@ -8,6 +8,7 @@ import { UserAvatar } from "@/components/user/UserAvatar";
 import { useAuthStore } from "@/stores/authStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useOnlinePresence } from "@/hooks/useOnlinePresence";
+import { messagePreview } from "@/lib/notifications";
 
 interface ChatListItemProps {
   chat: IChat;
@@ -47,13 +48,7 @@ export function ChatListItem({ chat }: ChatListItemProps) {
 
   // Last message preview
   const lastMsg = chat.lastMessage;
-  const lastMsgPreview = lastMsg
-    ? lastMsg.isDeleted
-      ? "Message deleted"
-      : lastMsg.type === "image"
-        ? "📷 Photo"
-        : lastMsg.content
-    : null;
+  const lastMsgPreview = lastMsg ? messagePreview(lastMsg, currentUser._id) : null;
 
   const lastMsgTime = lastMsg?.createdAt
     ? formatDistanceToNowStrict(new Date(lastMsg.createdAt), {

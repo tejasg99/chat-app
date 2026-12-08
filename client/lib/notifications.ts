@@ -1,4 +1,5 @@
 import type { IChat, IMessage } from "@/types";
+import { systemText } from "@/lib/systemMessage";
 
 /*
  * Browser notifications for messages in chats you aren't looking at.
@@ -22,8 +23,9 @@ export function chatTitle(chat: IChat | undefined, currentUserId: string): strin
   return chat.members.find((m) => m._id !== currentUserId)?.name ?? "Direct message";
 }
 
-export function messagePreview(message: IMessage): string {
+export function messagePreview(message: IMessage, currentUserId = ""): string {
   if (message.isDeleted) return "Message deleted";
+  if (message.type === "system") return systemText(message, currentUserId);
   if (message.type === "image") return "📷 Photo";
   return message.content.length > 120 ? `${message.content.slice(0, 117)}…` : message.content;
 }
@@ -34,7 +36,8 @@ export function showMessageNotification(
   currentUserId: string,
   onOpen: () => void,
 ): void {
-  if (notificationPermission() !== "granted") return;
+  // Group notices aren't worth an interruption
+  if (notificationPermission() !== "granted" || message.type === "system") return;
   const title = chatTitle(chat, currentUserId);
   const body =
     chat?.type === "group"

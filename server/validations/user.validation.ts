@@ -19,5 +19,9 @@ export const searchUsersSchema = z.object({
   limit: z.coerce.number().int().min(1).max(20).default(10),
 });
 
+export const deleteAccountSchema = z.object({
+  password: z.string().max(100).optional(),
+});
+
 export type UpdateProfileSchema = z.infer<typeof updateProfileSchema>;
 export type SearchUsersSchema = z.infer<typeof searchUsersSchema>;

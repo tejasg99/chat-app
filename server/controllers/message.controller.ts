@@ -4,12 +4,14 @@ import {
   getMessagesService,
   deleteMessageService,
   markAsReadService,
+  editMessageService,
 } from "../services/message.service.ts";
 import { uploadImageService } from "../services/upload.service.ts";
 import {
   sendMessageSchema,
   messagePaginationSchema,
   clientIdSchema,
+  editMessageSchema,
 } from "../validations/chat.validation.ts";
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
@@ -52,7 +54,7 @@ export const sendMessage = asyncHandler(async (req: Request, res: Response) => {
     chatId: req.params.chatId as string,
     senderId: req.user!._id.toString(),
     content: parsed.data.content,
-    type: parsed.data.type,
+    type: "text",
     replyTo: parsed.data.replyTo,
     clientId: parsed.data.clientId,
   });
@@ -98,6 +100,19 @@ export const deleteMessage = asyncHandler(async (req: Request, res: Response) =>
     req.user!._id.toString(),
   );
   res.status(200).json(createApiResponse(200, "Message deleted", toMessageDTO(message)));
+});
+
+// ─── PATCH /api/messages/:messageId — Edit your own text message ──────────────
+export const editMessage = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = editMessageSchema.safeParse(req.body);
+  if (!parsed.success) throw parsed.error;
+
+  const dto = await editMessageService(
+    req.params.messageId as string,
+    req.user!._id.toString(),
+    parsed.data.content,
+  );
+  res.status(200).json(createApiResponse(200, "Message edited", dto));
 });
 
 // ─── PATCH /api/chats/:chatId/messages/read — Mark all as read ───────────────

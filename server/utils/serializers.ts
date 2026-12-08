@@ -15,6 +15,8 @@ import type {
   ReadStateDTO,
   ReplyToDTO,
   SelfUserDTO,
+  SystemInfoDTO,
+  UserProfileDTO,
   UserSummaryDTO,
 } from "../types/index.ts";
 
@@ -59,18 +61,26 @@ export const toPublicUser = (
     avatar: String(u.avatar ?? ""),
     isOnline: Boolean(u.isOnline),
     lastSeen: iso(u.lastSeen),
+    ...(u.deletedAt ? { deleted: true } : {}),
     ...(opts.includeEmail && u.email ? { email: String(u.email) } : {}),
   };
 };
 
+/** Another user's profile page: public fields and join date, never the email. */
+export const toUserProfile = (raw: unknown): UserProfileDTO => ({
+  ...toPublicUser(raw),
+  createdAt: iso(asLoose(raw).createdAt),
+});
+
 /** The signed-in user's own profile. */
-export const toSelfUser = (raw: unknown): SelfUserDTO => {
+export const toSelfUser = (raw: unknown, extras: { hasPassword?: boolean } = {}): SelfUserDTO => {
   const u = asLoose(raw);
   return {
     ...toPublicUser(u),
     email: String(u.email ?? ""),
     role: (u.role as SelfUserDTO["role"]) ?? "user",
     blockedUsers: Array.isArray(u.blockedUsers) ? u.blockedUsers.map(id) : [],
+    ...(extras.hasPassword !== undefined && { hasPassword: extras.hasPassword }),
     createdAt: iso(u.createdAt),
     updatedAt: iso(u.updatedAt),
   };
@@ -104,6 +114,23 @@ const toReplyTo = (raw: unknown): ReplyToDTO | null => {
   };
 };
 
+const toSystemUser = (raw: unknown): { _id: string; name: string } => {
+  const u = asLoose(raw);
+  return { _id: id(u.user), name: String(u.name ?? "") };
+};
+
+const toSystemInfo = (raw: unknown): SystemInfoDTO | null => {
+  if (!raw || typeof raw !== "object") return null;
+  const s = asLoose(raw);
+  if (!s.event) return null;
+  return {
+    event: s.event as SystemInfoDTO["event"],
+    actor: toSystemUser(s.actor),
+    targets: Array.isArray(s.targets) ? s.targets.map(toSystemUser) : [],
+    value: s.value ? String(s.value) : null,
+  };
+};
+
 export const toMessageDTO = (raw: unknown): MessageDTO => {
   const m = asLoose(raw);
   const isDeleted = Boolean(m.isDeleted);
@@ -123,6 +150,8 @@ export const toMessageDTO = (raw: unknown): MessageDTO => {
     replyTo: toReplyTo(m.replyTo),
     reactions: isDeleted ? [] : toReactionDTOs(m.reactions),
     isDeleted,
+    editedAt: !isDeleted && m.editedAt ? iso(m.editedAt) : null,
+    system: m.type === "system" ? toSystemInfo(m.system) : null,
     clientId: typeof m.clientId === "string" ? m.clientId : null,
     createdAt: iso(m.createdAt),
     updatedAt: iso(m.updatedAt),
@@ -146,6 +175,7 @@ export interface ChatDTOExtras {
   /** Member state documents for this chat (others are ignored) */
   readStates?: unknown[];
   unreadCount?: number;
+  blockedByOther?: boolean;
 }
 
 export const toChatDTO = (raw: unknown, extras: ChatDTOExtras = {}): ChatDTO => {
@@ -169,6 +199,7 @@ export const toChatDTO = (raw: unknown, extras: ChatDTOExtras = {}): ChatDTO => 
       .filter((r) => id(r.chat) === chatId && memberIds.has(id(r.user)))
       .map(toReadStateDTO),
     ...(extras.unreadCount !== undefined && { unreadCount: extras.unreadCount }),
+    ...(extras.blockedByOther !== undefined && { blockedByOther: extras.blockedByOther }),
     createdAt: iso(c.createdAt),
     updatedAt: iso(c.updatedAt),
   };

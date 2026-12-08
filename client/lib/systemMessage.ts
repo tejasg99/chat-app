@@ -1,0 +1,70 @@
+import type { IMessage, ISystemInfo } from "@/types";
+
+/*
+ * System messages record group changes as data (who did what to whom), so
+ * they can be worded for the reader: "You added Grace" rather than your own
+ * name. Older or malformed ones fall back to the server's plain text.
+ */
+
+const nameOf = (
+  person: { _id: string; name: string },
+  me: string,
+  subject: boolean,
+) => (person._id === me ? (subject ? "You" : "you") : person.name || "Someone");
+
+/** "Ada", "Ada and Grace", "Ada, Grace and Linus" */
+export function listNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+export function describeSystem(
+  system: ISystemInfo,
+  currentUserId: string,
+): string {
+  const actor = nameOf(system.actor, currentUserId, true);
+  const targets = listNames(
+    system.targets.map((t) => nameOf(t, currentUserId, false)),
+  );
+  const value = system.value ?? "";
+  const actorIsMe = system.actor._id === currentUserId;
+
+  switch (system.event) {
+    case "group_created":
+      return `${actor} created the group "${value}"`;
+    case "member_added":
+      return `${actor} added ${targets}`;
+    case "member_left":
+      return `${actor} left`;
+    case "member_removed":
+      return `${actor} removed ${targets}`;
+    case "group_renamed":
+      return `${actor} renamed the group to "${value}"`;
+    case "group_avatar_changed":
+      return `${actor} changed the group photo`;
+    case "admin_promoted":
+      return `${actor} made ${targets} an admin`;
+    case "admin_demoted":
+      if (
+        system.targets.length === 1 &&
+        system.targets[0]._id === system.actor._id
+      ) {
+        return actorIsMe
+          ? "You're no longer an admin"
+          : `${actor} is no longer an admin`;
+      }
+      return `${actor} removed ${targets} as admin`;
+    case "admin_assigned":
+      return actorIsMe ? "You're now an admin" : `${actor} is now an admin`;
+    default:
+      return "";
+  }
+}
+
+/** The text a system message shows, worded for the current user. */
+export function systemText(message: IMessage, currentUserId: string): string {
+  return (
+    (message.system && describeSystem(message.system, currentUserId)) ||
+    message.content
+  );
+}

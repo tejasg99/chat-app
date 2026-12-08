@@ -55,6 +55,10 @@ const userSchema = new Schema<IUser>(
         ref: "User",
       },
     ],
+    deletedAt: {
+      type: Date,
+      default: null,
+    },
   },
   {
     timestamps: true,

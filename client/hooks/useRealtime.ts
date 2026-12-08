@@ -112,6 +112,8 @@ export function useRealtime(): void {
       cache.setList((list) => applyDeletedPreview(list, chatId, messageId));
     });
 
+    on("message:updated", (message) => cache.applyEdited(message));
+
     on("message:reaction", ({ messageId, chatId, reactions }) => {
       cache.setMessages(chatId, (data) => setReactions(data, messageId, reactions));
     });
@@ -161,6 +163,7 @@ export function useRealtime(): void {
 
     // ── Presence & typing ───────────────────────────────────────────────────
     on("presence:snapshot", ({ online }) => presence().setInitialPresence(online));
+    on("user:blocks", ({ blockedUsers }) => useAuthStore.getState().updateUser({ blockedUsers }));
     on("user:online", ({ userId }) => presence().setOnline(userId));
     on("user:offline", ({ userId, lastSeen }) => {
       presence().setOffline(userId, lastSeen);
