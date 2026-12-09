@@ -99,3 +99,47 @@ export const deleteImageService = async (publicId: string): Promise<void> => {
   assertUploadsEnabled();
   await cloudinary.uploader.destroy(publicId);
 };
+
+/** Folders whose images belong to one owner and can be deleted when replaced */
+const OWNED_FOLDERS = ["chat-app/avatars/", "chat-app/group-avatars/"];
+
+/**
+ * The Cloudinary public id of one of our own owned images, or null for
+ * anything else (Google avatars, other clouds, chat images, empty strings).
+ *   https://res.cloudinary.com/<cloud>/image/upload/[<transforms>/][v123/]chat-app/avatars/abc.jpg
+ *   → chat-app/avatars/abc
+ */
+export const ownedPublicIdFromUrl = (url: string | undefined | null): string | null => {
+  if (!url || !env.cloudinaryCloudName) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.hostname !== "res.cloudinary.com") return null;
+  const prefix = `/${env.cloudinaryCloudName}/image/upload/`;
+  if (!parsed.pathname.startsWith(prefix)) return null;
+
+  const rest = decodeURIComponent(parsed.pathname.slice(prefix.length));
+  const start = rest.indexOf("chat-app/");
+  if (start === -1) return null;
+  const path = rest.slice(start);
+  if (!OWNED_FOLDERS.some((f) => path.startsWith(f))) return null;
+  return path.replace(/\.[a-z0-9]+$/i, "");
+};
+
+/**
+ * Deletes a replaced avatar from Cloudinary. Best effort: a failure is logged
+ * and never fails the request that replaced it.
+ */
+export const discardOwnedImage = async (url: string | undefined | null): Promise<void> => {
+  if (!features.uploads) return;
+  const publicId = ownedPublicIdFromUrl(url);
+  if (!publicId) return;
+  try {
+    await cloudinary.uploader.destroy(publicId);
+  } catch (err) {
+    logger.warn({ err, publicId }, "Couldn't delete replaced image from Cloudinary");
+  }
+};

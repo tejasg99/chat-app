@@ -32,25 +32,45 @@ export const CACHE_TTL = {
 
 // ─── Cache helpers ────────────────────────────────────────────────────────────
 
+// A cache is an optimisation: reads and writes that fail are logged and
+// treated as a miss, so a Redis hiccup slows requests down instead of failing them.
+
 export const setCache = async (key: string, value: unknown, ttlSeconds: number): Promise<void> => {
-  await redisClient.set(key, JSON.stringify(value), "EX", ttlSeconds);
+  try {
+    await redisClient.set(key, JSON.stringify(value), "EX", ttlSeconds);
+  } catch (err) {
+    logger.warn({ err, key }, "Cache write failed");
+  }
 };
 
 export const getCache = async <T>(key: string): Promise<T | null> => {
-  const raw = await redisClient.get(key);
-  if (!raw) return null;
-  return JSON.parse(raw) as T;
-};
-
-export const deleteCache = async (key: string): Promise<void> => {
-  await redisClient.del(key);
-};
-
-export const deleteCacheByPattern = async (pattern: string): Promise<void> => {
-  const keys = await redisClient.keys(pattern);
-  if (keys.length > 0) {
-    await redisClient.del(...keys);
+  try {
+    const raw = await redisClient.get(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch (err) {
+    logger.warn({ err, key }, "Cache read failed");
+    return null;
   }
 };
+
+/** Deleting must not fail quietly into stale data, so errors propagate. */
+export const deleteCache = async (...keys: string[]): Promise<void> => {
+  if (keys.length > 0) await redisClient.del(...keys);
+};
+
+/** Deletes keys matching a pattern with SCAN (never KEYS, which blocks Redis). */
+export const deleteCacheByPattern = async (pattern: string): Promise<void> => {
+  let cursor = "0";
+  do {
+    const [next, keys] = await redisClient.scan(cursor, "MATCH", pattern, "COUNT", 200);
+    cursor = next;
+    if (keys.length > 0) await redisClient.del(...keys);
+  } while (cursor !== "0");
+};
+
+// ─── Cache keys ───────────────────────────────────────────────────────────────
+
+/** A user's cached profile. Cleared by the User model on every write (user.model.ts). */
+export const userProfileCacheKey = (userId: string): string => `user:profile:${userId}`;
 
 // Online presence lives in services/presence.service.ts

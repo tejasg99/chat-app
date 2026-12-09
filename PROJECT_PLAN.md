@@ -197,6 +197,20 @@ Sizes: **S** ≈ a session, **M** ≈ 2–3 sessions, **L** ≈ 4+ sessions.
 
 **Tests:** fuzz/negative tests for socket payloads. Rate-limit tests. A load smoke test (k6 or artillery: about 200 sockets, 20 msgs/s) to get a baseline.
 
+**Built (2026-12-09), with these choices:**
+- Every client socket event goes through one guard (`sockets/guard.ts`): a Redis token bucket first, then its Zod schema (`validations/socket.validation.ts`). Unknown keys are stripped and ids must be ObjectIds, so operator payloads never reach Mongo. Buckets are **per user, not per socket**: more tabs don't buy more budget, and the limit holds across nodes. If Redis is down the limiter lets events through (and logs).
+- Over-limit or malformed sends and edits get an error ack. Deletes and reactions get an `error` event. Typing and read events are dropped quietly.
+- S2 was already enforced (text only over socket and REST). It now has tests.
+- DMs carry a `directKey` (both member ids, sorted) with a unique partial index. A losing concurrent create re-reads the winner's chat. Existing DMs need `npm run migrate:direct-keys -- --apply` (dry run without `--apply`); until then lookups fall back to the old member query.
+- Indexes: chat list `{members, isActive, updatedAt}` (replaces the three single ones), history `{chat, _id}`. A test checks the main queries use an index.
+- `GET /chats` takes optional `limit` + `before` (updatedAt). The default is still the whole list; the client doesn't page yet.
+- The profile cache is cleared by User model hooks on every write, whatever the code path. Cache reads and writes fail soft.
+- `/health` pings Mongo and Redis and returns 503 when either is down. Every request gets an `X-Request-Id` (a well-formed incoming one is reused) and one structured log line. JSON bodies are capped at 100 kB.
+- Error tracking is a vendor-free hook (`utils/errorReporter.ts`, `setErrorReporter`). Sentry isn't installed.
+- Uploads check the file's magic bytes. Avatars refuse GIF. Oversized files return 413. A replaced or deleted avatar (user or group) is removed from Cloudinary, but only for images in our own avatar folders. Group photo uploads check admin rights before uploading.
+- Shutdown has a 10 s deadline. An unhandled rejection shuts down gracefully; an uncaught exception still exits at once.
+- Load baseline (`npm run load:smoke`, local docker Mongo + Redis, one node, Windows dev machine): 200 sockets, about 16 msg/s achieved for 30 s, 0 failures. Send → ack p50 22 ms, p95 45 ms. Send → recipient p50 19 ms, p95 42 ms.
+
 ### Milestone 6: UI redesign (L)
 Section 4 has the full audit from the unslop skill. It rated the UI **heavy slop**: signs show up across color, type, icons, copy and motion. That calls for the full process: confirm the direction (4.1), then fix the whole client in the skill's nine passes, one pass across every screen before starting the next.
 

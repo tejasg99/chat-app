@@ -4,13 +4,16 @@ import app from "../../app.ts";
 import { useTestDb } from "../helpers/db.ts";
 import { createTestUser, type TestUser } from "../helpers/auth.ts";
 import { createDirectChat } from "../helpers/chat.ts";
+import { User } from "../../models/user.model.ts";
 
 // Pretend Cloudinary is configured and stub the upload itself.
 vi.mock("../../config/env.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../config/env.ts")>();
   return { ...actual, features: { ...actual.features, uploads: true } };
 });
+const { discardOwnedImage } = vi.hoisted(() => ({ discardOwnedImage: vi.fn(async () => {}) }));
 vi.mock("../../services/upload.service.ts", () => ({
+  discardOwnedImage,
   uploadAvatarService: vi.fn(async () => ({
     url: "https://res.cloudinary.com/demo/avatars/new.png",
     publicId: "avatars/new",
@@ -28,7 +31,13 @@ vi.mock("../../services/upload.service.ts", () => ({
 useTestDb();
 
 const auth = (u: TestUser) => ({ Authorization: `Bearer ${u.accessToken}` });
-const png = Buffer.from("fake image bytes");
+// Real signatures: the upload middleware checks the bytes, not the declared type
+const png = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.from("rest of the image"),
+]);
+const gif = Buffer.from("GIF89a rest of the image");
+const notAnImage = Buffer.from("<script>alert(1)</script>");
 
 describe("POST /users/me/avatar (B3)", () => {
   it("returns the full updated user, not just the avatar", async () => {
@@ -74,5 +83,79 @@ describe("POST /chats/:chatId/messages/image (B2, B19)", () => {
     // Same shape when fetched
     const history = await request(app).get(`/api/chats/${chat._id}/messages`).set(auth(b));
     expect(history.body.data.messages[0].image).toEqual({ width: 1200, height: 800 });
+  });
+});
+
+describe("upload content checks (M5)", () => {
+  it("rejects a file whose bytes aren't an image, whatever its MIME type says", async () => {
+    const user = await createTestUser();
+    const res = await request(app)
+      .post("/api/users/me/avatar")
+      .set(auth(user))
+      .attach("avatar", notAnImage, { filename: "a.png", contentType: "image/png" });
+    expect(res.status).toBe(415);
+  });
+
+  it("rejects GIF avatars by content even when labelled PNG", async () => {
+    const user = await createTestUser();
+    const res = await request(app)
+      .post("/api/users/me/avatar")
+      .set(auth(user))
+      .attach("avatar", gif, { filename: "a.png", contentType: "image/png" });
+    expect(res.status).toBe(415);
+  });
+
+  it("rejects a declared MIME type that isn't allowed", async () => {
+    const user = await createTestUser();
+    const res = await request(app)
+      .post("/api/users/me/avatar")
+      .set(auth(user))
+      .attach("avatar", png, { filename: "a.svg", contentType: "image/svg+xml" });
+    expect(res.status).toBe(415);
+  });
+
+  it("returns 413 for files over 5 MB", async () => {
+    const user = await createTestUser();
+    const big = Buffer.concat([png, Buffer.alloc(5 * 1024 * 1024 + 1)]);
+    const res = await request(app)
+      .post("/api/users/me/avatar")
+      .set(auth(user))
+      .attach("avatar", big, { filename: "a.png", contentType: "image/png" });
+    expect(res.status).toBe(413);
+  });
+
+  it("deletes the previous avatar from Cloudinary when it is replaced", async () => {
+    const user = await createTestUser();
+    const old = "https://res.cloudinary.com/demo/image/upload/v1/chat-app/avatars/old.png";
+    await User.updateOne({ _id: user._id }, { avatar: old });
+    discardOwnedImage.mockClear();
+
+    const res = await request(app)
+      .post("/api/users/me/avatar")
+      .set(auth(user))
+      .attach("avatar", png, { filename: "a.png", contentType: "image/png" });
+    expect(res.status).toBe(200);
+    expect(discardOwnedImage).toHaveBeenCalledWith(old);
+  });
+
+  it("checks group admin rights before uploading a group photo", async () => {
+    const [admin, m1, m2] = await Promise.all([
+      createTestUser(),
+      createTestUser(),
+      createTestUser(),
+    ]);
+    const group = await request(app)
+      .post("/api/chats/group")
+      .set(auth(admin))
+      .send({ name: "Photos", members: [m1._id, m2._id] });
+    const { uploadImageService } = await import("../../services/upload.service.ts");
+    vi.mocked(uploadImageService).mockClear();
+
+    const res = await request(app)
+      .patch(`/api/chats/${group.body.data._id}/avatar`)
+      .set(auth(m1))
+      .attach("image", png, { filename: "g.png", contentType: "image/png" });
+    expect(res.status).toBe(403);
+    expect(uploadImageService).not.toHaveBeenCalled();
   });
 });

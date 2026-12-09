@@ -8,6 +8,7 @@ import {
   findChatByIdWithMembers,
   findChatsByUserId,
   createChat,
+  createDirectChatOnce,
   isChatMember,
   addMembersToGroup,
   removeMemberFromGroup,
@@ -29,6 +30,7 @@ import {
 import { countUnreadByChat } from "../repositories/message.repository.ts";
 import { joinChatRoom, leaveChatRoom, toChat, toUsers } from "../sockets/realtime.ts";
 import { toChatDTO } from "../utils/serializers.ts";
+import { discardOwnedImage } from "./upload.service.ts";
 import { Types } from "mongoose";
 import type {
   ChatDTO,
@@ -184,14 +186,16 @@ export const getOrCreateDirectChatService = async (
   if (state.aBlockedB) throw new ApiError(403, "Unblock this person to message them");
   if (state.bBlockedA) throw new ApiError(403, "You can't message this person");
 
-  const chat = await createChat({
+  const { chat, created } = await createDirectChatOnce({
     type: "direct",
-    members: [currentUserId as unknown, targetUserId as unknown] as never,
+    members: [currentUserId, targetUserId],
     admins: [],
     createdBy: currentUserId as unknown as never,
   });
 
   const populated = await findChatByIdWithMembers(chat._id.toString());
+  // Lost a race with the other person starting the same chat: theirs is ours
+  if (!created) return { chat: await chatDTOFor(currentUserId, populated!), isNew: false };
   return { chat: await announceNewChat(populated!), isNew: true };
 };
 
@@ -236,8 +240,12 @@ export const createGroupChatService = async (input: CreateGroupChatInput): Promi
 
 // ─── Get all chats for the current user ──────────────────────────────────────
 
-export const getUserChatsService = async (userId: string): Promise<ChatDTO[]> =>
-  toChatDTOsFor(userId, await findChatsByUserId(userId));
+// Everything by default (the client keeps the whole list live). Long lists
+// can be paged with `limit` + `before` (the last chat's updatedAt).
+export const getUserChatsService = async (
+  userId: string,
+  page: { limit?: number; before?: Date } = {},
+): Promise<ChatDTO[]> => toChatDTOsFor(userId, await findChatsByUserId(userId, page));
 
 // ─── Get a single chat (must be a member) ────────────────────────────────────
 
@@ -398,14 +406,23 @@ export const setAdminService = async (
 
 // ─── Update group avatar ──────────────────────────────────────────────────────
 
+/** Run before uploading, so non-admins can't put files on Cloudinary. */
+export const assertCanChangeGroupAvatar = async (
+  chatId: string,
+  requesterId: string,
+): Promise<void> => {
+  await requireGroupAdmin(chatId, requesterId, "change the group photo");
+};
+
 export const updateGroupAvatarService = async (
   chatId: string,
   requesterId: string,
   avatarUrl: string,
 ): Promise<ChatDTO> => {
-  await requireGroupAdmin(chatId, requesterId, "change the group photo");
+  const before = await requireGroupAdmin(chatId, requesterId, "change the group photo");
 
   const updated = await updateGroupAvatar(chatId, avatarUrl);
+  if (before.avatar && before.avatar !== avatarUrl) await discardOwnedImage(before.avatar);
   const dto = await broadcastUpdate(updated!);
   const [actor] = await people([requesterId]);
   await postSystemMessage(chatId, "group_avatar_changed", actor);

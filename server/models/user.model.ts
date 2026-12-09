@@ -1,6 +1,8 @@
 import mongoose, { Schema } from "mongoose";
 import bcrypt from "bcrypt";
 import type { IUser } from "../types/index.ts";
+import { deleteCache, userProfileCacheKey } from "../config/redis.ts";
+import { logger } from "../utils/logger.ts";
 
 const userSchema = new Schema<IUser>(
   {
@@ -79,5 +81,41 @@ userSchema.pre("save", async function () {
   if (!this.isModified("password") || !this.password) return;
   this.password = await bcrypt.hash(this.password, 12);
 });
+
+// ─── Profile cache invalidation ───────────────────────────────────────────────
+// Any write to a user clears their cached profile, whichever code path made
+// it (profile edit, avatar, block list, presence, ban, Google link, delete).
+// Doing it here rather than in services means a new write can't forget to.
+
+const idsInFilter = (filter: Record<string, unknown>): string[] => {
+  const raw = filter?._id as unknown;
+  if (!raw) return [];
+  if (typeof raw === "object" && raw !== null && "$in" in raw) {
+    return ((raw as { $in: unknown[] }).$in ?? []).map(String);
+  }
+  return [String(raw)];
+};
+
+const clearProfileCache = async (ids: string[]): Promise<void> => {
+  if (ids.length === 0) return;
+  try {
+    await deleteCache(...ids.map(userProfileCacheKey));
+  } catch (err) {
+    // The short TTL bounds how stale it can get
+    logger.warn({ err, ids }, "Couldn't clear user profile cache");
+  }
+};
+
+userSchema.post("save", async function () {
+  await clearProfileCache([String(this._id)]);
+});
+
+userSchema.post(
+  ["findOneAndUpdate", "updateOne", "updateMany", "findOneAndDelete", "deleteOne"],
+  { query: true, document: false },
+  async function () {
+    await clearProfileCache(idsInFilter(this.getFilter()));
+  },
+);
 
 export const User = mongoose.model<IUser>("User", userSchema);

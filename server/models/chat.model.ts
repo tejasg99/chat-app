@@ -45,6 +45,13 @@ const chatSchema = new Schema<IChat>(
       type: Boolean,
       default: true,
     },
+    // Direct chats only: the two member ids, sorted and joined ("a:b"). A
+    // unique index on it means two people can only ever have one DM, even
+    // when both start it at the same moment (S8).
+    directKey: {
+      type: String,
+      default: undefined,
+    },
   },
   {
     timestamps: true,
@@ -52,11 +59,19 @@ const chatSchema = new Schema<IChat>(
   },
 );
 
+/** The key that makes a pair's direct chat unique: both ids, sorted. */
+export const directKeyFor = (userA: string, userB: string): string =>
+  [String(userA), String(userB)].sort().join(":");
+
 // ─── Indexes ──────────────────────────────────────────────────────────────────
-// Quickly find all chats for a user
-chatSchema.index({ members: 1 });
-// Prevent duplicate direct chats between same two users
-chatSchema.index({ type: 1, members: 1 });
-chatSchema.index({ updatedAt: -1 });
+// The chat list: a user's active chats, newest activity first. Also serves
+// every other "chats this user is in" lookup (members is the prefix).
+chatSchema.index({ members: 1, isActive: 1, updatedAt: -1 });
+// One direct chat per pair. Partial, so groups (and DMs from before the key
+// existed, until scripts/backfill-direct-keys.ts runs) aren't indexed.
+chatSchema.index(
+  { directKey: 1 },
+  { unique: true, partialFilterExpression: { directKey: { $type: "string" } } },
+);
 
 export const Chat = mongoose.model<IChat>("Chat", chatSchema);
