@@ -1,5 +1,5 @@
 import type { PopulateOptions, Types } from "mongoose";
-import { Chat } from "../models/chat.model.ts";
+import { Chat, directKeyFor } from "../models/chat.model.ts";
 import { MESSAGE_POPULATE } from "./message.repository.ts";
 import type { IChat } from "../types/index.ts";
 
@@ -11,12 +11,40 @@ const CHAT_POPULATE: PopulateOptions[] = [
 ];
 
 export const findDirectChat = async (userAId: string, userBId: string): Promise<IChat | null> =>
+  (await Chat.findOne({ directKey: directKeyFor(userAId, userBId) })
+    .lean<IChat>()
+    .exec()) ??
+  // DMs created before directKey existed and not yet backfilled
   Chat.findOne({
     type: "direct",
+    directKey: { $exists: false },
     members: { $all: [userAId, userBId], $size: 2 },
   })
     .lean<IChat>()
     .exec();
+
+/**
+ * Creates the direct chat between two people, or returns the one that
+ * already exists. Two concurrent calls for the same pair both get the same
+ * chat: the loser of the race hits the unique directKey index and re-reads.
+ */
+export const createDirectChatOnce = async (
+  data: Omit<Partial<IChat>, "members"> & { members: string[] },
+): Promise<{ chat: IChat; created: boolean }> => {
+  const [a, b] = data.members.map(String);
+  try {
+    const chat = await createChat({
+      ...data,
+      directKey: directKeyFor(a, b),
+    } as unknown as Partial<IChat>);
+    return { chat, created: true };
+  } catch (err) {
+    if ((err as { code?: number }).code !== 11000) throw err;
+    const existing = await findDirectChat(a, b);
+    if (!existing) throw err;
+    return { chat: existing, created: false };
+  }
+};
 
 export const findChatById = async (chatId: string): Promise<IChat | null> =>
   Chat.findById(chatId).lean<IChat>().exec();
@@ -24,12 +52,30 @@ export const findChatById = async (chatId: string): Promise<IChat | null> =>
 export const findChatByIdWithMembers = async (chatId: string): Promise<IChat | null> =>
   Chat.findById(chatId).populate(CHAT_POPULATE).lean<IChat>().exec();
 
-export const findChatsByUserId = async (userId: string): Promise<IChat[]> =>
-  Chat.find({ members: userId, isActive: true })
+/** Chat fields the chat list renders; internal ones (directKey) stay home. */
+const CHAT_LIST_FIELDS =
+  "type name avatar members admins lastMessage createdBy isActive createdAt updatedAt";
+
+/**
+ * A user's active chats, newest activity first. Uses the
+ * { members, isActive, updatedAt } index. With `limit`, returns one page;
+ * pass the last chat's updatedAt as `before` for the next one.
+ */
+export const findChatsByUserId = async (
+  userId: string,
+  { limit, before }: { limit?: number; before?: Date } = {},
+): Promise<IChat[]> => {
+  const query = Chat.find({
+    members: userId,
+    isActive: true,
+    ...(before && { updatedAt: { $lt: before } }),
+  })
+    .select(CHAT_LIST_FIELDS)
     .populate(CHAT_POPULATE)
-    .sort({ updatedAt: -1 })
-    .lean<IChat[]>()
-    .exec();
+    .sort({ updatedAt: -1, _id: -1 });
+  if (limit) query.limit(limit);
+  return query.lean<IChat[]>().exec();
+};
 
 export const createChat = async (data: Partial<IChat>): Promise<IChat> => {
   const chat = new Chat(data);

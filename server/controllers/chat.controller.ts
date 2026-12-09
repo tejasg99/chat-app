@@ -7,11 +7,13 @@ import {
   addMembersService,
   removeMemberService,
   updateGroupAvatarService,
+  assertCanChangeGroupAvatar,
   renameGroupService,
   setAdminService,
 } from "../services/chat.service.ts";
 import {
   addMembersSchema,
+  chatListQuerySchema,
   createDirectChatSchema,
   createGroupChatSchema,
   renameGroupSchema,
@@ -22,8 +24,11 @@ import { createApiResponse } from "../utils/ApiResponse.ts";
 import { ApiError } from "../utils/ApiError.ts";
 
 // ─── GET /api/chats — Get all chats for logged-in user ───────────────────────
+// Optional paging: ?limit=50&before=<updatedAt of the last chat you have>
 export const getUserChats = asyncHandler(async (req: Request, res: Response) => {
-  const chats = await getUserChatsService(req.user!._id.toString());
+  const parsed = chatListQuerySchema.safeParse(req.query);
+  if (!parsed.success) throw parsed.error;
+  const chats = await getUserChatsService(req.user!._id.toString(), parsed.data);
   res.status(200).json(createApiResponse(200, "Chats fetched", chats));
 });
 
@@ -116,11 +121,12 @@ export const addAdmin = setAdmin(true);
 export const removeAdmin = setAdmin(false);
 
 // ─── PATCH /api/chats/:chatId/avatar ─────────────────────────────────────────
-// Accepts a multipart/form-data request with field name "avatar"
+// Accepts a multipart/form-data request with field name "image"
 // Uploads to Cloudinary then updates the chat document
 // Admin only — guard enforced in service layer
 export const updateGroupAvatarHandler = asyncHandler(async (req: Request, res: Response) => {
   if (!req.file) throw new ApiError(400, "No image file provided");
+  await assertCanChangeGroupAvatar(req.params.chatId as string, req.user!._id.toString());
 
   // Reuse the general image upload service with a dedicated folder
   const uploadResult = await uploadImageService(req.file.buffer, "chat-app/group-avatars");

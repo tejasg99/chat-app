@@ -111,6 +111,8 @@ export interface IChat extends Document {
   lastMessage?: Types.ObjectId;
   createdBy: Types.ObjectId;
   isActive: boolean;
+  /** Direct chats: sorted "userA:userB", unique (see chat.model.ts) */
+  directKey?: string;
   createdAt: Date;
   updatedAt: Date;
 }

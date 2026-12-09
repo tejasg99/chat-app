@@ -1,13 +1,15 @@
 import { Request, Response, NextFunction } from "express";
 import { ZodError } from "zod";
+import multer from "multer";
 import { ApiError } from "../utils/ApiError.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
 import { logger } from "../utils/logger.ts";
 import { env } from "../config/env.ts";
+import { reportError } from "../utils/errorReporter.ts";
 
 export const errorHandler = (
   err: Error,
-  _req: Request,
+  req: Request,
   res: Response,
   _next: NextFunction,
 ): void => {
@@ -41,8 +43,37 @@ export const errorHandler = (
     return;
   }
 
+  // Upload limits (file too big, too many files, unexpected field)
+  if (err instanceof multer.MulterError) {
+    const tooBig = err.code === "LIMIT_FILE_SIZE";
+    res
+      .status(tooBig ? 413 : 400)
+      .json(
+        createApiResponse(
+          tooBig ? 413 : 400,
+          tooBig ? "Image must be 5 MB or smaller" : err.message,
+        ),
+      );
+    return;
+  }
+
+  // Malformed JSON body or a body over the size limit (from express.json)
+  const status = (err as { status?: number; type?: string }).status;
+  if (status === 400 || status === 413) {
+    res
+      .status(status)
+      .json(
+        createApiResponse(
+          status,
+          status === 413 ? "Request body too large" : "Malformed request body",
+        ),
+      );
+    return;
+  }
+
   // Unknown errors
-  logger.error(err);
+  (req.log ?? logger).error({ err }, "Unhandled error");
+  reportError(err, { reqId: req.id, method: req.method, path: req.originalUrl.split("?")[0] });
   res
     .status(500)
     .json(

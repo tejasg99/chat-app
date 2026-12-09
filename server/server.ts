@@ -4,6 +4,10 @@ import { env, features } from "./config/env.ts";
 import { logger } from "./utils/logger.ts";
 import { redisClient } from "./config/redis.ts";
 import { buildServer } from "./createServer.ts";
+import { reportError } from "./utils/errorReporter.ts";
+
+/** Longest a graceful shutdown may take before the process is forced out */
+const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 const startServer = async (): Promise<void> => {
   await connectDB();
@@ -28,12 +32,21 @@ const startServer = async (): Promise<void> => {
     shuttingDown = true;
     logger.info(`${signal} received — shutting down gracefully`);
 
+    // Hung connections must not keep a deploy waiting forever
+    setTimeout(() => {
+      logger.error("Shutdown timed out, forcing exit");
+      process.exit(1);
+    }, SHUTDOWN_TIMEOUT_MS).unref();
+
     try {
-      await server.close(); // Socket.io + HTTP server + adapter Redis clients
+      // Order matters: stop taking sockets and requests first, then close the
+      // stores they use. server.close() covers Socket.io, the HTTP server and
+      // the adapter's pub/sub Redis clients.
+      await server.close();
       await redisClient.quit();
       await mongoose.disconnect();
       logger.info("Shutdown complete");
-      process.exit(0);
+      process.exit(signal === "unhandledRejection" ? 1 : 0);
     } catch (err) {
       logger.error({ err }, "Error during shutdown");
       process.exit(1);
@@ -45,11 +58,14 @@ const startServer = async (): Promise<void> => {
 
   process.on("unhandledRejection", (reason: unknown) => {
     logger.error({ reason }, "Unhandled Rejection");
-    process.exit(1);
+    reportError(reason, { source: "unhandledRejection" });
+    void shutdown("unhandledRejection");
   });
 
   process.on("uncaughtException", (error: Error) => {
     logger.error({ err: error }, "Uncaught Exception");
+    reportError(error, { source: "uncaughtException" });
+    // State may be corrupt: don't try to finish in-flight work
     process.exit(1);
   });
 };

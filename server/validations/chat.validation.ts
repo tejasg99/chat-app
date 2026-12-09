@@ -62,6 +62,14 @@ export const messagePaginationSchema = z.object({
   limit: z.coerce.number().int().min(1).max(50).default(30),
 });
 
+// ─── Chat list paging (optional) ──────────────────────────────────────────────
+// limit  = page size (omit for the whole list)
+// before = updatedAt of the last chat the client has
+export const chatListQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  before: z.coerce.date().optional(),
+});
+
 // ─── Kept for report/admin endpoints that still use offset ────────────────────
 export const offsetPaginationSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),

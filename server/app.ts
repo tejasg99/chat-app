@@ -7,12 +7,17 @@ import { env, features } from "./config/env.ts";
 import { generalRateLimiter } from "./middlewares/rateLimiter.middleware.ts";
 import { errorHandler, notFoundHandler } from "./middlewares/error.middleware.ts";
 import router from "./routes/index.ts";
+import { requestContext } from "./middlewares/requestContext.middleware.ts";
+import { checkHealth } from "./services/health.service.ts";
 
 const app = express();
 
 // Behind the Next.js /api rewrite (or a load balancer) req.ip must come from
 // X-Forwarded-For, or every user would share the proxy's rate-limit bucket.
 app.set("trust proxy", env.trustProxy);
+
+// ─── Request id + structured request log ─────────────────────────────────────
+app.use(requestContext);
 
 // ─── Security Middleware ──────────────────────────────────────────────────────
 app.use(helmet());
@@ -31,13 +36,16 @@ app.use(
     origin: allowedOrigins,
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allowedHeaders: ["Content-Type", "Authorization", "X-Client-Type"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Client-Type", "X-Request-Id"],
+    exposedHeaders: ["X-Request-Id"],
   }),
 );
 
 // ─── Body & Cookie Parsing ────────────────────────────────────────────────────
-app.use(express.json({ limit: "10mb" }));
-app.use(express.urlencoded({ extended: true }));
+// JSON bodies are small (a message is at most 5000 characters); images go
+// through multipart uploads, which have their own limit
+app.use(express.json({ limit: "100kb" }));
+app.use(express.urlencoded({ extended: true, limit: "100kb" }));
 app.use(cookieParser());
 
 // ─── Passport ─────────────────────────────────────────────────────────────────
@@ -50,8 +58,13 @@ app.use("/api", generalRateLimiter);
 app.use("/api", router);
 
 // ─── Health Check ─────────────────────────────────────────────────────────────
-app.get("/health", (_req, res) => {
-  res.status(200).json({ status: "OK", timestamp: new Date().toISOString(), features });
+// 200 when Mongo and Redis both answer, 503 otherwise, so a load balancer
+// stops routing to a node that can't serve requests
+app.get("/health", async (_req, res) => {
+  const report = await checkHealth();
+  res
+    .status(report.status === "OK" ? 200 : 503)
+    .json({ ...report, timestamp: new Date().toISOString(), features });
 });
 
 // ─── Error Handling ───────────────────────────────────────────────────────────

@@ -14,16 +14,18 @@ import {
 } from "../repositories/user.repository.ts";
 import { findUserById, findUserByIdWithPassword } from "../repositories/auth.repository.ts";
 import { findDirectChatsByUserId, findGroupIdsByUserId } from "../repositories/chat.repository.ts";
-import { getCache, setCache, deleteCache, CACHE_TTL } from "../config/redis.ts";
+import { getCache, setCache, CACHE_TTL, userProfileCacheKey } from "../config/redis.ts";
 import { refreshDirectChatFor, removeMemberService } from "./chat.service.ts";
 import { endAllSessions } from "./session.service.ts";
 import { disconnectUser, toChat, toUsers } from "../sockets/realtime.ts";
 import { toChatDTO, toUserSummary } from "../utils/serializers.ts";
 import { logger } from "../utils/logger.ts";
+import { discardOwnedImage } from "./upload.service.ts";
 import type { IUser, UpdateProfileInput, UserSummaryDTO } from "../types/index.ts";
 
-// ─── Cache key factory — keeps key format consistent ──────────────────────────
-const userCacheKey = (userId: string) => `user:profile:${userId}`;
+// The profile cache is cleared by the User model itself on every write
+// (see models/user.model.ts), so no code path has to remember to bust it.
+const userCacheKey = userProfileCacheKey;
 
 export const getProfileService = async (userId: string): Promise<IUser> => {
   // Check Redis cache first
@@ -43,11 +45,12 @@ export const updateProfileService = async (
   userId: string,
   update: UpdateProfileInput,
 ): Promise<IUser> => {
+  const before = update.avatar !== undefined ? await findUserById(userId) : null;
   const user = await updateUserById(userId, update);
   if (!user) throw new ApiError(404, "User not found");
 
-  // Bust the cache so the next getProfile call fetches fresh data
-  await deleteCache(userCacheKey(userId));
+  // The old photo has no other owner: remove it from Cloudinary
+  if (before?.avatar && before.avatar !== user.avatar) await discardOwnedImage(before.avatar);
 
   return user;
 };
@@ -58,7 +61,6 @@ export const setOnlineStatusService = async (userId: string, isOnline: boolean):
 
 /** After a block list changes: the blocker's tabs, and both sides' direct chat. */
 const announceBlockChange = async (userId: string, targetId: string): Promise<string[]> => {
-  await deleteCache(userCacheKey(userId));
   const user = await findUserById(userId);
   const blockedUsers = (user?.blockedUsers ?? []).map(String);
   toUsers([userId]).emit("user:blocks", { blockedUsers });
@@ -111,8 +113,8 @@ export const deleteAccountService = async (userId: string, password?: string): P
   }
 
   await anonymiseUser(userId);
+  await discardOwnedImage(user.avatar);
   await endAllSessions(userId, "account_deleted");
-  await deleteCache(userCacheKey(userId));
   disconnectUser(userId);
 
   // The other side of each direct chat now sees "Deleted account"
@@ -135,7 +137,6 @@ export const setBanService = async (
   if (banned && target.role === "admin") throw new ApiError(400, "Admins can't be banned");
 
   await setUserBanned(targetId, banned);
-  await deleteCache(userCacheKey(targetId));
   if (banned) {
     await endAllSessions(targetId, "banned");
     disconnectUser(targetId);

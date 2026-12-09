@@ -2,6 +2,7 @@ import type { Server, Socket } from "socket.io";
 import { verifyAccessToken } from "../../utils/token.ts";
 import { isSessionActive } from "../../services/session.service.ts";
 import { logger } from "../../utils/logger.ts";
+import { ackOf, guardEvent } from "../guard.ts";
 import type {
   ServerToClientEvents,
   ClientToServerEvents,
@@ -34,10 +35,12 @@ export const registerAuthHandlers = (_io: IoType, socket: SocketType): void => {
     }, ms);
   };
 
-  socket.on("auth:refresh", async (token, ack) => {
+  socket.on("auth:refresh", async (...args: unknown[]) => {
+    const ack = ackOf<{ ok: boolean }>(args[args.length - 1]);
     try {
-      if (typeof token !== "string") throw new Error("bad token");
-      const payload = verifyAccessToken(token);
+      const guard = await guardEvent(socket, "auth:refresh", args[0]);
+      if (!guard.ok) throw new Error(guard.error);
+      const payload = verifyAccessToken(guard.data);
       // A socket can't be moved to another user or session
       if (payload.userId !== socket.data.userId || payload.sid !== socket.data.sessionId) {
         throw new Error("token belongs to a different session");

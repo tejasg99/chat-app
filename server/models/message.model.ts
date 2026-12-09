@@ -102,7 +102,9 @@ const messageSchema = new Schema<IMessage>(
 );
 
 // ─── Indexes ──────────────────────────────────────────────────────────────────
-// Primary access pattern: get all messages for a chat, sorted by time
+// History pages and "newest message": a chat's messages by _id, newest first
+messageSchema.index({ chat: 1, _id: -1 });
+// Unread counts: a chat's messages after the reader's lastReadAt
 messageSchema.index({ chat: 1, createdAt: -1 });
 messageSchema.index({ sender: 1 });
 // One message per (sender, clientId): retries are idempotent
