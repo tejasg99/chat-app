@@ -47,7 +47,7 @@ export function ImageMessage({ src, size, senderName }: ImageMessageProps) {
         type="button"
         onClick={() => setOpen(true)}
         aria-label={`Open image from ${senderName}`}
-        className="relative block overflow-hidden rounded-xl bg-surface-container cursor-zoom-in"
+        className="relative block cursor-zoom-in overflow-hidden rounded-xl bg-raised outline-none focus-visible:ring-2 focus-visible:ring-ring"
         style={{ width: display.width, height: display.height }}
       >
         {size ? (
@@ -73,7 +73,7 @@ export function ImageMessage({ src, size, senderName }: ImageMessageProps) {
       </button>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-[95vw] sm:max-w-[95vw] w-auto border-0 bg-transparent p-0 shadow-none">
+        <DialogContent className="w-auto max-w-[95vw] border-0 bg-transparent p-0 shadow-none sm:max-w-[95vw] [&>[data-slot=dialog-close]]:bg-black/50 [&>[data-slot=dialog-close]]:text-white">
           <DialogTitle className="sr-only">{alt}</DialogTitle>
           <DialogDescription className="sr-only">
             Full-size image. Press Escape to close.

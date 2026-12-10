@@ -19,25 +19,23 @@ export function BlockedComposer({ state }: { state: BlockState }) {
   async function unblock(userId: string) {
     setBusy(true);
     try {
-      const { data } = await api.delete<
-        ApiResponse<{ blockedUsers: string[] }>
-      >(`/users/block/${userId}`);
+      const { data } = await api.delete<ApiResponse<{ blockedUsers: string[] }>>(
+        `/users/block/${userId}`,
+      );
       if (data.data)
-        useAuthStore
-          .getState()
-          .updateUser({ blockedUsers: data.data.blockedUsers });
+        useAuthStore.getState().updateUser({ blockedUsers: data.data.blockedUsers });
     } catch {
-      toast.error("Couldn't unblock. Try again.");
+      toast.error("Couldn't unblock. Try again");
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="shrink-0 px-4 pb-4 pt-2">
+    <div className="shrink-0 px-4 pt-1 pb-4">
       <div
         role="status"
-        className="flex items-center justify-center gap-2 rounded-2xl bg-surface-container px-4 py-3 text-sm text-muted-foreground"
+        className="mx-auto flex min-h-12 max-w-3xl items-center justify-center gap-2 rounded-2xl border border-border bg-card px-4 text-sm text-subtle"
       >
         {state.kind === "byMe" ? (
           <>
@@ -47,7 +45,7 @@ export function BlockedComposer({ state }: { state: BlockState }) {
               type="button"
               disabled={busy}
               onClick={() => void unblock(state.userId)}
-              className="font-medium text-brand-primary hover:underline underline-offset-2 disabled:opacity-50"
+              className="rounded-sm font-medium text-foreground underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
             >
               {busy ? "Unblocking…" : "Unblock"}
             </button>

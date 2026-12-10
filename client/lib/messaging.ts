@@ -143,8 +143,8 @@ const MAX_IMAGE_MB = 5;
 
 /** Why this file can't be sent as an image, or null if it can. */
 export function imageFileError(file: File): string | null {
-  if (!file.type.startsWith("image/")) return "Please select an image file.";
-  if (file.size > MAX_IMAGE_MB * 1024 * 1024) return `Image must be under ${MAX_IMAGE_MB}MB.`;
+  if (!file.type.startsWith("image/")) return "That file isn't an image";
+  if (file.size > MAX_IMAGE_MB * 1024 * 1024) return `Photos can be up to ${MAX_IMAGE_MB} MB`;
   return null;
 }
 

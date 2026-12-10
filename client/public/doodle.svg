@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="280" height="280" viewBox="0 0 280 280">
+  <!-- Pencil line drawings from a kitchen table. Used as a CSS mask: only the shape matters. -->
+  <g fill="none" stroke="#000" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+    <!-- folded note -->
+    <path d="M24 30 l34 -6 l6 30 l-34 6 z" />
+    <path d="M30 36 l22 -4 M32 44 l18 -3 M33 51 l12 -2" />
+    <!-- pencil -->
+    <path d="M112 22 l44 26 l-5 8 l-44 -26 z" />
+    <path d="M151 56 l12 4 l-7 -12" />
+    <path d="M112 22 l-5 8" />
+    <!-- cup with steam -->
+    <path d="M206 34 h30 v20 a10 10 0 0 1 -10 10 h-10 a10 10 0 0 1 -10 -10 z" />
+    <path d="M236 40 a6 6 0 0 1 0 12" />
+    <path d="M216 26 q-3 -5 0 -10 M226 26 q-3 -5 0 -10" />
+    <!-- envelope -->
+    <path d="M40 112 h44 v28 h-44 z" />
+    <path d="M40 112 l22 16 l22 -16" />
+    <!-- tick marks (the read mark) -->
+    <path d="M134 126 l6 6 l12 -14" />
+    <path d="M146 132 l2 0 l12 -14" />
+    <!-- desk lamp -->
+    <path d="M206 160 h30" />
+    <path d="M221 160 l-8 -30 l18 -14" />
+    <path d="M226 110 l18 8 l-6 12 l-18 -8 z" />
+    <!-- speech scribble -->
+    <path d="M30 196 q0 -16 24 -16 q24 0 24 16 q0 14 -22 15 l-10 9 l2 -10 q-18 -3 -18 -14 z" />
+    <!-- paper clip -->
+    <path d="M118 186 v26 a8 8 0 0 0 16 0 v-30 a5 5 0 0 0 -10 0 v26" />
+    <!-- small star doodle -->
+    <path d="M188 226 l4 10 l10 2 l-8 6 l2 10 l-8 -6 l-8 6 l2 -10 l-8 -6 l10 -2 z" />
+    <!-- loose dots -->
+    <circle cx="96" cy="78" r="1.2" />
+    <circle cx="176" cy="96" r="1.2" />
+    <circle cx="88" cy="252" r="1.2" />
+    <circle cx="252" cy="208" r="1.2" />
+    <circle cx="160" cy="262" r="1.2" />
+  </g>
+</svg>

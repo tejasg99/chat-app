@@ -5,19 +5,22 @@ interface UserAvatarProps {
   name: string;
   avatar?: string;
   isOnline?: boolean;
-  size?: "sm" | "md" | "lg";
+  size?: "xs" | "sm" | "md" | "lg" | "xl";
   className?: string;
 }
 
 const sizeMap = {
-  sm: { avatar: "h-8 w-8", dot: "h-2 w-2", text: "text-xs" },
-  md: { avatar: "h-10 w-10", dot: "h-2.5 w-2.5", text: "text-sm" },
-  lg: { avatar: "h-12 w-12", dot: "h-3 w-3", text: "text-base" },
+  xs: { avatar: "size-6", dot: "size-2", text: "text-xs" },
+  sm: { avatar: "size-8", dot: "size-2.5", text: "text-xs" },
+  md: { avatar: "size-10", dot: "size-3", text: "text-sm" },
+  lg: { avatar: "size-16", dot: "size-3.5", text: "text-lg" },
+  xl: { avatar: "size-20", dot: "size-4", text: "text-xl" },
 };
 
 function getInitials(name: string): string {
   return name
     .split(" ")
+    .filter(Boolean)
     .slice(0, 2)
     .map((n) => n[0])
     .join("")
@@ -35,26 +38,22 @@ export function UserAvatar({
 
   return (
     <div className={cn("relative inline-flex shrink-0", className)}>
-      <Avatar className={cn(avatarSize)}>
+      <Avatar className={avatarSize}>
         <AvatarImage src={avatar} alt={name} />
         <AvatarFallback
-          className={cn(
-            "bg-surface-container-high text-on-surface-variant font-medium",
-            textSize,
-          )}
+          className={cn("bg-raised-strong font-medium text-subtle", textSize)}
         >
           {getInitials(name)}
         </AvatarFallback>
       </Avatar>
 
-      {/* Online presence dot */}
       {isOnline && (
         <span
           className={cn(
-            "absolute bottom-0 right-0 block rounded-full",
-            "bg-green-500 ring-2 ring-background",
+            "absolute right-0 bottom-0 block rounded-full bg-positive ring-2 ring-[var(--avatar-ring,var(--sidebar))]",
             dotSize,
           )}
+          role="img"
           aria-label="Online"
         />
       )}

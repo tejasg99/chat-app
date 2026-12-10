@@ -54,14 +54,14 @@ export function ChangePasswordForm({ onChanged }: { onChanged?: () => void }) {
       const ended = data.data?.otherSessionsEnded ?? 0;
       toast.success(
         ended > 0
-          ? `Password changed. Signed out of ${ended} other ${ended === 1 ? "device" : "devices"}.`
-          : "Password changed.",
+          ? `Password changed. Signed out of ${ended} other ${ended === 1 ? "device" : "devices"}`
+          : "Password changed",
       );
       setValues({ current: "", next: "", confirm: "" });
       setSubmitted(false);
       onChanged?.();
     } catch (error) {
-      toast.error(apiErrorMessage(error, "Couldn't change your password."));
+      toast.error(apiErrorMessage(error, "Couldn't change your password. Try again"));
     } finally {
       setSaving(false);
     }

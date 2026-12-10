@@ -43,9 +43,8 @@ export function ProfileSection() {
         name: trimmed,
       });
       if (data.data) updateUser({ name: data.data.name });
-      toast.success("Name saved");
     } catch (error) {
-      toast.error(apiErrorMessage(error, "Couldn't save your name."));
+      toast.error(apiErrorMessage(error, "Couldn't save your name. Try again"));
     } finally {
       setSaving(false);
     }
@@ -68,7 +67,7 @@ export function ProfileSection() {
       );
       if (data.data) updateUser({ avatar: data.data.avatar });
     } catch (error) {
-      toast.error(apiErrorMessage(error, "Couldn't upload your photo."));
+      toast.error(apiErrorMessage(error, "Couldn't upload your photo. Try again"));
     } finally {
       setPreview(undefined);
       setUploading(false);
@@ -79,7 +78,7 @@ export function ProfileSection() {
     <SettingsSection
       id="profile"
       title="Profile"
-      description="How other people see you."
+      description="How other people see you"
     >
       <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
         <ImageUploadButton

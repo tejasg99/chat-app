@@ -1,41 +1,34 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useTheme as useNextTheme } from "next-themes";
+import { useSyncExternalStore } from "react";
 
-type Theme = "light" | "dark";
+export type ThemeChoice = "light" | "dark" | "system";
 
-const STORAGE_KEY = "Chat2vent-theme";
+/** localStorage key, kept from the old hook so saved choices carry over */
+export const THEME_STORAGE_KEY = "Chat2vent-theme";
 
-function getInitialTheme(): Theme {
-  if (typeof window === "undefined") return "light";
-  const stored = localStorage.getItem(STORAGE_KEY) as Theme | null;
-  if (stored === "dark" || stored === "light") return stored;
-  // Respect system preference as the default
-  return window.matchMedia("(prefers-color-scheme: dark)").matches
-    ? "dark"
-    : "light";
-}
+const subscribe = () => () => {};
 
+/**
+ * Theme state from next-themes. The provider writes the class before paint,
+ * so there's no flash. `mounted` is false during SSR and hydration, when the
+ * resolved theme isn't known yet: render neutral UI until it's true.
+ */
 export function useTheme() {
-  // Lazy initializer runs only on the client (getInitialTheme guards SSR).
-  // This avoids calling setTheme inside a useEffect, which causes cascading renders.
-  const [theme, setTheme] = useState<Theme>(getInitialTheme);
+  const { theme, setTheme, resolvedTheme } = useNextTheme();
+  const mounted = useSyncExternalStore(
+    subscribe,
+    () => true,
+    () => false,
+  );
+  const isDark = mounted && resolvedTheme === "dark";
 
-  // Side-effect only: sync the <html> class and localStorage whenever theme changes.
-  // This is the correct useEffect pattern — updating an external system from React state.
-  useEffect(() => {
-    const root = document.documentElement;
-    if (theme === "dark") {
-      root.classList.add("dark");
-    } else {
-      root.classList.remove("dark");
-    }
-    localStorage.setItem(STORAGE_KEY, theme);
-  }, [theme]);
-
-  function toggleTheme() {
-    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
-  }
-
-  return { theme, toggleTheme, isDark: theme === "dark" };
+  return {
+    mounted,
+    theme: (theme ?? "system") as ThemeChoice,
+    setTheme: (next: ThemeChoice) => setTheme(next),
+    isDark,
+    toggleTheme: () => setTheme(isDark ? "light" : "dark"),
+  };
 }

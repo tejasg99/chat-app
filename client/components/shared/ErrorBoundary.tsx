@@ -41,46 +41,24 @@ export class ErrorBoundary extends React.Component<
       if (this.props.fallback) return this.props.fallback;
 
       return (
-        <div className="flex flex-col items-center justify-center h-full w-full p-8 text-center">
-          <div className="w-16 h-16 rounded-2xl bg-destructive/10 flex items-center justify-center mb-5">
-            <AlertTriangle className="w-7 h-7 text-destructive" />
-          </div>
-          <h2 className="font-heading text-lg font-bold text-foreground mb-2">
-            Something went wrong
-          </h2>
-          <p className="text-sm text-muted-foreground max-w-xs leading-relaxed mb-6">
-            An unexpected error occurred. You can try refreshing this section or
-            reload the page.
+        <div role="alert" className="flex h-full w-full flex-col items-center justify-center gap-2 p-8 text-center">
+          <AlertTriangle aria-hidden="true" className="size-5 stroke-[1.5] text-destructive" />
+          <h2 className="text-base font-semibold text-foreground">This part didn&apos;t load</h2>
+          <p className="max-w-xs text-sm text-muted-foreground">
+            Try it again. If it keeps happening, reload the page.
           </p>
-          <div className="flex gap-2">
-            <Button
-              onClick={this.handleReset}
-              className="
-                h-9 px-5 rounded-full
-                bg-brand-primary hover:bg-brand-secondary-container
-                text-on-primary text-sm font-medium
-                transition-smooth
-              "
-            >
-              <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+          <div className="mt-4 flex gap-2">
+            <Button size="sm" variant="secondary" onClick={this.handleReset}>
+              <RefreshCw />
               Try again
             </Button>
-            <Button
-              variant="ghost"
-              onClick={() => window.location.reload()}
-              className="
-                h-9 px-5 rounded-full
-                text-sm text-muted-foreground
-                hover:bg-surface-container-low
-                transition-smooth
-              "
-            >
+            <Button size="sm" variant="ghost" onClick={() => window.location.reload()}>
               Reload page
             </Button>
           </div>
           {/* Dev-only error details */}
           {process.env.NODE_ENV === "development" && this.state.error && (
-            <pre className="mt-6 text-left text-[10px] text-destructive bg-destructive/5 rounded-xl p-4 max-w-sm overflow-auto w-full">
+            <pre className="mt-6 w-full max-w-sm overflow-auto rounded-xl bg-destructive/5 p-4 text-left text-xs text-destructive">
               {this.state.error.message}
             </pre>
           )}

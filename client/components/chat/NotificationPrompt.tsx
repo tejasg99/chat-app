@@ -41,15 +41,13 @@ export function NotificationPrompt() {
   }
 
   return (
-    <div className="mx-4 mb-3 flex items-center gap-3 rounded-xl bg-surface-container px-3 py-2.5">
-      <Bell className="w-4 h-4 shrink-0 text-muted-foreground" />
-      <p className="flex-1 text-xs text-foreground">
-        Get notified about new messages
-      </p>
+    <div className="mx-4 mb-3 flex items-center gap-2 rounded-lg border border-border px-3 py-2">
+      <Bell aria-hidden="true" className="size-4 shrink-0 stroke-[1.5] text-muted-foreground" />
+      <p className="flex-1 text-sm text-subtle">Notify me of new messages</p>
       <button
         type="button"
         onClick={enable}
-        className="text-xs font-semibold text-brand-primary hover:underline underline-offset-2"
+        className="rounded-sm text-sm font-medium text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
       >
         Turn on
       </button>
@@ -57,9 +55,9 @@ export function NotificationPrompt() {
         type="button"
         onClick={dismiss}
         aria-label="Dismiss"
-        className="text-muted-foreground hover:text-foreground"
+        className="-mr-1 flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-raised hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11"
       >
-        <X className="w-3.5 h-3.5" />
+        <X className="size-4 stroke-[1.5]" />
       </button>
     </div>
   );

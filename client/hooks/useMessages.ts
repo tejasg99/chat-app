@@ -37,7 +37,7 @@ export function useMessages(chatId: string): UseMessagesReturn {
   });
 
   useEffect(() => {
-    if (query.error) toast.error("Failed to load messages.");
+    if (query.error) toast.error("Couldn't load messages. Try again");
   }, [query.error]);
 
   const messages = useMemo(() => flattenPages(query.data as MessagePages | undefined), [query.data]);

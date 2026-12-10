@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useCallback, useEffect } from "react";
-import { Send, ImageIcon, Smile, Pencil, X, Check } from "lucide-react";
+import { ArrowUp, ImageIcon, Smile, Pencil, X, Check } from "lucide-react";
 import { toast } from "sonner";
 
 import { IMessage } from "@/types";
@@ -103,7 +103,7 @@ export function MessageInput({
     if (!editing) return;
     const trimmed = content.trim();
     if (!trimmed) {
-      toast.error("A message can't be empty. Delete it instead.");
+      toast.error("A message can't be empty. Delete it instead");
       return;
     }
     if (trimmed === editing.content) {
@@ -115,7 +115,7 @@ export function MessageInput({
       await editMessage(editing._id, trimmed);
       onCancelEdit();
     } catch (error) {
-      toast.error((error as Error).message || "Couldn't save your edit.");
+      toast.error((error as Error).message || "Couldn't save your edit. Try again");
     } finally {
       setSaving(false);
     }
@@ -207,112 +207,100 @@ export function MessageInput({
 
   if (blocked) return <BlockedComposer state={blocked} />;
 
-  return (
-    <div className="shrink-0 px-4 pb-4 pt-2">
-      {editing ? (
-        <div className="mb-2 flex items-center gap-2 rounded-xl bg-surface-container px-3 py-2">
-          <Pencil className="w-3.5 h-3.5 shrink-0 text-brand-primary" />
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-medium text-brand-primary">
-              Editing message
-            </p>
-            <p className="truncate text-xs text-muted-foreground">
-              {editing.content}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onCancelEdit}
-            className="w-6 h-6 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-container-high transition-smooth"
-            aria-label="Cancel editing"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      ) : (
-        replyTo && (
-          <div className="mb-2">
-            <ReplyPreview
-              senderName={replyTo.sender.name}
-              content={replyTo.content}
-              messageType={replyTo.type}
-              isDeleted={replyTo.isDeleted}
-              onClose={onClearReply}
-            />
-          </div>
-        )
-      )}
+  const canSend = !!content.trim() && !saving;
 
-      <div className="flex items-end gap-1 bg-surface-container rounded-2xl px-2 py-2">
-        {!editing && (
-          <>
+  return (
+    <div className="shrink-0 px-4 pt-1 pb-4">
+      <div className="mx-auto max-w-3xl">
+        {editing ? (
+          <div className="mb-2 flex items-center gap-3 rounded-lg border-l-2 border-input bg-raised py-1.5 pr-1.5 pl-3">
+            <Pencil aria-hidden="true" className="size-4 shrink-0 stroke-[1.5] text-muted-foreground" />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-medium text-subtle">Editing message</p>
+              <p className="truncate text-sm text-muted-foreground">{editing.content}</p>
+            </div>
+            <span className="hidden text-xs text-muted-foreground sm:inline">Esc to cancel</span>
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="w-8 h-8 rounded-full shrink-0 mb-0.5 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-container-high transition-smooth"
-              aria-label="Send an image"
+              onClick={onCancelEdit}
+              className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-raised-strong hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:size-11"
+              aria-label="Cancel editing"
             >
-              <ImageIcon className="w-4 h-4" />
+              <X className="size-4 stroke-[1.5]" />
             </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={handleImagePick}
-              data-testid="image-input"
-            />
-          </>
+          </div>
+        ) : (
+          replyTo && (
+            <div className="mb-2">
+              <ReplyPreview
+                senderName={replyTo.sender.name}
+                content={replyTo.content}
+                messageType={replyTo.type}
+                isDeleted={replyTo.isDeleted}
+                onClose={onClearReply}
+              />
+            </div>
+          )
         )}
 
-        <ReactionPicker
-          onReact={insertEmoji}
-          side="top"
-          align="start"
-          trigger={
-            <button
-              type="button"
-              className="w-8 h-8 rounded-full shrink-0 mb-0.5 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-container-high transition-smooth"
-              aria-label="Insert emoji"
-            >
-              <Smile className="w-4 h-4" />
-            </button>
-          }
-        />
-
-        <Textarea
-          ref={textareaRef}
-          value={content}
-          onChange={handleChange}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
-          placeholder={editing ? "Edit your message" : "Type a message"}
-          aria-label={editing ? "Edit message" : "Message"}
-          rows={1}
-          className="flex-1 resize-none border-0 bg-transparent px-1 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-0 focus-visible:ring-offset-0 min-h-8 max-h-40 leading-relaxed py-1.5"
-        />
-
-        <Button
-          type="button"
-          size="icon"
-          onClick={sendMessage}
-          disabled={!content.trim() || saving}
-          className="w-8 h-8 rounded-full shrink-0 mb-0.5 bg-brand-primary hover:bg-brand-secondary-container text-on-primary transition-smooth disabled:opacity-40"
-          aria-label={editing ? "Save edit" : "Send message"}
-        >
-          {editing ? (
-            <Check className="w-3.5 h-3.5" />
-          ) : (
-            <Send className="w-3.5 h-3.5" />
+        <div className="flex items-end gap-1 rounded-2xl border border-input bg-card p-1.5 transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/25">
+          {!editing && (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => fileInputRef.current?.click()}
+                aria-label="Send a photo"
+              >
+                <ImageIcon />
+              </Button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={handleImagePick}
+                data-testid="image-input"
+              />
+            </>
           )}
-        </Button>
-      </div>
 
-      <p className="text-xs text-muted-foreground text-center mt-1.5">
-        {editing
-          ? "Enter to save · Esc to cancel"
-          : "Enter to send · Shift+Enter for a new line · Paste or drop images"}
-      </p>
+          <ReactionPicker
+            onReact={insertEmoji}
+            side="top"
+            align="start"
+            trigger={
+              <Button type="button" variant="ghost" size="icon" aria-label="Insert emoji">
+                <Smile />
+              </Button>
+            }
+          />
+
+          <Textarea
+            ref={textareaRef}
+            value={content}
+            onChange={handleChange}
+            onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
+            placeholder="Message"
+            aria-label={editing ? "Edit message" : "Message"}
+            rows={1}
+            className="max-h-40 min-h-9 flex-1 resize-none rounded-none border-0 bg-transparent px-1 py-1.5 text-body shadow-none focus-visible:ring-0 pointer-coarse:min-h-11 md:text-body"
+          />
+
+          <Button
+            type="button"
+            size="icon"
+            onClick={sendMessage}
+            disabled={!canSend}
+            className="rounded-xl disabled:bg-raised disabled:text-muted-foreground disabled:opacity-100"
+            aria-label={editing ? "Save edit" : "Send message"}
+          >
+            {editing ? <Check /> : <ArrowUp />}
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }

@@ -47,7 +47,7 @@ export function DeleteAccountSection({
       endSession();
       window.location.href = "/login";
     } catch (error) {
-      toast.error(apiErrorMessage(error, "Couldn't delete your account."));
+      toast.error(apiErrorMessage(error, "Couldn't delete your account. Try again"));
       setDeleting(false);
     }
   }
@@ -77,7 +77,7 @@ export function DeleteAccountSection({
           }
         }}
       >
-        <DialogContent className="sm:max-w-sm bg-surface-container-lowest border-0 rounded-2xl">
+        <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>Delete your account?</DialogTitle>
             <DialogDescription>

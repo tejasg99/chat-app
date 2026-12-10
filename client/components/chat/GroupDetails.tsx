@@ -39,8 +39,6 @@ interface GroupDetailsProps {
   onAddMembers: () => void;
 }
 
-const menuItem = "gap-2 px-3 py-2 rounded-lg text-sm cursor-pointer";
-
 /**
  * Everything about a group: name and photo (editable by admins), members
  * with admin actions, add members, and leave. Changes arrive back through
@@ -84,12 +82,12 @@ export function GroupDetails({
     const trimmed = name.trim();
     if (trimmed === chat.name) return setRenaming(false);
     if (trimmed.length < 2)
-      return toast.error("Group name must be at least 2 characters.");
+      return toast.error("Use at least 2 characters for the group name");
     const res = await run(
       "rename",
       () =>
         api.patch<ApiResponse<IChat>>(`/chats/${chat._id}`, { name: trimmed }),
-      "Couldn't rename the group.",
+      "Couldn't rename the group. Try again",
     );
     if (res) {
       store(res.data.data);
@@ -112,7 +110,7 @@ export function GroupDetails({
             headers: { "Content-Type": "multipart/form-data" },
           },
         ),
-      "Couldn't change the group photo.",
+      "Couldn't change the group photo. Try again",
     );
     if (res) store(res.data.data?.chat);
   }
@@ -126,8 +124,8 @@ export function GroupDetails({
           ? api.put<ApiResponse<IChat>>(url)
           : api.delete<ApiResponse<IChat>>(url),
       makeAdmin
-        ? "Couldn't make them an admin."
-        : "Couldn't remove them as admin.",
+        ? "Couldn't make them an admin. Try again"
+        : "Couldn't remove them as admin. Try again",
     );
     if (res) store(res.data.data);
   }
@@ -143,7 +141,7 @@ export function GroupDetails({
         api.delete<ApiResponse<IChat | null>>(
           `/chats/${chat._id}/members/${member._id}`,
         ),
-      "Couldn't remove them.",
+      "Couldn't remove them. Try again",
     );
     if (res) store(res.data.data);
   }
@@ -159,7 +157,7 @@ export function GroupDetails({
     const res = await run(
       "leave",
       () => api.delete(`/chats/${chat._id}/members/${me._id}`),
-      "Couldn't leave the group.",
+      "Couldn't leave the group. Try again",
     );
     if (res) {
       chatCache(queryClient).removeChat(chat._id);
@@ -175,9 +173,9 @@ export function GroupDetails({
   });
 
   return (
-    <div className="flex flex-col h-full">
-      {/* ── Photo and name ── */}
-      <div className="flex flex-col items-center gap-3 px-6 pt-2 pb-5">
+    <div className="flex flex-col">
+      {/* Photo and name */}
+      <div className="flex flex-col items-center gap-3 px-4 pt-6 pb-4">
         {isAdmin ? (
           <ImageUploadButton
             onFileSelect={changePhoto}
@@ -187,11 +185,7 @@ export function GroupDetails({
             size="md"
           />
         ) : (
-          <UserAvatar
-            name={chat.name ?? "Group"}
-            avatar={chat.avatar}
-            size="lg"
-          />
+          <UserAvatar name={chat.name ?? "Group"} avatar={chat.avatar} size="xl" />
         )}
 
         {renaming ? (
@@ -209,7 +203,7 @@ export function GroupDetails({
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => e.key === "Escape" && setRenaming(false)}
               aria-label="Group name"
-              className="h-9 bg-surface-container-highest border-0 rounded-lg"
+              className="h-9"
             />
             <Button
               type="submit"
@@ -217,9 +211,8 @@ export function GroupDetails({
               variant="ghost"
               disabled={busy === "rename"}
               aria-label="Save name"
-              className="h-9 w-9 shrink-0"
             >
-              <Check className="w-4 h-4" />
+              <Check />
             </Button>
             <Button
               type="button"
@@ -227,47 +220,46 @@ export function GroupDetails({
               variant="ghost"
               onClick={() => setRenaming(false)}
               aria-label="Cancel renaming"
-              className="h-9 w-9 shrink-0"
             >
-              <X className="w-4 h-4" />
+              <X />
             </Button>
           </form>
         ) : (
-          <div className="flex items-center gap-1 max-w-full">
-            <h3 className="font-heading text-lg font-semibold text-foreground truncate">
+          <div className="flex max-w-full items-center gap-1">
+            <h3 className="truncate font-heading text-lg font-semibold text-foreground">
               {chat.name ?? "Group"}
             </h3>
             {isAdmin && (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="icon-sm"
                 onClick={() => {
                   setName(chat.name ?? "");
                   setRenaming(true);
                 }}
-                className="w-7 h-7 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-container-low"
                 aria-label="Rename group"
               >
-                <Pencil className="w-3.5 h-3.5" />
-              </button>
+                <Pencil />
+              </Button>
             )}
           </div>
         )}
-        <p className="text-xs text-muted-foreground">
-          {chat.members.length}{" "}
-          {chat.members.length === 1 ? "member" : "members"}
-        </p>
       </div>
 
-      {/* ── Members ── */}
-      <div className="flex-1 overflow-y-auto px-3 pb-3">
+      {/* Members */}
+      <div className="px-2">
+        <p className="px-2 pb-2 text-xs text-muted-foreground">
+          {chat.members.length} {chat.members.length === 1 ? "member" : "members"}
+        </p>
+
         {isAdmin && (
           <button
             type="button"
             onClick={onAddMembers}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-brand-primary hover:bg-surface-container-low transition-smooth"
+            className="flex h-12 w-full items-center gap-3 rounded-lg px-2 text-sm text-foreground transition-colors outline-none hover:bg-raised focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <span className="w-8 h-8 rounded-full bg-surface-container flex items-center justify-center">
-              <UserPlus className="w-4 h-4" />
+            <span className="flex size-8 items-center justify-center rounded-full border border-dashed border-input">
+              <UserPlus className="size-4 stroke-[1.5] text-muted-foreground" />
             </span>
             Add members
           </button>
@@ -283,66 +275,46 @@ export function GroupDetails({
                 <button
                   type="button"
                   onClick={() => onOpenProfile(member._id)}
-                  className="flex-1 min-w-0 flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-surface-container-low transition-smooth text-left"
+                  className="flex h-12 min-w-0 flex-1 items-center gap-3 rounded-lg px-2 text-left transition-colors outline-none hover:bg-raised focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <UserAvatar
-                    name={member.name}
-                    avatar={member.avatar}
-                    size="sm"
-                  />
-                  <span className="flex-1 min-w-0 text-sm font-medium text-foreground truncate">
+                  <UserAvatar name={member.name} avatar={member.avatar} size="sm" />
+                  <span className="min-w-0 flex-1 truncate text-sm text-foreground">
                     {member.name}
-                    {isSelf && (
-                      <span className="text-muted-foreground font-normal">
-                        {" "}
-                        (you)
-                      </span>
-                    )}
+                    {isSelf && <span className="text-muted-foreground"> (you)</span>}
                   </span>
                   {memberIsAdmin && (
-                    <span className="text-xs font-medium px-2 py-0.5 rounded-full shrink-0 bg-surface-container text-foreground">
-                      Admin
-                    </span>
+                    <span className="shrink-0 text-xs text-muted-foreground">Admin</span>
                   )}
                 </button>
                 {showMenu && (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
                         disabled={busy?.endsWith(member._id)}
-                        className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-container-low disabled:opacity-50"
                         aria-label={`Options for ${member.name}`}
                       >
-                        <MoreHorizontal className="w-4 h-4" />
-                      </button>
+                        <MoreHorizontal />
+                      </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                      align="end"
-                      className="w-52 bg-surface-container-lowest border-0 shadow-ambient rounded-xl"
-                    >
+                    <DropdownMenuContent align="end" className="w-52">
                       {memberIsAdmin ? (
-                        <DropdownMenuItem
-                          className={menuItem}
-                          onClick={() => void setAdmin(member, false)}
-                        >
-                          <ShieldOff className="w-4 h-4" />
+                        <DropdownMenuItem onClick={() => void setAdmin(member, false)}>
+                          <ShieldOff />
                           Remove as admin
                         </DropdownMenuItem>
                       ) : (
-                        <DropdownMenuItem
-                          className={menuItem}
-                          onClick={() => void setAdmin(member, true)}
-                        >
-                          <Shield className="w-4 h-4" />
+                        <DropdownMenuItem onClick={() => void setAdmin(member, true)}>
+                          <Shield />
                           Make admin
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuItem
-                        className={`${menuItem} text-destructive`}
+                        variant="destructive"
                         onClick={() => void removeMember(member)}
                       >
-                        <UserMinus className="w-4 h-4" />
+                        <UserMinus />
                         Remove from group
                       </DropdownMenuItem>
                     </DropdownMenuContent>
@@ -354,28 +326,28 @@ export function GroupDetails({
         </ul>
       </div>
 
-      {/* ── Leave ── */}
-      <div className="px-3 pb-5 pt-2">
+      {/* Leave */}
+      <div className="mt-4 flex flex-col gap-1 border-t border-border px-2 pt-2 pb-4">
         {isAdmin && chat.admins.length > 1 && (
-          <button
-            type="button"
+          <Button
+            variant="ghost"
             onClick={() => me && void setAdmin({ ...me }, false)}
             disabled={busy !== null}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-foreground hover:bg-surface-container-low transition-smooth disabled:opacity-50"
+            className="justify-start px-2"
           >
-            <ShieldOff className="w-4 h-4" />
+            <ShieldOff />
             Step down as admin
-          </button>
+          </Button>
         )}
-        <button
-          type="button"
+        <Button
+          variant="destructive-ghost"
           onClick={() => void leave()}
           disabled={busy === "leave"}
-          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-destructive hover:bg-destructive/5 transition-smooth disabled:opacity-50"
+          className="justify-start px-2"
         >
-          <LogOut className="w-4 h-4" />
+          <LogOut />
           {busy === "leave" ? "Leaving…" : "Leave group"}
-        </button>
+        </Button>
       </div>
     </div>
   );
