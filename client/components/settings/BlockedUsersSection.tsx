@@ -38,7 +38,7 @@ export function BlockedUsersSection() {
       if (data.data) updateUser({ blockedUsers: data.data.blockedUsers });
       void queryClient.invalidateQueries({ queryKey: blockedUsersKey });
     } catch (error) {
-      toast.error(apiErrorMessage(error, `Couldn't unblock ${user.name}.`));
+      toast.error(apiErrorMessage(error, `Couldn't unblock ${user.name}. Try again`));
     } finally {
       setBusy(null);
     }
@@ -52,13 +52,13 @@ export function BlockedUsersSection() {
     >
       {isLoading ? (
         <div className="space-y-2">
-          <Skeleton className="h-10 w-full rounded-lg bg-surface-container" />
-          <Skeleton className="h-10 w-full rounded-lg bg-surface-container" />
+          <Skeleton className="h-10 w-full rounded-lg" />
+          <Skeleton className="h-10 w-full rounded-lg" />
         </div>
       ) : isError ? (
         <p className="text-sm text-destructive">Couldn&apos;t load the list.</p>
       ) : data && data.length > 0 ? (
-        <ul className="divide-y divide-surface-container">
+        <ul className="divide-y divide-border">
           {data.map((user) => (
             <li key={user._id} className="flex items-center gap-3 py-2">
               <UserAvatar name={user.name} avatar={user.avatar} size="sm" />

@@ -1,106 +1,83 @@
-# Design System Specification: High-End Editorial Chat Experience
+# Chat2vent design
 
-## 1. Overview & Creative North Star: "The Architectural Whisper"
-This design system moves beyond the "generic SaaS" aesthetic to embrace **Architectural Whisper**—a philosophy that prioritizes structural intentionality, tonal depth, and high-end editorial clarity. 
+The tokens live in `app/globals.css`. This file explains why they are what they are and how to use them. If the two disagree, the CSS is right and this file needs fixing.
 
-While the foundation is rooted in a professional, minimal chat application, the execution avoids "boxed-in" layouts. Instead, we utilize high-contrast typography scales and asymmetrical breathing room to create a signature experience. The interface should feel like a physical space: curated, quiet, and premium. We achieve "Modern" not through clutter, but through sophisticated layering and the radical removal of traditional UI scaffolding like dividers and harsh borders.
+## Direction
 
----
+- **Product.** A real-time messenger for one-to-one chats and small groups (up to 50 people), with replies, reactions and photos.
+- **Character.** Warm, quick, plain-spoken.
+- **World.** Notes passed across a kitchen table: paper, pencil, ink and an orange lamp. The neutrals are graphite. Warmth comes from the orange accent and the pencil doodle, never from tinted surfaces.
+- **Moments.** (1) The conversation itself: your own bubbles in the accent, photos shown large. (2) The auth page, where a conversation built in code (typing dots, seen mark) shows the product.
+- **Signature.** The pencil read mark (`components/chat/ReadMark.tsx`): one muted tick when sent, two ticks when delivered, two orange ticks when seen. It is used for read receipts only.
 
-## 2. Colors & Tonal Depth
-The color strategy leverages a sophisticated Material Design-inspired palette. We use warm, energetic oranges balanced against a deep, oceanic neutral base.
+## Color
 
-### The "No-Line" Rule
-**Explicit Instruction:** Designers are prohibited from using 1px solid borders to section off the UI. 
-Boundaries must be defined strictly through background color shifts or tonal transitions. To separate a sidebar from a chat feed, use `surface-container-low` against a `surface` background. The eye should perceive the edge through color change, not a line.
+One graphite ramp for each theme. The surfaces stay neutral because people look at them for hours.
 
-### Surface Hierarchy & Nesting
-Treat the UI as a series of nested physical layers. Use the `surface-container` tiers to create organic depth:
-- **Base Level:** `surface` (The foundation).
-- **Secondary Level:** `surface-container-low` (Sidebars or navigation).
-- **Interactive Level:** `surface-container-highest` (Hover states or active conversation threads).
-- **Floating Level:** `surface-container-lowest` (Used for cards that need to "pop" against a slightly darker background).
+| Token | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `sidebar` | #ffffff | #0f0f10 | Chat list pane |
+| `background` | #f7f7f8 | #141415 | Conversation pane, page |
+| `card` / `popover` | #ffffff | #19191b / #1c1c1e | Cards, dialogs, menus |
+| `raised` | #f1f1f2 | #232325 | Hover, selected row, chips |
+| `raised-strong` | #e7e7e9 | #2c2c2f | Pressed, stronger fills |
+| `bubble-in` | #ffffff | #232325 | Other people's bubbles |
+| `border` | ink at 8% | paper at 8% | Hairlines |
+| `input` | ink at 14% | paper at 12% | Field borders |
 
-### Signature Textures
-While the brief calls for no gradients, we achieve "visual soul" through **Glassmorphism**. For floating elements like context menus or header overlays, use semi-transparent surface tokens with a `24px` backdrop blur. This allows the primary brand colors to bleed through softly, softening the edges of the digital workspace.
+There are three text roles: `foreground` (primary), `subtle` (secondary) and `muted-foreground` (meta, placeholders).
 
-### Color Palette (Tokens)
-- **Primary:** `#9d4300`
-- **Primary Container:** `#f97316`
-- **Secondary:** `#a73a00`
-- **Secondary Container:** `#fd651e`
-- **Tertiary:** `#006398`
-- **Tertiary Container:** `#00a2f4`
-- **Background:** `#f9f9ff`
-- **Surface:** `#f9f9ff`
-- **Surface Variant:** `#dce2f7`
-- **Error:** `#ba1a1a`
-- **On Primary:** `#ffffff`
-- **On Secondary:** `#ffffff`
-- **On Tertiary:** `#ffffff`
-- **On Background:** `#141b2b`
-- **On Surface:** `#141b2b`
-- **On Surface Variant:** `#584237`
+**Accent.** Orange `primary` (#c2410c light, #f97316 dark). It is used only on your own bubbles, the primary action in a view, unread counts, the selected-row rail and the focus ring. When the accent is used as text on a surface (the seen mark, links), use `accent-ink`, which is tuned for contrast.
 
----
+**Semantic colors.** `destructive` for errors and destructive actions, and `positive` for the online dot. Nothing else gets a hue.
 
-## 3. Typography: The Editorial Edge
-We use a dual-font system to create a high-end, structured hierarchy.
+No gradients, glows, colored shadows or glass. Depth comes from surface steps and hairlines. The one exception is `.shadow-float`, a soft neutral shadow for things that float (dialogs, menus, the auth preview card).
 
-*   **Display & Headlines (Manrope):** Chosen for its geometric precision and modern authority. Use `display-lg` for empty states and `headline-sm` for active chat titles to command attention.
-*   **Body & Labels (Inter):** Chosen for its unparalleled legibility at small scales. This handles the "heavy lifting" of the chat bubbles and metadata.
+`test/tokens.test.ts` checks every text/surface pair for 4.5:1 contrast and every UI pair for 3:1, in both themes. If you change a token, run the test.
 
-**The Hierarchy Strategy:**
-- **Primary Information:** `title-md` (Inter, Medium weight) for contact names.
-- **Content:** `body-md` (Inter, Regular) for message bubbles.
-- **Metadata:** `label-sm` (Inter, Medium) for timestamps and unread counts, ensuring they feel like intentional annotations rather than afterthoughts.
+## Type
 
----
+- Inter (`font-sans`) for the interface. Manrope (`font-heading`, weights 500–600) for the wordmark, dialog titles and page headings.
+- Body text is 15px on a 22px line height (`text-body`). Meta text is 12px, and nothing is smaller.
+- Weights are 400, 500 and 600. Hierarchy comes from size and color, not heavier weights.
+- Sentence case everywhere. No uppercase tracked labels and no italic.
+- Times and counts use `tabular-nums`.
 
-## 4. Elevation & Depth: Tonal Layering
-Traditional drop shadows are often a crutch for poor layout. In this system, hierarchy is achieved through **Tonal Layering**.
+## Spacing and layout
 
-*   **The Layering Principle:** Place a `surface-container-lowest` (White in light mode) card on a `surface-container-low` section. This creates a natural "lift" that mimics fine paper resting on a desk.
-*   **Ambient Shadows:** Where floating elements are required (e.g., Modals), use a "Sunken Shadow": 
-    *   *Blur:* 40px - 60px.
-    *   *Opacity:* 4% - 6%.
-    *   *Color:* Use a tinted version of `on-surface` (e.g., `#141B2B` at 5% opacity) to mimic natural light.
-*   **The Ghost Border Fallback:** If accessibility requirements demand a container edge, use the `outline-variant` token at **15% opacity**. 100% opaque borders are strictly forbidden.
+- Everything sits on the 4px grid.
+- The layout has three panes. The chat list is 280px wide (`w-70`). The conversation fills the rest, and its messages are capped at `max-w-3xl`. The details panel is 320px. On screens 1280px and wider (`WIDE_QUERY`) it sits inline and can be pinned. Below that it opens as a sheet (full width on phones).
+- The details panel is the only place for profiles and group info.
+- Chat rows are 64px tall. The header is 56px tall.
+- Auth pages are split: the form sits on the left, and a product preview sits on a plain background on the right. Below `lg`, only the form shows.
 
----
+## Radius
 
-## 5. Components
+Radius grows with size: 6 for small chips, 8 for controls, 10–12 for inputs and menus, 16 for cards and dialogs, and 20–24 for large panels. Bubbles use 16, and the corner that faces the next or previous bubble from the same sender drops to 8 (`rounded-bubble-inner`). The `bubble` cva in `components/chat/bubble.ts` handles this.
 
-### Buttons & Interaction
-- **Primary:** Background `primary` (#9D4300), Text `on-primary`. Radius: `full`. No shadow.
-- **Secondary:** Background `primary-container` (#F97316), Text `on-primary-container`.
-- **States:** On `:hover`, shift the background to `secondary-container` (#FD651E). On `:focus`, apply a 2px outer ring using `outline` with a 4px offset.
+## Components
 
-### Input Fields
-- **Container:** `surface-container-highest`.
-- **Border:** None.
-- **Focus State:** A bold 2px ring using the `primary` token.
-- **Labeling:** Use `label-md` floating above the input, never placeholder text alone.
+- `components/ui/button.tsx` variants: `default` (accent, one per view), `secondary`, `outline`, `ghost`, `destructive`, `destructive-ghost` and `link`. On coarse pointers, sizes grow to 44px (`pointer-coarse:`).
+- Menus share `components/ui/menu-styles.ts`.
+- Message actions appear in three ways: as a hover/focus toolbar on fine pointers, in a context menu (right-click, Shift+F10, long-press on touch), and through keyboard focus on the bubble itself (`tabIndex=0`).
+- Reaction chips are toggle buttons with `aria-pressed`.
+- The message list is `role="log"`. The typing indicator is an always-mounted `role="status"`.
+- Icons come from lucide at 16px with a 1.5 stroke, in the color of the surrounding text role. No emoji in the chrome (emoji are fine as message content and reactions).
 
-### Chat Bubbles (The Signature Component)
-- **User Message:** `primary` background with `on-primary` text. Radius: `20px` (xl).
-- **Recipient Message:** `surface-container-high` background with `on-surface` text. Radius: `20px` (xl).
-- **Constraint:** Forbid the use of "tails" on bubbles. Use the `8px` grid to group messages from the same user, increasing the gap to `16px` when the sender changes.
+## Motion
 
-### Unread Badges
-- **Style:** Use `secondary` (#A73A00) for the background. Text `on-secondary` using `label-sm` (Bold).
-- **Placement:** Positioned with asymmetrical padding (e.g., `4px` top/bottom, `8px` left/right) to feel like a high-end clothing tag.
+- One curve, `--ease-out` = `cubic-bezier(0.22, 1, 0.36, 1)`. Hover and press transitions are 150ms. Menus and entering content take 160–220ms (`animate-rise`).
+- Transitions are named (`transition-colors`, `transition-[transform,opacity]`). There is no `transition-all`.
+- Only live things loop. The typing dots do.
+- `prefers-reduced-motion` turns off animations and transitions.
+- Themes switch through `next-themes` with `disableTransitionOnChange`, so there's no flash and no fade.
 
----
+## Visuals
 
-## 6. Do’s and Don’ts
+The doodle (`public/doodle.svg`) shows kitchen-table pencil drawings. It's applied as a CSS mask (`.bg-doodle`) and tinted by `--doodle`, at very low contrast. It appears only in the conversation pane and inside the auth preview card. The app has no generated images.
 
-### Do:
-- **Embrace White Space:** If a section feels crowded, do not add a border; add 16px of padding.
-- **Use Intentional Asymmetry:** Align timestamps to the far right while keeping names to the left to create a wide horizontal "landscape" within list items.
-- **Layer Surfaces:** Always ask "can I define this area with a subtle color shift?" before reaching for any other tool.
+## Copy
 
-### Don’t:
-- **Don't use Dividers:** Never use a horizontal line to separate chat messages or list items. Use vertical spacing (`spacing-md`) or subtle background hover states.
-- **Don't use Pure Black:** Even in Dark Mode, use `surface` (#111827) to maintain tonal depth. Pure `#000000` flattens the UI.
-- **Don't Over-shadow:** If a component has a shadow AND a background color shift, it's over-designed. Pick one.
+- Plain words, sentence case. Short labels and buttons have no trailing period, and nothing gets an exclamation mark.
+- Toasts are only for failures the user can act on, or for results they can't see otherwise. A save that is already visible doesn't get a toast.
+- Photos are called "Photo" everywhere: list previews, replies and notifications.

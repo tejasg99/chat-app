@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Smile } from "lucide-react";
+import { Hand, Heart, PartyPopper, Smile, Star, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   Popover,
@@ -13,13 +13,13 @@ import {
 
 const EMOJI_CATEGORIES = [
   {
-    label: "Quick",
-    icon: "⚡",
+    label: "Frequent",
+    icon: Star,
     emojis: ["👍", "❤️", "😂", "😮", "😢", "🔥", "👏", "🎉", "🙏", "💯"],
   },
   {
     label: "Smileys",
-    icon: "😊",
+    icon: Smile,
     emojis: [
       "😀", "😃", "😄", "😁", "😅", "😂", "🤣", "😊",
       "😇", "🥰", "😍", "🤩", "😘", "😋", "😛", "😜",
@@ -31,7 +31,7 @@ const EMOJI_CATEGORIES = [
   },
   {
     label: "Gestures",
-    icon: "👋",
+    icon: Hand,
     emojis: [
       "👍", "👎", "👌", "✌️", "🤞", "🤟", "🤙", "👈",
       "👉", "👆", "👇", "☝️", "✋", "🤚", "🖐️", "🖖",
@@ -41,7 +41,7 @@ const EMOJI_CATEGORIES = [
   },
   {
     label: "Hearts",
-    icon: "❤️",
+    icon: Heart,
     emojis: [
       "❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍",
       "🤎", "💔", "❣️", "💕", "💞", "💓", "💗", "💖",
@@ -50,7 +50,7 @@ const EMOJI_CATEGORIES = [
   },
   {
     label: "Fun",
-    icon: "🎉",
+    icon: PartyPopper,
     emojis: [
       "🎉", "🎊", "🎈", "🎁", "🏆", "🥇", "🎯", "🎮",
       "🔥", "⚡", "💥", "✨", "🌟", "⭐", "💫", "🌈",
@@ -58,13 +58,15 @@ const EMOJI_CATEGORIES = [
       "👑", "💎", "🍕", "🍔", "🎂", "🍺", "🍾", "☕",
     ],
   },
-] as const;
+] as const satisfies readonly { label: string; icon: LucideIcon; emojis: readonly string[] }[];
+
+export const QUICK_REACTIONS = EMOJI_CATEGORIES[0].emojis;
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
 interface ReactionPickerProps {
   onReact: (emoji: string) => void;
-  /** Custom trigger element — defaults to a smile icon button */
+  /** The button that opens the picker */
   trigger?: React.ReactNode;
   side?: "top" | "bottom" | "left" | "right";
   align?: "start" | "center" | "end";
@@ -78,11 +80,11 @@ export function ReactionPicker({
 }: ReactionPickerProps) {
   const [open, setOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState(0);
+  const category = EMOJI_CATEGORIES[activeCategory];
 
   function handleSelect(emoji: string) {
     onReact(emoji);
     setOpen(false);
-    // Reset to quick tab for next open
     setActiveCategory(0);
   }
 
@@ -91,71 +93,58 @@ export function ReactionPicker({
       <PopoverTrigger asChild>
         {trigger ?? (
           <button
-            className="
-              w-7 h-7 rounded-full
-              bg-surface-container-low
-              hover:bg-surface-container
-              flex items-center justify-center
-              transition-smooth text-muted-foreground
-            "
+            type="button"
+            className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-raised hover:text-foreground"
             aria-label="Add reaction"
           >
-            <Smile className="w-3.5 h-3.5" />
+            <Smile className="size-4 stroke-[1.5]" />
           </button>
         )}
       </PopoverTrigger>
 
       <PopoverContent
-        className="
-          w-72 p-0
-          bg-surface-container-lowest
-          border-0 shadow-ambient
-          rounded-2xl overflow-hidden
-        "
+        className="w-76 gap-0 p-0"
         side={side}
         align={align}
         sideOffset={8}
-        // Stop click from propagating to message row (which would trigger hover state)
         onClick={(e) => e.stopPropagation()}
       >
-        {/* ── Category tabs ── */}
-        <div className="flex items-center gap-0.5 px-2 pt-2.5 pb-1.5">
-          {EMOJI_CATEGORIES.map((cat, idx) => (
-            <button
-              key={cat.label}
-              onClick={() => setActiveCategory(idx)}
-              title={cat.label}
-              aria-label={cat.label}
-              className={cn(
-                "flex-1 h-8 rounded-xl text-sm transition-smooth",
-                activeCategory === idx
-                  ? "bg-surface-container text-foreground"
-                  : "text-muted-foreground hover:bg-surface-container-low"
-              )}
-            >
-              {cat.icon}
-            </button>
-          ))}
+        <div role="tablist" aria-label="Emoji categories" className="flex gap-1 border-b border-border p-1">
+          {EMOJI_CATEGORIES.map((cat, idx) => {
+            const Icon = cat.icon;
+            const selected = activeCategory === idx;
+            return (
+              <button
+                key={cat.label}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                aria-label={cat.label}
+                title={cat.label}
+                onClick={() => setActiveCategory(idx)}
+                className={cn(
+                  "flex h-8 flex-1 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  selected
+                    ? "bg-raised text-foreground"
+                    : "text-muted-foreground hover:bg-raised hover:text-foreground",
+                )}
+              >
+                <Icon className="size-4 stroke-[1.5]" />
+              </button>
+            );
+          })}
         </div>
 
-        {/* ── Category label ── */}
-        <p className="px-3 pb-1 text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
-          {EMOJI_CATEGORIES[activeCategory].label}
-        </p>
+        <p className="px-3 pt-2 pb-1 text-xs text-muted-foreground">{category.label}</p>
 
-        {/* ── Emoji grid ── */}
-        <div className="h-44 overflow-y-auto px-2 pb-2">
-          <div className="grid grid-cols-8 gap-0.5">
-            {EMOJI_CATEGORIES[activeCategory].emojis.map((emoji) => (
+        <div role="tabpanel" aria-label={category.label} className="h-44 overflow-y-auto px-2 pb-2">
+          <div className="grid grid-cols-8">
+            {category.emojis.map((emoji) => (
               <button
                 key={emoji}
+                type="button"
                 onClick={() => handleSelect(emoji)}
-                className="
-                  w-8 h-8 rounded-xl text-lg
-                  hover:bg-surface-container-low
-                  flex items-center justify-center
-                  transition-smooth
-                "
+                className="flex size-8 items-center justify-center rounded-md text-lg transition-colors outline-none hover:bg-raised focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label={emoji}
               >
                 {emoji}

@@ -4,7 +4,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { toast } from "sonner";
-import { Loader2, Flag } from "lucide-react";
+import { Loader2 } from "lucide-react";
 
 import api from "@/lib/axios";
 import { ApiResponse, IReport, ReportReason, ReportTargetType } from "@/types";
@@ -12,17 +12,19 @@ import { ApiResponse, IReport, ReportReason, ReportTargetType } from "@/types";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Form,
   FormControl,
   FormField,
   FormItem,
+  FormLabel,
   FormMessage,
 } from "@/components/ui/form";
 
@@ -30,11 +32,11 @@ import {
 const reportSchema = z.object({
   reason: z.enum(
     ["spam", "harassment", "hate_speech", "inappropriate_content", "other"],
-    { error: "Please select a reason." },
+    { error: "Choose a reason" },
   ),
   description: z
     .string()
-    .max(500, "Description must be under 500 characters")
+    .max(500, "Keep it under 500 characters")
     .optional(),
 });
 
@@ -69,7 +71,7 @@ const REASON_OPTIONS: {
   {
     value: "other",
     label: "Other",
-    description: "Something else not listed above",
+    description: "Something not listed here",
   },
 ];
 
@@ -113,15 +115,14 @@ export function ReportModal({
       });
       if (!data.data) throw new Error(data.message);
 
-      toast.success(
-        "Report submitted. Thank you for keeping the community safe.",
-      );
+      // The dialog closes, so say it went through
+      toast("Report sent. A moderator will review it");
       form.reset();
       onOpenChange(false);
     } catch (err: unknown) {
       const message =
         (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "Failed to submit report.";
+          ?.message ?? "Couldn't send the report. Try again";
       toast.error(message);
     }
   }
@@ -139,183 +140,91 @@ export function ReportModal({
         else onOpenChange(true);
       }}
     >
-      <DialogContent
-        className="
-          sm:max-w-md
-          bg-surface-container-lowest
-          border-0 shadow-ambient
-          rounded-2xl p-0 overflow-hidden
-        "
-      >
-        <DialogHeader className="px-6 pt-6 pb-0">
-          <div className="flex items-center gap-2.5 mb-1">
-            <div className="w-8 h-8 rounded-xl bg-destructive/10 flex items-center justify-center">
-              <Flag className="w-4 h-4 text-destructive" />
-            </div>
-            <DialogTitle className="font-heading text-lg font-bold text-foreground">
-              Report {targetType === "user" ? "user" : "message"}
-            </DialogTitle>
-          </div>
-          {targetLabel && (
-            <p className="text-xs text-muted-foreground mt-1 ml-10">
-              {targetLabel}
-            </p>
-          )}
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Report {targetType === "user" ? "person" : "message"}</DialogTitle>
+          {targetLabel && <DialogDescription>{targetLabel}</DialogDescription>}
         </DialogHeader>
 
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)}>
-            {/* ── Reason selector ── */}
-            <div className="px-6 pt-5 pb-2">
-              <Label className="text-sm font-medium text-foreground mb-3 block">
-                What&apos;s the issue?
-              </Label>
-              <FormField
-                control={form.control}
-                name="reason"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormControl>
-                      <div className="space-y-1.5">
-                        {REASON_OPTIONS.map((option) => {
-                          const isSelected = field.value === option.value;
-                          return (
-                            <button
-                              key={option.value}
-                              type="button"
-                              onClick={() => field.onChange(option.value)}
-                              className={`
-                                w-full flex items-start gap-3 px-3 py-2.5
-                                rounded-xl text-left transition-smooth
-                                ${
-                                  isSelected
-                                    ? "bg-surface-container-high"
-                                    : "hover:bg-surface-container-low"
-                                }
-                              `}
+          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+            <FormField
+              control={form.control}
+              name="reason"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel className="mb-2">What&apos;s wrong?</FormLabel>
+                  <FormControl>
+                    <div role="radiogroup" className="-mx-2 space-y-0.5">
+                      {REASON_OPTIONS.map((option) => {
+                        const isSelected = field.value === option.value;
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            role="radio"
+                            aria-checked={isSelected}
+                            onClick={() => field.onChange(option.value)}
+                            className="flex w-full items-start gap-3 rounded-lg px-2 py-2 text-left transition-colors outline-none hover:bg-raised focus-visible:ring-2 focus-visible:ring-ring aria-checked:bg-raised"
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                                isSelected ? "border-primary" : "border-input"
+                              }`}
                             >
-                              {/* Radio indicator */}
-                              <div
-                                className={`
-                                  mt-0.5 w-4 h-4 rounded-full border-2 shrink-0
-                                  flex items-center justify-center transition-smooth
-                                  ${
-                                    isSelected
-                                      ? "border-brand-primary"
-                                      : "border-muted-foreground/40"
-                                  }
-                                `}
-                              >
-                                {isSelected && (
-                                  <div className="w-2 h-2 rounded-full bg-brand-primary" />
-                                )}
-                              </div>
-                              <div className="flex-1 min-w-0">
-                                <p className="text-sm font-medium text-foreground">
-                                  {option.label}
-                                </p>
-                                <p className="text-xs text-muted-foreground mt-0.5">
-                                  {option.description}
-                                </p>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </FormControl>
-                    <FormMessage className="text-xs text-destructive mt-1.5 px-1" />
-                  </FormItem>
-                )}
-              />
-            </div>
-
-            {/* ── Optional description ── */}
-            <div className="px-6 pt-2 pb-4">
-              <FormField
-                control={form.control}
-                name="description"
-                render={({ field }) => (
-                  <FormItem className="space-y-1.5">
-                    <Label className="text-sm font-medium text-foreground">
-                      Additional details{" "}
-                      <span className="text-muted-foreground font-normal">
-                        (optional)
-                      </span>
-                    </Label>
-                    <FormControl>
-                      <Textarea
-                        placeholder="Describe the issue in more detail…"
-                        rows={3}
-                        className="
-                          resize-none
-                          bg-surface-container
-                          border-0 rounded-xl
-                          text-sm text-foreground
-                          placeholder:text-muted-foreground
-                          focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0
-                          transition-smooth
-                        "
-                        {...field}
-                      />
-                    </FormControl>
-                    <div className="flex justify-between items-center">
-                      <FormMessage className="text-xs text-destructive" />
-                      <span
-                        className={`
-                          text-[10px] ml-auto
-                          ${
-                            description.length > 450
-                              ? "text-destructive"
-                              : "text-muted-foreground"
-                          }
-                        `}
-                      >
-                        {description.length}/500
-                      </span>
+                              {isSelected && <span className="size-2 rounded-full bg-primary" />}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-sm text-foreground">{option.label}</span>
+                              <span className="block text-xs text-muted-foreground">
+                                {option.description}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
-                  </FormItem>
-                )}
-              />
-            </div>
+                  </FormControl>
+                  <FormMessage className="text-xs text-destructive" />
+                </FormItem>
+              )}
+            />
 
-            {/* ── Footer ── */}
-            <div className="px-6 pb-6 flex gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={handleClose}
-                className="
-                  flex-1 h-10 rounded-full
-                  text-sm text-muted-foreground
-                  hover:bg-surface-container-low
-                  transition-smooth
-                "
-              >
+            <FormField
+              control={form.control}
+              name="description"
+              render={({ field }) => (
+                <FormItem className="space-y-1.5">
+                  <FormLabel>
+                    Details <span className="font-normal text-muted-foreground">(optional)</span>
+                  </FormLabel>
+                  <FormControl>
+                    <Textarea rows={3} className="resize-none" {...field} />
+                  </FormControl>
+                  <div className="flex items-center justify-between">
+                    <FormMessage className="text-xs text-destructive" />
+                    <span
+                      className={`ml-auto text-xs tabular-nums ${
+                        description.length > 450 ? "text-destructive" : "text-muted-foreground"
+                      }`}
+                    >
+                      {description.length}/500
+                    </span>
+                  </div>
+                </FormItem>
+              )}
+            />
+
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={handleClose}>
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                disabled={isSubmitting || !selectedReason}
-                className="
-                  flex-1 h-10 rounded-full
-                  bg-destructive hover:bg-destructive/90
-                  text-white text-sm font-medium
-                  transition-smooth disabled:opacity-50
-                "
-              >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
-                    Submitting…
-                  </>
-                ) : (
-                  <>
-                    <Flag className="w-3.5 h-3.5 mr-1.5" />
-                    Submit report
-                  </>
-                )}
+              <Button type="submit" variant="destructive" disabled={isSubmitting || !selectedReason}>
+                {isSubmitting && <Loader2 className="animate-spin" />}
+                {isSubmitting ? "Sending…" : "Send report"}
               </Button>
-            </div>
+            </DialogFooter>
           </form>
         </Form>
       </DialogContent>

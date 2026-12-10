@@ -69,7 +69,7 @@ export function SecuritySection({
       await api.delete(`/auth/sessions/${session._id}`);
       void queryClient.invalidateQueries({ queryKey: sessionsKey });
     } catch (error) {
-      toast.error(apiErrorMessage(error, "Couldn't sign that device out."));
+      toast.error(apiErrorMessage(error, "Couldn't sign that device out. Try again"));
     } finally {
       setBusy(null);
     }
@@ -108,10 +108,10 @@ export function SecuritySection({
             )}
           </div>
           {isLoading ? (
-            <Skeleton className="mt-3 h-12 w-full rounded-lg bg-surface-container" />
+            <Skeleton className="mt-3 h-12 w-full rounded-lg" />
           ) : (
             <ul
-              className="mt-2 divide-y divide-surface-container"
+              className="mt-2 divide-y divide-border"
               aria-label="Signed-in devices"
             >
               {sessions?.map((session) => {
@@ -122,12 +122,12 @@ export function SecuritySection({
                     key={session._id}
                     className="flex items-center gap-3 py-2.5"
                   >
-                    <Icon className="w-4 h-4 shrink-0 text-muted-foreground" />
+                    <Icon className="size-4 shrink-0 stroke-[1.5] text-muted-foreground" />
                     <div className="flex-1 min-w-0">
                       <p className="text-sm text-foreground truncate">
                         {describeDevice(session.userAgent, session.platform)}
                         {session.current && (
-                          <span className="ml-2 text-xs text-brand-primary">
+                          <span className="ml-2 text-xs text-muted-foreground">
                             This device
                           </span>
                         )}

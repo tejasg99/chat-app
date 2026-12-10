@@ -4,24 +4,29 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useDebounce } from "use-debounce";
 import { toast } from "sonner";
-import { Search, Loader2, X, Users } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import api from "@/lib/axios";
 import { ApiResponse, IChat, ISearchUser } from "@/types";
 import { chatCache } from "@/lib/chatCache";
 import { useAuthStore } from "@/stores/authStore";
-import { UserAvatar } from "@/components/user/UserAvatar";
 
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { PeopleSearch, PersonRow, ResultsNote, SelectedPeople } from "./parts";
+
+// The server wants at least two people besides you
+const MIN_OTHERS = 2;
 
 interface NewGroupChatModalProps {
   open: boolean;
@@ -70,20 +75,9 @@ export function NewGroupChatModal({
     );
   }
 
-  function removeSelected(userId: string) {
-    setSelectedUsers((prev) => prev.filter((u) => u._id !== userId));
-  }
-
   // ── Create group ──────────────────────────────────────────────────────────
   async function handleCreate() {
-    if (!groupName.trim()) {
-      toast.error("Please enter a group name.");
-      return;
-    }
-    if (selectedUsers.length < 1) {
-      toast.error("Add at least one member.");
-      return;
-    }
+    if (groupName.trim().length < 2 || selectedUsers.length < MIN_OTHERS) return;
 
     setCreating(true);
     try {
@@ -97,14 +91,13 @@ export function NewGroupChatModal({
       // The server already subscribed our sockets to the new chat's room
       chatCache(queryClient).upsertChat(chat);
 
-      toast.success(`Group "${chat.name}" created!`);
       onOpenChange(false);
       resetForm();
       router.push(`/chats/${chat._id}`);
     } catch (err: unknown) {
       const message =
         (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "Failed to create group.";
+          ?.message ?? "Couldn't create the group. Try again";
       toast.error(message);
     } finally {
       setCreating(false);
@@ -122,200 +115,60 @@ export function NewGroupChatModal({
     onOpenChange(val);
   }
 
+  const ready = groupName.trim().length >= 2 && selectedUsers.length >= MIN_OTHERS;
+  const needed = MIN_OTHERS - selectedUsers.length;
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent
-        className="
-          sm:max-w-md
-          bg-surface-container-lowest
-          border-0 shadow-ambient
-          rounded-2xl p-0 overflow-hidden
-        "
-      >
-        <DialogHeader className="px-6 pt-6 pb-0">
-          <DialogTitle className="font-heading text-lg font-bold text-foreground">
-            New group chat
-          </DialogTitle>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>New group</DialogTitle>
+          <DialogDescription>Up to 50 people, including you</DialogDescription>
         </DialogHeader>
 
-        <div className="px-6 pt-4 space-y-4">
-          {/* Group name */}
-          <div className="space-y-1.5">
-            <Label className="text-sm font-medium text-foreground">
-              Group name
-            </Label>
-            <Input
-              value={groupName}
-              onChange={(e) => setGroupName(e.target.value)}
-              placeholder="e.g. Project Team"
-              className="
-                h-11 px-4
-                bg-surface-container
-                border-0 rounded-xl
-                text-sm text-foreground
-                placeholder:text-muted-foreground
-                focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0
-                transition-smooth
-              "
-            />
-          </div>
-
-          {/* Selected members chips */}
-          {selectedUsers.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {selectedUsers.map((u) => (
-                <div
-                  key={u._id}
-                  className="
-                    flex items-center gap-1.5 pl-2 pr-1.5 py-1
-                    bg-surface-container rounded-full
-                  "
-                >
-                  <span className="text-xs font-medium text-foreground">
-                    {u.name}
-                  </span>
-                  <button
-                    onClick={() => removeSelected(u._id)}
-                    className="
-                      w-4 h-4 rounded-full
-                      bg-surface-container-high
-                      flex items-center justify-center
-                      hover:bg-surface-container-highest
-                      transition-smooth
-                    "
-                    aria-label={`Remove ${u.name}`}
-                  >
-                    <X className="w-2.5 h-2.5 text-muted-foreground" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* User search */}
-          <div className="space-y-1.5">
-            <Label className="text-sm font-medium text-foreground">
-              Add members
-            </Label>
-            <div className="relative">
-              {isFetching ? (
-                <Loader2
-                  className="
-                  absolute left-3 top-1/2 -translate-y-1/2
-                  w-4 h-4 text-muted-foreground animate-spin
-                "
-                />
-              ) : (
-                <Search
-                  className="
-                  absolute left-3 top-1/2 -translate-y-1/2
-                  w-4 h-4 text-muted-foreground pointer-events-none
-                "
-                />
-              )}
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search by name…"
-                className="
-                  h-11 pl-10 pr-4
-                  bg-surface-container
-                  border-0 rounded-xl
-                  text-sm text-foreground
-                  placeholder:text-muted-foreground
-                  focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0
-                  transition-smooth
-                "
-              />
-            </div>
-          </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="group-name">Name</Label>
+          <Input
+            id="group-name"
+            value={groupName}
+            maxLength={100}
+            onChange={(e) => setGroupName(e.target.value)}
+            placeholder="Saturday hike"
+          />
         </div>
 
-        {/* Results */}
-        <div className="max-h-52 overflow-y-auto px-3 mt-2">
-          {debouncedSearch.trim() &&
-          filteredUsers.length === 0 &&
-          !isFetching ? (
-            <div className="py-8 text-center">
-              <p className="text-sm text-muted-foreground">No users found</p>
-            </div>
+        <div className="space-y-2">
+          <Label>People</Label>
+          <SelectedPeople people={selectedUsers} onRemove={toggleUser} />
+          <PeopleSearch value={search} onChange={setSearch} loading={isFetching} />
+        </div>
+
+        <div className="-mx-2 max-h-52 overflow-y-auto">
+          {debouncedSearch.trim() && filteredUsers.length === 0 && !isFetching ? (
+            <ResultsNote>No one matches &ldquo;{debouncedSearch.trim()}&rdquo;</ResultsNote>
           ) : (
-            <div className="space-y-0.5">
-              {filteredUsers.map((u) => (
-                <button
-                  key={u._id}
-                  onClick={() => toggleUser(u)}
-                  className="
-                    w-full flex items-center gap-3 px-3 py-2.5
-                    rounded-xl
-                    hover:bg-surface-container-low
-                    transition-smooth text-left
-                  "
-                >
-                  <UserAvatar name={u.name} avatar={u.avatar} size="sm" />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-foreground truncate">
-                      {u.name}
-                    </p>
-                    {u.email && (
-                      <p className="text-xs text-muted-foreground truncate">
-                        {u.email}
-                      </p>
-                    )}
-                  </div>
-                </button>
-              ))}
-            </div>
+            filteredUsers.map((u) => (
+              <PersonRow key={u._id} user={u} onClick={() => toggleUser(u)} />
+            ))
           )}
         </div>
 
-        {/* Footer */}
-        <div className="px-6 py-4 flex items-center justify-between gap-3">
-          <span className="text-xs text-muted-foreground">
-            {selectedUsers.length > 0
-              ? `${selectedUsers.length} member${selectedUsers.length > 1 ? "s" : ""} selected`
-              : "No members selected"}
+        <DialogFooter className="items-center sm:justify-between">
+          <span className="text-xs text-muted-foreground" aria-live="polite">
+            {needed > 0
+              ? `Add ${needed} more ${needed === 1 ? "person" : "people"}`
+              : `${selectedUsers.length} people`}
           </span>
           <div className="flex gap-2">
-            <Button
-              variant="ghost"
-              onClick={() => handleOpenChange(false)}
-              className="
-                h-9 px-4 rounded-full
-                text-sm text-muted-foreground
-                hover:bg-surface-container-low
-                transition-smooth
-              "
-            >
+            <Button variant="ghost" onClick={() => handleOpenChange(false)}>
               Cancel
             </Button>
-            <Button
-              onClick={handleCreate}
-              disabled={
-                creating || !groupName.trim() || selectedUsers.length < 1
-              }
-              className="
-                h-9 px-5 rounded-full
-                bg-brand-primary hover:bg-brand-secondary-container
-                text-on-primary text-sm font-medium
-                transition-smooth
-                disabled:opacity-50
-              "
-            >
-              {creating ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
-                  Creating…
-                </>
-              ) : (
-                <>
-                  <Users className="w-3.5 h-3.5 mr-1.5" />
-                  Create group
-                </>
-              )}
+            <Button onClick={() => void handleCreate()} disabled={creating || !ready}>
+              {creating && <Loader2 className="animate-spin" />}
+              {creating ? "Creating…" : "Create group"}
             </Button>
           </div>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

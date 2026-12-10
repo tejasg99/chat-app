@@ -3,7 +3,8 @@
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Loader2, MessageCircle } from "lucide-react";
+import { Loader2 } from "lucide-react";
+import { Wordmark } from "@/components/brand/Wordmark";
 
 import { refreshSession } from "@/lib/auth";
 import { useAuthStore } from "@/stores/authStore";
@@ -28,11 +29,10 @@ export default function AuthSuccessPage() {
       try {
         await refreshSession();
         const user = useAuthStore.getState().user;
-        if (!user) throw new Error("Failed to fetch user profile.");
-        toast.success(`Welcome, ${user.name}!`);
+        if (!user) throw new Error("No profile after sign-in");
         router.replace("/chats");
       } catch {
-        toast.error("Google sign-in failed. Please try again.");
+        toast.error("Google sign-in didn't finish. Try again");
         router.replace("/login");
       }
     }
@@ -41,17 +41,12 @@ export default function AuthSuccessPage() {
   }, [router]);
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-background gap-4">
-      {/* Brand mark */}
-      <div className="w-12 h-12 rounded-xl bg-brand-primary flex items-center justify-center mb-2">
-        <MessageCircle className="w-6 h-6 text-on-primary" />
-      </div>
-
-      {/* Loading state */}
-      <div className="flex items-center gap-3 text-muted-foreground">
-        <Loader2 className="w-5 h-5 animate-spin text-brand-primary" />
-        <span className="text-sm font-medium">Completing sign-in…</span>
-      </div>
+    <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-background">
+      <Wordmark />
+      <p role="status" className="flex items-center gap-2 text-sm text-subtle">
+        <Loader2 aria-hidden="true" className="size-4 animate-spin text-muted-foreground" />
+        Signing you in…
+      </p>
     </div>
   );
 }

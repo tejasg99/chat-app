@@ -75,7 +75,7 @@ export function ImageUploadButton({
           <AvatarImage src={previewUrl} alt={name ?? "Profile"} />
           <AvatarFallback
             className={cn(
-              "bg-surface-container-high text-on-surface-variant font-medium",
+              "bg-raised-strong font-medium text-subtle",
               textSizeClasses[size],
             )}
           >
@@ -88,14 +88,14 @@ export function ImageUploadButton({
           className={cn(
             "absolute inset-0 rounded-full",
             "flex items-center justify-center",
-            "bg-black/40 transition-smooth",
-            isUploading ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+            "bg-black/40 transition-opacity",
+            isUploading ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100",
           )}
         >
           {isUploading ? (
-            <Loader2 className="w-5 h-5 text-white animate-spin" />
+            <Loader2 className="size-5 animate-spin text-white" />
           ) : (
-            <Camera className="w-5 h-5 text-white" />
+            <Camera className="size-5 stroke-[1.5] text-white" />
           )}
         </div>
       </button>

@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import api from "@/lib/axios";
 import { apiErrorMessage } from "@/lib/errors";
 import { cn } from "@/lib/utils";
+import { buttonVariants } from "@/components/ui/button";
 import type { ApiResponse, IAdminReport, ReportStatus } from "@/types";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -31,7 +32,7 @@ const REASONS: Record<IAdminReport["reason"], string> = {
 const reportsKey = (filter: Filter) => ["admin", "reports", filter] as const;
 
 const button =
-  "h-8 rounded-lg px-3 text-sm disabled:opacity-50 hover:bg-surface-container-low text-foreground";
+  buttonVariants({ variant: "ghost", size: "sm" });
 
 /** Review reports, close them, and ban the people they're about. */
 export function ReportsAdmin() {
@@ -75,7 +76,7 @@ export function ReportsAdmin() {
     act(
       report._id,
       () => api.patch(`/reports/${report._id}`, { status }),
-      "Couldn't update the report.",
+      "Couldn't update the report. Try again",
     );
 
   const setBan = (report: IAdminReport, banned: boolean) => {
@@ -98,7 +99,7 @@ export function ReportsAdmin() {
           await api.patch(`/reports/${report._id}`, { status: "resolved" });
         }
       },
-      banned ? "Couldn't ban this user." : "Couldn't unban this user.",
+      banned ? "Couldn't ban this user. Try again" : "Couldn't unban this user. Try again",
     );
   };
 
@@ -116,9 +117,9 @@ export function ReportsAdmin() {
             aria-selected={filter === f.value}
             onClick={() => setFilter(f.value)}
             className={cn(
-              "h-8 rounded-lg px-3 text-sm",
+              "h-8 rounded-lg px-3 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
               filter === f.value
-                ? "bg-surface-container-lowest text-foreground font-medium"
+                ? "bg-raised text-foreground"
                 : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -132,12 +133,12 @@ export function ReportsAdmin() {
           {[0, 1, 2].map((i) => (
             <Skeleton
               key={i}
-              className="h-28 w-full rounded-2xl bg-surface-container"
+              className="h-28 w-full rounded-2xl"
             />
           ))}
         </div>
       ) : isError ? (
-        <p className="text-sm text-destructive">Couldn&apos;t load reports.</p>
+        <p className="text-sm text-destructive">Couldn&apos;t load reports. Reload to try again</p>
       ) : data && data.reports.length > 0 ? (
         <ul className="space-y-3">
           {data.reports.map((report) => {
@@ -146,7 +147,7 @@ export function ReportsAdmin() {
             return (
               <li
                 key={report._id}
-                className="rounded-2xl bg-surface-container-lowest p-5"
+                className="rounded-2xl border border-border bg-card p-5"
               >
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <p className="text-sm font-semibold text-foreground">
@@ -192,7 +193,7 @@ export function ReportsAdmin() {
                       <dt className="text-muted-foreground">Message</dt>
                       <dd className="text-foreground whitespace-pre-wrap break-words">
                         {report.message.isDeleted ? (
-                          <span className="italic text-muted-foreground">
+                          <span className="text-muted-foreground">
                             Deleted by the sender
                           </span>
                         ) : report.message.type === "image" ? (

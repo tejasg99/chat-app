@@ -226,9 +226,10 @@ export function MessageList({
       <div
         ref={listRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto px-4 py-4"
-        aria-label="Messages"
+        className="flex-1 overflow-y-auto px-4 pt-4 pb-2"
       >
+        {/* role=log: screen readers announce new messages as they arrive */}
+        <div role="log" aria-label="Messages" className="mx-auto max-w-3xl">
         {/* Infinite scroll sentinel — sits at top */}
         {hasMore && (
           <InfiniteScrollTrigger
@@ -241,13 +242,14 @@ export function MessageList({
         {/* Older messages spinner */}
         {isFetchingOlder && (
           <div className="flex justify-center py-3">
-            <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
+            <Loader2 className="size-4 animate-spin text-muted-foreground" />
           </div>
         )}
 
         {/* Messages */}
         {items.map((message, index) => {
           const previous = index > 0 ? items[index - 1] : undefined;
+          const next = items[index + 1];
           const outgoingEntry = outgoingById.get(message._id);
           const isOwn = message.sender._id === currentUser?._id;
           const startsDay = isNewDay(message.createdAt, previous?.createdAt);
@@ -255,16 +257,22 @@ export function MessageList({
           return (
             <Fragment key={message.clientId ?? message._id}>
               {startsDay && (
-                <div className="flex justify-center pt-4 pb-1" role="separator">
-                  <span className="text-xs font-medium text-muted-foreground bg-surface-container-low px-3 py-1 rounded-full">
-                    {dayLabel(new Date(message.createdAt))}
-                  </span>
+                <div
+                  className="flex items-center gap-3 pt-6 pb-2 text-xs text-muted-foreground"
+                  role="separator"
+                  aria-label={dayLabel(new Date(message.createdAt))}
+                >
+                  <span className="h-px flex-1 bg-border" />
+                  {dayLabel(new Date(message.createdAt))}
+                  <span className="h-px flex-1 bg-border" />
                 </div>
               )}
               <MessageBubble
                 message={message}
                 chatId={chatId}
                 isGrouped={shouldGroup(message, previous)}
+                groupedWithNext={!!next && shouldGroup(next, message)}
+                showSender={chat.type === "group"}
                 onReply={onReply}
                 onReact={onReact}
                 onEdit={onEdit}
@@ -280,6 +288,7 @@ export function MessageList({
           );
         })}
 
+        </div>
         {/* Invisible bottom anchor */}
         <div ref={bottomRef} className="h-1" />
       </div>
@@ -288,17 +297,17 @@ export function MessageList({
         <button
           type="button"
           onClick={jumpToLatest}
-          className="absolute bottom-3 right-4 flex items-center gap-1.5 h-9 rounded-full bg-surface-container-lowest px-3 text-sm text-foreground shadow-ambient hover:bg-surface-container-low transition-smooth"
+          className="absolute right-4 bottom-3 flex h-9 animate-rise items-center gap-2 rounded-full border border-border bg-popover px-3 text-sm text-foreground shadow-float transition-colors outline-none hover:bg-raised focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-11"
           aria-label={
             newCount > 0 ? `Jump to latest, ${newCount} new` : "Jump to latest"
           }
         >
           {newCount > 0 && (
-            <span className="min-w-5 h-5 px-1.5 rounded-full bg-brand-primary text-on-primary text-xs font-semibold flex items-center justify-center">
+            <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-medium text-primary-foreground tabular-nums">
               {newCount > 99 ? "99+" : newCount}
             </span>
           )}
-          <ArrowDown className="w-4 h-4" />
+          <ArrowDown className="size-4 stroke-[1.5]" />
         </button>
       )}
     </div>

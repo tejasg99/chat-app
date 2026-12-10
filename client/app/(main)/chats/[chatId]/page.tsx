@@ -25,7 +25,7 @@ export default function ChatPage() {
   }, [chatId, setActiveChatId]);
 
   useEffect(() => {
-    if (error) toast.error("Could not load this chat.");
+    if (error) toast.error("Couldn't load this chat. Try again");
   }, [error]);
 
   // The list loaded and this chat isn't in it: not yours, or gone

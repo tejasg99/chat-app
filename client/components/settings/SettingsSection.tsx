@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { buttonVariants } from "@/components/ui/button";
 
 interface SettingsSectionProps {
   id: string;
@@ -20,14 +21,14 @@ export function SettingsSection({
     <section
       aria-labelledby={`${id}-title`}
       className={cn(
-        "rounded-2xl bg-surface-container-lowest p-5 sm:p-6",
-        tone === "danger" && "ring-1 ring-destructive/30",
+        "rounded-2xl border bg-card p-5 sm:p-6",
+        tone === "danger" ? "border-destructive/30" : "border-border",
       )}
     >
       <h2
         id={`${id}-title`}
         className={cn(
-          "font-heading text-base font-semibold",
+          "text-base font-semibold",
           tone === "danger" ? "text-destructive" : "text-foreground",
         )}
       >
@@ -41,11 +42,9 @@ export function SettingsSection({
   );
 }
 
-export const fieldClass =
-  "h-10 px-3 bg-surface-container-highest border-0 rounded-lg text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0";
+/** Inputs use the Input defaults; kept so call sites stay simple */
+export const fieldClass = "";
 
-export const primaryButtonClass =
-  "h-9 rounded-lg px-4 bg-brand-primary hover:bg-brand-secondary-container text-on-primary text-sm font-medium disabled:opacity-50";
+export const primaryButtonClass = buttonVariants({ variant: "default", size: "sm" });
 
-export const quietButtonClass =
-  "h-9 rounded-lg px-3 text-sm text-foreground hover:bg-surface-container-low disabled:opacity-50";
+export const quietButtonClass = buttonVariants({ variant: "ghost", size: "sm" });

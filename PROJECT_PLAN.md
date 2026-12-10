@@ -222,7 +222,7 @@ Section 4 has the full audit from the unslop skill. It rated the UI **heavy slop
 5. **Type:** keep Inter for the interface and Manrope for display (it's part of the existing brand). Weights 400–600 only (the base CSS forces 700 on every heading today). 12px minimum. Sentence case instead of uppercase tracked labels. No italic.
 6. **Layout:** persistent three panes (list · conversation · details) that collapse responsively. One details panel replaces both the members `Sheet` and the hand-built profile overlay. Auth pages become a split layout with a product preview built in code (moment 2 in 4.1).
 7. **Details:** radius by size (controls 8–10, cards 12–16, panels 16–20, bubbles 16 with an 8 inner radius on grouped corners), not pills everywhere. Shadcn/cva variants (`menuItem`, `iconButton`, `bubble`) replace the repeated `className` blocks. Visible focus rings. `aria-pressed` on reaction chips. Read state shown with the signature mark (4.1).
-8. **Visuals:** no generated images in the app. The moments are the conversation itself and the coded preview on the auth page. Remove the blurred blobs. Keep the doodle background, retinted to the new ramp at low contrast, in the conversation pane only.
+8. **Visuals:** no generated images in the app. The moments are the conversation itself and the coded preview on the auth page. Remove the blurred blobs. Redesign the doodle background, retinted to the new ramp at low contrast, in the conversation pane only.
 9. **Motion:** replace `.transition-smooth` (`transition: all`) with named transitions on one curve, `cubic-bezier(0.22, 1, 0.36, 1)`, 120–180ms for hover/press and 160–220ms for menus. Typing dots may loop because typing is live. Theme switches with no flash (`next-themes`).
 
 Also in this milestone:
@@ -231,6 +231,16 @@ Also in this milestone:
 - Check against the unslop checklist at the end, including the template check: swap the name for another messenger's and see whether the screen still fits.
 
 **Tests:** Playwright visual snapshots of key screens in both themes at three viewports. axe-core checks in E2E. A contrast unit test over the token pairs.
+
+**Built (2026-12-10), with these choices:**
+- Step 0 used a local docker Mongo + Redis. `npm run seed:demo` (server) creates four `@demo.local` users, a group and two DMs with replies and reactions. It's for local use only.
+- Tokens live in `client/app/globals.css`, and `client/DESIGN.md` explains them. Light uses accent `#c2410c`; dark uses `#f97316` with dark text on it. `accent-ink` is a separate token for orange used as text. Dark `destructive` became `#ec5d61` to reach 4.5:1 on cards. `test/tokens.test.ts` checks 48 contrast pairs.
+- Theme handling moved to `next-themes` (system default, no transition on switch). `ThemeInitializer` and the two doodle SVGs were removed. One `doodle.svg` is applied as a mask and tinted by a token.
+- Layout: the details panel is inline at 1280px and wider (pinned state is persisted in `uiStore`) and a sheet below that. It replaces the members sheet and the profile overlay.
+- Bubbles group by sender. Inner corners drop to 8, and the time, read mark and seen-by show only on the last bubble of a run. Message actions are available through a hover/focus toolbar, a context menu (right-click, Shift+F10, long-press) and keyboard focus on the bubble.
+- The new group modal requires 2 other people, which matches the server's minimum (the old modal allowed 1 and the server rejected it).
+- Success toasts were removed, except where the result isn't visible on screen.
+- Still open: Playwright visual snapshots and axe checks. `@axe-core/playwright` isn't installed yet, and the snapshots need a seeded stack in CI, so both move to M7 alongside the E2E gate.
 
 ### Milestone 7: Testing completion and CI gates (M)
 See section 5. Fill in coverage gaps, add the E2E suite to CI, and make the checks required for merge.

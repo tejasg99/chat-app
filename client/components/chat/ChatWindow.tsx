@@ -13,6 +13,7 @@ import { ChatHeader } from "./ChatHeader";
 import { MessageList } from "./MessageList";
 import { MessageInput, queueImage } from "./MessageInput";
 import { TypingIndicator } from "./TypingIndicator";
+import { DetailsPanel } from "./DetailsPanel";
 import type { BlockState } from "./BlockedComposer";
 
 interface ChatWindowProps {
@@ -22,7 +23,7 @@ interface ChatWindowProps {
 const NO_TYPING: TypingUser[] = [];
 
 function getChatDisplayName(chat: IChat, currentUserId: string): string {
-  if (chat.type === "group") return chat.name ?? "Group Chat";
+  if (chat.type === "group") return chat.name ?? "Group";
   const other = chat.members.find((m) => m._id !== currentUserId);
   return other?.name ?? "Unknown";
 }
@@ -106,50 +107,54 @@ export function ChatWindow({ chat }: ChatWindowProps) {
   }
 
   return (
-    <div className="flex flex-col h-full w-full min-w-0">
-      <ChatHeader chat={chat} />
-      <div
-        className="relative flex flex-col bg-chat-doodle overflow-hidden h-full"
-        onDragOver={(e) => {
-          if (!hasFiles(e) || blocked) return;
-          e.preventDefault();
-          if (!dragging) setDragging(true);
-        }}
-        onDragLeave={(e) => {
-          // Only when leaving the drop area, not moving between its children
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null))
-            setDragging(false);
-        }}
-        onDrop={handleDrop}
-      >
-        <MessageList
-          chat={chat}
-          chatName={chatName}
-          onReply={startReply}
-          onReact={handleReact}
-          onEdit={startEdit}
-        />
+    <div className="flex h-full w-full min-w-0">
+      <section className="flex h-full min-w-0 flex-1 flex-col" aria-label={chatName}>
+        <ChatHeader chat={chat} />
+        <div
+          className="bg-doodle relative flex h-full min-h-0 flex-col overflow-hidden bg-background"
+          onDragOver={(e) => {
+            if (!hasFiles(e) || blocked) return;
+            e.preventDefault();
+            if (!dragging) setDragging(true);
+          }}
+          onDragLeave={(e) => {
+            // Only when leaving the drop area, not moving between its children
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+              setDragging(false);
+          }}
+          onDrop={handleDrop}
+        >
+          <MessageList
+            chat={chat}
+            chatName={chatName}
+            onReply={startReply}
+            onReact={handleReact}
+            onEdit={startEdit}
+          />
 
-        <TypingIndicator names={typing.map((t) => t.name)} />
+          <TypingIndicator names={typing.map((t) => t.name)} />
 
-        <MessageInput
-          // One input per chat: its text is that chat's draft
-          key={chat._id}
-          chatId={chat._id}
-          replyTo={replyTo}
-          onClearReply={() => setReplyTo(null)}
-          editing={editing}
-          onCancelEdit={() => setEditing(null)}
-          blocked={blocked}
-        />
+          <MessageInput
+            // One input per chat: its text is that chat's draft
+            key={chat._id}
+            chatId={chat._id}
+            replyTo={replyTo}
+            onClearReply={() => setReplyTo(null)}
+            editing={editing}
+            onCancelEdit={() => setEditing(null)}
+            blocked={blocked}
+          />
 
-        {dragging && (
-          <div className="pointer-events-none absolute inset-3 rounded-2xl border-2 border-dashed border-brand-primary bg-surface-container-lowest/80 flex flex-col items-center justify-center gap-2 text-sm font-medium text-foreground">
-            <ImageIcon className="w-6 h-6 text-brand-primary" />
-            Drop to send
-          </div>
-        )}
-      </div>
+          {dragging && (
+            <div className="pointer-events-none absolute inset-3 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-primary bg-background/90 text-sm font-medium text-foreground">
+              <ImageIcon aria-hidden="true" className="size-6 stroke-[1.5] text-accent-ink" />
+              Drop to send
+            </div>
+          )}
+        </div>
+      </section>
+
+      <DetailsPanel chat={chat} />
     </div>
   );
 }

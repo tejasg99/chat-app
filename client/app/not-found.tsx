@@ -1,37 +1,19 @@
 import Link from "next/link";
-import { MessageCircle, ArrowLeft } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Wordmark } from "@/components/brand/Wordmark";
 
 export default function NotFound() {
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-background px-6 text-center">
-      {/* Brand mark */}
-      <div className="w-14 h-14 rounded-2xl bg-brand-primary flex items-center justify-center mb-8">
-        <MessageCircle className="w-7 h-7 text-on-primary" />
+    <div className="bg-doodle flex min-h-screen flex-col items-center justify-center gap-6 bg-background px-6 text-center">
+      <Wordmark />
+      <div>
+        <h1 className="font-heading text-2xl font-semibold text-foreground">There&apos;s nothing at this address</h1>
+        <p className="mt-2 text-sm text-subtle">The link may be old, or the chat may have been deleted.</p>
       </div>
-
-      {/* Display number */}
-      <h1 className="font-heading text-8xl font-extrabold text-foreground mb-2 leading-none">
-        404
-      </h1>
-      <p className="font-heading text-xl font-bold text-foreground mb-3">
-        Page not found
-      </p>
-      <p className="text-sm text-muted-foreground leading-relaxed max-w-xs mb-8">
-        The page you&apos;re looking for doesn&apos;t exist or has been moved.
-      </p>
-
-      <Button
-        asChild
-        className="
-          h-10 px-6 rounded-full
-          bg-brand-primary hover:bg-brand-secondary-container
-          text-on-primary text-sm font-medium
-          transition-smooth
-        "
-      >
+      <Button variant="secondary" asChild>
         <Link href="/chats">
-          <ArrowLeft className="w-4 h-4 mr-1.5" />
+          <ArrowLeft />
           Back to chats
         </Link>
       </Button>

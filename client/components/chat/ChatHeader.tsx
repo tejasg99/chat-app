@@ -1,17 +1,17 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import {
   ArrowLeft,
-  Users,
-  UserPlus,
-  MoreVertical,
   Info,
-  UserX,
+  MoreHorizontal,
+  PanelRight,
   UserCheck,
+  UserPlus,
+  UserX,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { format } from "date-fns";
+import { format, isToday } from "date-fns";
 import { toast } from "sonner";
 
 import { ApiResponse, IChat, IPublicUser } from "@/types";
@@ -21,9 +21,12 @@ import api from "@/lib/axios";
 import { apiErrorMessage } from "@/lib/errors";
 import { UserAvatar } from "@/components/user/UserAvatar";
 import { AddMembersModal } from "@/components/modals/AddMembersModal";
-import { ProfilePanel } from "@/components/user/ProfilePanel";
-import { GroupDetails } from "./GroupDetails";
-
+import { Button } from "@/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,12 +34,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { useDetailsPanel } from "./DetailsPanel";
 
 interface ChatHeaderProps {
   chat: IChat;
@@ -47,7 +45,7 @@ function getHeaderInfo(
   currentUserId: string,
 ): { name: string; avatar?: string; otherMember?: IPublicUser } {
   if (chat.type === "group") {
-    return { name: chat.name ?? "Group Chat", avatar: chat.avatar };
+    return { name: chat.name ?? "Group", avatar: chat.avatar };
   }
   const other = chat.members.find((m) => m._id !== currentUserId);
   return {
@@ -57,46 +55,37 @@ function getHeaderInfo(
   };
 }
 
-const menuItem = `
-  gap-2.5 px-3 py-2.5 rounded-lg
-  text-sm text-foreground
-  hover:bg-surface-container-low
-  cursor-pointer
-`;
+function lastSeenText(iso: string): string {
+  const date = new Date(iso);
+  return isToday(date)
+    ? `Last seen at ${format(date, "HH:mm")}`
+    : `Last seen ${format(date, "MMM d, HH:mm")}`;
+}
 
 export function ChatHeader({ chat }: ChatHeaderProps) {
-  const router = useRouter();
   const currentUser = useAuthStore((s) => s.user);
-
+  const details = useDetailsPanel();
   const [showAddMembers, setShowAddMembers] = useState(false);
-  const [showDetails, setShowDetails] = useState(false);
-  const [profileUserId, setProfileUserId] = useState<string | null>(null);
   const [blockBusy, setBlockBusy] = useState(false);
 
-  const { name, avatar, otherMember } = getHeaderInfo(
-    chat,
-    currentUser?._id ?? "",
-  );
-
-  const isOnline = useOnlinePresence(
-    chat.type === "direct" ? otherMember : null,
-  );
-  const lastSeen = useLastSeen(chat.type === "direct" ? otherMember : null);
+  const { name, avatar, otherMember } = getHeaderInfo(chat, currentUser?._id ?? "");
+  const isDirect = chat.type === "direct";
+  const isOnline = useOnlinePresence(isDirect ? otherMember : null);
+  const lastSeen = useLastSeen(isDirect ? otherMember : null);
 
   const isAdmin = currentUser ? chat.admins.includes(currentUser._id) : false;
   const isBlocked =
-    !!otherMember &&
-    (currentUser?.blockedUsers ?? []).includes(otherMember._id);
+    !!otherMember && (currentUser?.blockedUsers ?? []).includes(otherMember._id);
 
-  function openProfile(userId: string) {
-    setShowDetails(false);
-    setProfileUserId(userId);
-  }
-
-  function openInfo() {
-    if (chat.type === "direct" && otherMember) openProfile(otherMember._id);
-    else setShowDetails(true);
-  }
+  const status = !isDirect
+    ? `${chat.members.length} members`
+    : otherMember?.deleted
+      ? "Account deleted"
+      : isOnline
+        ? "Online"
+        : lastSeen
+          ? lastSeenText(lastSeen)
+          : "Offline";
 
   async function toggleBlock() {
     if (!otherMember) return;
@@ -115,11 +104,9 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
         ? await api.delete<ApiResponse<{ blockedUsers: string[] }>>(url)
         : await api.post<ApiResponse<{ blockedUsers: string[] }>>(url);
       if (data.data)
-        useAuthStore
-          .getState()
-          .updateUser({ blockedUsers: data.data.blockedUsers });
+        useAuthStore.getState().updateUser({ blockedUsers: data.data.blockedUsers });
     } catch (error) {
-      toast.error(apiErrorMessage(error, "That didn't work. Try again."));
+      toast.error(apiErrorMessage(error, "That didn't work. Try again"));
     } finally {
       setBlockBusy(false);
     }
@@ -127,171 +114,89 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
 
   return (
     <>
-      <header className="shrink-0 flex items-center gap-3 px-4 py-3 bg-surface-container-low">
-        {/* Back — mobile only */}
-        <button
-          onClick={() => router.push("/chats")}
-          className="md:hidden w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface-container text-muted-foreground hover:text-foreground transition-smooth shrink-0"
-          aria-label="Back"
-        >
-          <ArrowLeft className="w-4 h-4" />
-        </button>
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-sidebar px-2 md:px-4">
+        <Button variant="ghost" size="icon" asChild className="md:hidden">
+          <Link href="/chats" aria-label="Back to chats">
+            <ArrowLeft />
+          </Link>
+        </Button>
 
         <button
-          onClick={openInfo}
-          className="shrink-0 rounded-full transition-smooth hover:opacity-80"
-          aria-label={chat.type === "group" ? "Group info" : "View profile"}
+          type="button"
+          onClick={() => details.setOpen(true)}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-1 pr-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={isDirect ? `View ${name}'s profile` : "View group info"}
         >
           <UserAvatar
             name={name}
             avatar={avatar}
-            isOnline={chat.type === "direct" ? isOnline : false}
-            size="md"
+            isOnline={isDirect && isOnline}
+            size="sm"
           />
+          <span className="min-w-0">
+            <span className="block truncate text-sm font-medium text-foreground">
+              {name}
+            </span>
+            <span className="block truncate text-xs text-muted-foreground">
+              {status}
+            </span>
+          </span>
         </button>
 
-        <div className="flex-1 min-w-0">
-          <button onClick={openInfo} className="text-left w-full">
-            <h2 className="font-heading text-sm font-semibold text-foreground truncate hover:text-brand-primary transition-smooth">
-              {name}
-            </h2>
-          </button>
-          <p className="text-xs text-muted-foreground truncate">
-            {chat.type === "group" ? (
-              <button
-                onClick={() => setShowDetails(true)}
-                className="flex items-center gap-1 hover:text-foreground transition-smooth"
-              >
-                <Users className="w-3 h-3" />
-                {chat.members.length} members
-              </button>
-            ) : otherMember?.deleted ? (
-              "Account deleted"
-            ) : isOnline ? (
-              <span className="text-green-500 font-medium">Online</span>
-            ) : lastSeen ? (
-              `Last seen ${format(new Date(lastSeen), "MMM d, h:mm a")}`
-            ) : (
-              "Offline"
-            )}
-          </p>
-        </div>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => details.setOpen(!details.open)}
+              aria-pressed={details.open}
+              aria-label="Details"
+              className="aria-pressed:bg-raised aria-pressed:text-foreground"
+            >
+              <PanelRight />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">
+            {details.open ? "Hide details" : "Show details"}
+          </TooltipContent>
+        </Tooltip>
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button
-              className="w-8 h-8 rounded-full shrink-0 flex items-center justify-center hover:bg-surface-container text-muted-foreground hover:text-foreground transition-smooth"
-              aria-label="More options"
-            >
-              <MoreVertical className="w-4 h-4" />
-            </button>
+            <Button variant="ghost" size="icon" aria-label="More options">
+              <MoreHorizontal />
+            </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="w-52 bg-surface-container-lowest border-0 shadow-ambient rounded-xl"
-          >
-            {chat.type === "direct" && otherMember && (
-              <>
-                <DropdownMenuItem
-                  onClick={() => openProfile(otherMember._id)}
-                  className={menuItem}
-                >
-                  <Info className="w-4 h-4 text-muted-foreground" />
-                  View profile
-                </DropdownMenuItem>
-                {!otherMember.deleted && (
-                  <>
-                    <DropdownMenuSeparator className="bg-surface-container-high mx-2" />
-                    <DropdownMenuItem
-                      onClick={() => void toggleBlock()}
-                      disabled={blockBusy}
-                      className={`${menuItem} ${isBlocked ? "" : "text-destructive"}`}
-                    >
-                      {isBlocked ? (
-                        <UserCheck className="w-4 h-4" />
-                      ) : (
-                        <UserX className="w-4 h-4" />
-                      )}
-                      {isBlocked
-                        ? `Unblock ${otherMember.name}`
-                        : `Block ${otherMember.name}`}
-                    </DropdownMenuItem>
-                  </>
-                )}
-              </>
+          <DropdownMenuContent align="end" className="w-56">
+            <DropdownMenuItem onClick={() => details.setOpen(true)}>
+              <Info />
+              {isDirect ? "View profile" : "Group info"}
+            </DropdownMenuItem>
+            {!isDirect && isAdmin && (
+              <DropdownMenuItem onClick={() => setShowAddMembers(true)}>
+                <UserPlus />
+                Add members
+              </DropdownMenuItem>
             )}
-
-            {chat.type === "group" && (
+            {isDirect && otherMember && !otherMember.deleted && (
               <>
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
-                  onClick={() => setShowDetails(true)}
-                  className={menuItem}
+                  variant={isBlocked ? "default" : "destructive"}
+                  onClick={() => void toggleBlock()}
+                  disabled={blockBusy}
                 >
-                  <Info className="w-4 h-4 text-muted-foreground" />
-                  Group info
+                  {isBlocked ? <UserCheck /> : <UserX />}
+                  {isBlocked ? `Unblock ${otherMember.name}` : `Block ${otherMember.name}`}
                 </DropdownMenuItem>
-                {isAdmin && (
-                  <DropdownMenuItem
-                    onClick={() => setShowAddMembers(true)}
-                    className={menuItem}
-                  >
-                    <UserPlus className="w-4 h-4 text-muted-foreground" />
-                    Add members
-                  </DropdownMenuItem>
-                )}
               </>
             )}
           </DropdownMenuContent>
         </DropdownMenu>
       </header>
 
-      {/* ── Group details ── */}
-      {chat.type === "group" && (
-        <Sheet open={showDetails} onOpenChange={setShowDetails}>
-          <SheetContent
-            side="right"
-            className="w-80 bg-surface-container-lowest border-0 shadow-ambient p-0"
-          >
-            <SheetHeader className="px-6 pt-6 pb-2">
-              <SheetTitle className="font-heading text-base font-semibold text-foreground">
-                Group info
-              </SheetTitle>
-            </SheetHeader>
-            <GroupDetails
-              chat={chat}
-              onOpenProfile={openProfile}
-              onAddMembers={() => {
-                setShowDetails(false);
-                setShowAddMembers(true);
-              }}
-            />
-          </SheetContent>
-        </Sheet>
-      )}
-
-      {/* ── Profile panel ── */}
-      {profileUserId && (
-        <>
-          <div
-            className="fixed inset-0 z-40 bg-black/20 backdrop-blur-sm"
-            aria-hidden="true"
-            onClick={() => setProfileUserId(null)}
-          />
-          <div className="fixed right-0 top-0 h-full z-50">
-            <ProfilePanel
-              userId={profileUserId}
-              onClose={() => setProfileUserId(null)}
-            />
-          </div>
-        </>
-      )}
-
-      {chat.type === "group" && isAdmin && (
-        <AddMembersModal
-          open={showAddMembers}
-          onOpenChange={setShowAddMembers}
-          chat={chat}
-        />
+      {!isDirect && isAdmin && (
+        <AddMembersModal open={showAddMembers} onOpenChange={setShowAddMembers} chat={chat} />
       )}
     </>
   );

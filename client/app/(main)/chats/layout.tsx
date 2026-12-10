@@ -11,8 +11,9 @@ import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
  * stays mounted (keeping its search text and scroll position) while you move
  * between conversations.
  *
- * Desktop: list and conversation side by side.
- * Mobile: the list on /chats, the conversation on /chats/[chatId].
+ * Three panes: list (280) · conversation (fluid) · details (320, opened from
+ * the conversation header). Below md the list and the conversation take
+ * turns; below xl the details panel slides over the conversation.
  */
 export default function ChatsLayout({
   children,
@@ -27,7 +28,7 @@ export default function ChatsLayout({
     <div className="flex h-full w-full">
       <div
         className={cn(
-          "h-full w-full md:w-auto md:shrink-0",
+          "h-full w-full border-border md:w-70 md:shrink-0 md:border-r",
           hasOpenChat ? "hidden md:block" : "block",
         )}
       >
@@ -38,7 +39,7 @@ export default function ChatsLayout({
 
       <main
         className={cn(
-          "flex-1 min-w-0 h-full",
+          "h-full min-w-0 flex-1",
           hasOpenChat ? "flex" : "hidden md:flex",
         )}
       >

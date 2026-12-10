@@ -18,7 +18,8 @@
     "test:coverage": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
     "load:smoke": "tsx scripts/load-smoke.ts",
-    "migrate:direct-keys": "tsx scripts/backfill-direct-keys.ts"
+    "migrate:direct-keys": "tsx scripts/backfill-direct-keys.ts",
+    "seed:demo": "tsx scripts/seed-demo.ts"
   },
   "dependencies": {
     "@socket.io/redis-adapter": "^8.3.0",
