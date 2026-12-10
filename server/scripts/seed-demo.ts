@@ -1,3 +1,4 @@
+/* eslint-disable no-console -- a CLI script that reports to the terminal */
 /**
  * Seeds a few demo users, a DM and a group with a short history, through the
  * running API. Local development only: used for screenshots and visual checks.
@@ -35,7 +36,8 @@ async function call<T>(path: string, init: RequestInit & { token?: string } = {}
     },
   });
   const body = (await res.json().catch(() => ({}))) as { data?: T; message?: string };
-  if (!res.ok) throw new Error(`${init.method ?? "GET"} ${path} → ${res.status} ${body.message ?? ""}`);
+  if (!res.ok)
+    throw new Error(`${init.method ?? "GET"} ${path} → ${res.status} ${body.message ?? ""}`);
   return body.data as T;
 }
 
