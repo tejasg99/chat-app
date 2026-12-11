@@ -66,6 +66,8 @@ const PAIRS: [string, string, number][] = [
     ],
   ),
   ["foreground", "bubble-in", 4.5],
+  // Timestamps and the typing line sit straight on the doodle backdrop
+  ["muted-foreground", "doodle-surface", 4.5],
   ["muted-foreground", "raised-strong", 3],
   // The accent: own bubbles, primary buttons, unread counts
   ["primary-foreground", "primary", 4.5],
@@ -84,5 +86,14 @@ describe.each(Object.entries(themes))("%s theme tokens", (_, vars) => {
     expect(vars[fg], `--${fg}`).toBeDefined();
     expect(vars[bg], `--${bg}`).toBeDefined();
     expect(contrast(vars[fg], vars[bg])).toBeGreaterThanOrEqual(min);
+  });
+});
+
+describe.each(Object.entries(themes))("%s theme doodle pill", (_, vars) => {
+  it("white pill text reaches 4.5:1 over the doodle backdrop", () => {
+    // The pill is translucent, so measure it as laid over the backdrop
+    const [r, g, b] = over(parse(vars["doodle-pill"]), parse(vars["doodle-surface"]));
+    const pill = `rgb(${Math.round(r)} ${Math.round(g)} ${Math.round(b)})`;
+    expect(contrast("#ffffff", pill)).toBeGreaterThanOrEqual(4.5);
   });
 });

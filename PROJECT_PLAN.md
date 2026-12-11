@@ -245,6 +245,16 @@ Also in this milestone:
 ### Milestone 7: Testing completion and CI gates (M)
 See section 5. Fill in coverage gaps, add the E2E suite to CI, and make the checks required for merge.
 
+**Built (2026-12-11), with these choices:**
+- **E2E:** 12 Playwright tests in `client/e2e/` cover all nine journeys in 5.2. `playwright.config.ts` starts its own API (:5100) and web app (:3100), so a dev session can keep running. Locally that's `next dev`; CI uses a production build. Setup that isn't under test (users, DMs, groups) goes through the API, and the UI is driven only for the behaviour being checked. Every test signs up users with unique emails, so the `chatapp_e2e` database never needs wiping. Admins are made with `server/scripts/e2e-db.ts`, which refuses any database not named `*_e2e`.
+- **Test env:** the E2E API runs with `NODE_ENV=test`, 20 s access tokens (journey 1 waits one out) and `UPLOAD_DRIVER=memory`. That new driver keeps images in the API process and serves them from `/api/uploads/memory/:id`, so photo and avatar journeys need no Cloudinary. The server refuses to start with it in production.
+- Message rows carry `data-message-id`, so tests can find a message with its actions and reactions.
+- **Coverage gaps filled:** reactions (REST toggle rules, socket broadcast and refusals: service 10% → covered), the report flow (self-report, duplicates, filters, closing a report), the memory driver and the client hooks (`useRealtime` socket → cache wiring, typing, reactions, queries, presence: 3% → 85% of lines).
+- **Coverage gates** (`npm run test:coverage`, run in CI) are a ratchet set a little under the 2026-12-11 numbers. Server: 85/72/90/88 (statements/branches/functions/lines), services ≥ 85% of lines (91.5% today). Client: stores and hooks ≥ 80% of lines (86% and 85%), lib ≥ 68%. Components are left to RTL + E2E, as 5.3 says.
+- **CI:** server and client jobs (lint → typecheck → tests with coverage → build), then an `e2e` job with Mongo + Redis service containers that uploads the report and traces on failure. `nightly.yml` runs the load smoke every night.
+- **Flaky timing fixed:** two socket rate-limit tests used fixed sleeps and failed under CPU load. They now poll or drain instead.
+- **Not done here:** making the checks required for merge is a GitHub branch-protection setting on `main`; turn it on with `Server`, `Client` and `E2E` as required checks.
+
 ### Milestone 8: Deployment and production readiness (S–M)
 - Pick hosts. Suggested: web on Vercel. API + Socket.io on a host that supports WebSockets and sticky sessions (Render, Fly or Railway). MongoDB Atlas. Upstash Redis (the adapter needs a TCP Redis URL).
 - Same-site cookie setup from M2. `secure` and `sameSite` per environment. CORS allowlist from env.

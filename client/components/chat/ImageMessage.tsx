@@ -35,8 +35,9 @@ export function fitImage(width: number, height: number) {
 export function ImageMessage({ src, size, senderName }: ImageMessageProps) {
   const [open, setOpen] = useState(false);
   const alt = `Image from ${senderName}`;
-  // A local preview of an image still uploading: nothing to optimize
-  const unoptimized = src.startsWith("blob:");
+  // A local preview still uploading, or an image the dev/E2E server keeps in memory
+  // (served through the /api proxy): nothing for the optimizer to fetch
+  const unoptimized = src.startsWith("blob:") || src.startsWith("/api/");
   const display = size
     ? fitImage(size.width, size.height)
     : { width: FALLBACK_SIZE, height: FALLBACK_SIZE };

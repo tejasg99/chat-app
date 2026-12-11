@@ -15,6 +15,7 @@ for (const key of [
   "CLOUDINARY_CLOUD_NAME",
   "CLOUDINARY_API_KEY",
   "CLOUDINARY_API_SECRET",
+  "UPLOAD_DRIVER",
 ]) {
   delete process.env[key];
 }

@@ -257,8 +257,12 @@ cd client && npm run dev   # http://localhost:3000
 | Command | Where | What |
 |---|---|---|
 | `npm test` | `server/` | Vitest + supertest + Socket.io client. Mongo comes from `mongodb-memory-server` (downloaded on first run), Redis is `ioredis-mock`. Set `TEST_MONGODB_URI=mongodb://localhost:27017` to use the docker Mongo instead. |
+| `npm run test:coverage` | `server/` | The same, with the coverage gate from `vitest.config.ts` (overall, and services at 85% of lines). |
 | `npm test` | `client/` | Vitest + React Testing Library + MSW (jsdom). |
-| `npm run test:e2e` | `client/` | Playwright. Starts `next dev` itself. Run `npx playwright install chromium` once first. |
+| `npm run test:coverage` | `client/` | The same, with the coverage gate for `stores/`, `hooks/` and `lib/`. |
+| `npm run test:e2e` | `client/` | Playwright journeys (sign-up, DMs, replies and reactions, photos, groups, blocking, offline sends, profile, moderation). Needs `docker compose up -d`; starts its own API on :5100 and web app on :3100, so a dev session on 3000/5000 can keep running. Run `npx playwright install chromium` once first. |
 | `npm run lint` / `npm run typecheck` | both | ESLint and `tsc --noEmit`. |
 
-CI (`.github/workflows/ci.yml`) runs lint → typecheck → tests on both apps, then builds the client.
+The E2E API runs with `NODE_ENV=test` (no HTTP rate limits), 20-second access tokens (so the silent refresh is exercised) and `UPLOAD_DRIVER=memory`, which keeps uploaded images in the API process instead of Cloudinary. The memory driver works for local development too, and the server refuses to start with it in production. E2E users get unique emails in the `chatapp_e2e` database, so runs never collide and nothing needs wiping.
+
+CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request: lint → typecheck → tests with coverage gates on both apps → client build, then the E2E journeys against Mongo and Redis service containers (only once the first two jobs pass). A failed E2E run uploads the Playwright report and traces. `.github/workflows/nightly.yml` runs the load smoke every night (and on demand) and keeps its output for 30 days.

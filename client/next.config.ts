@@ -4,6 +4,8 @@ import type { NextConfig } from "next";
 const apiProxyTarget = (process.env.API_PROXY_TARGET || "http://localhost:5000").replace(/\/+$/, "");
 
 const nextConfig: NextConfig = {
+  // E2E builds into its own folder so it can run beside `next dev` (see playwright.config.ts)
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   images: {
     remotePatterns: [
       {

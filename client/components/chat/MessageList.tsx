@@ -258,13 +258,13 @@ export function MessageList({
             <Fragment key={message.clientId ?? message._id}>
               {startsDay && (
                 <div
-                  className="flex items-center gap-3 pt-6 pb-2 text-xs text-muted-foreground"
+                  className="flex justify-center pt-6 pb-2"
                   role="separator"
                   aria-label={dayLabel(new Date(message.createdAt))}
                 >
-                  <span className="h-px flex-1 bg-border" />
-                  {dayLabel(new Date(message.createdAt))}
-                  <span className="h-px flex-1 bg-border" />
+                  <span className="doodle-pill px-2.5 py-0.5 text-xs font-medium">
+                    {dayLabel(new Date(message.createdAt))}
+                  </span>
                 </div>
               )}
               <MessageBubble

@@ -32,6 +32,18 @@ const cloudinaryCloudName = optional("CLOUDINARY_CLOUD_NAME");
 const cloudinaryApiKey = optional("CLOUDINARY_API_KEY");
 const cloudinaryApiSecret = optional("CLOUDINARY_API_SECRET");
 
+/**
+ * Where uploaded images go: "cloudinary" (default) or "memory". Memory keeps the bytes in this
+ * process and serves them from /api/uploads/memory/:id, for local runs and E2E without Cloudinary.
+ */
+const uploadDriver = optional("UPLOAD_DRIVER") || "cloudinary";
+if (uploadDriver !== "cloudinary" && uploadDriver !== "memory") {
+  throw new Error(`UPLOAD_DRIVER must be "cloudinary" or "memory", got "${uploadDriver}"`);
+}
+if (uploadDriver === "memory" && nodeEnv === "production") {
+  throw new Error("UPLOAD_DRIVER=memory is for development and tests only");
+}
+
 export const env = {
   port,
   nodeEnv,
@@ -76,9 +88,12 @@ export const env = {
   cloudinaryCloudName,
   cloudinaryApiKey,
   cloudinaryApiSecret,
+  uploadDriver: uploadDriver as "cloudinary" | "memory",
 } as const;
 
 export const features = {
   googleAuth: Boolean(googleClientId && googleClientSecret),
-  uploads: Boolean(cloudinaryCloudName && cloudinaryApiKey && cloudinaryApiSecret),
+  uploads:
+    uploadDriver === "memory" ||
+    Boolean(cloudinaryCloudName && cloudinaryApiKey && cloudinaryApiSecret),
 } as const;

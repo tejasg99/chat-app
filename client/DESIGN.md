@@ -74,7 +74,7 @@ Radius grows with size: 6 for small chips, 8 for controls, 10–12 for inputs an
 
 ## Visuals
 
-The doodle (`public/doodle.svg`) shows kitchen-table pencil drawings. It's applied as a CSS mask (`.bg-doodle`) and tinted by `--doodle`, at very low contrast. It appears only in the conversation pane and inside the auth preview card. The app has no generated images.
+The doodle (`public/doodle.svg`) is a dense, seamless tile of kitchen-table line drawings (cups, notes, envelopes, the read ticks, fruit, plants and small fillers), built by `scripts/generate-doodle.mjs` (`npm run doodle`, seeded so the output is stable). `.bg-doodle` uses it as a CSS mask over a four-corner warm gradient (`--doodle-a`…`--doodle-d`), so the strokes shift from orange to amber to rose across the pane. Dark puts it on a near-black backdrop (`--doodle-surface`), light on the page grey. Text that sits straight on it (the empty state, day labels) goes in a `.doodle-pill`. It appears in the conversation pane, the 404 page and the auth preview card. The app has no generated images.
 
 ## Copy
 
