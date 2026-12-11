@@ -1,27 +1,76 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = Number(process.env.E2E_PORT ?? 3000);
-const baseURL = process.env.E2E_BASE_URL ?? `http://localhost:${PORT}`;
+/*
+ * E2E runs the real stack: the API (../server) and this app, each on its own port so a
+ * normal dev session on 3000/5000 can keep running. Mongo and Redis come from
+ * `docker compose up -d` locally and from service containers in CI.
+ *
+ * The API runs with NODE_ENV=test (no HTTP rate limits, no .env), images kept in memory
+ * instead of Cloudinary, and short-lived access tokens so the silent refresh is exercised.
+ */
+const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 3100);
+const API_PORT = Number(process.env.E2E_API_PORT ?? 5100);
+const baseURL = process.env.E2E_BASE_URL ?? `http://localhost:${WEB_PORT}`;
+const apiURL = `http://localhost:${API_PORT}`;
+const isCI = !!process.env.CI;
 
-// E2E runs against the Next app. Journeys that need the API expect the server
-// running on :5000 against `docker compose up` (wired into CI in Milestone 7).
+export const E2E_ACCESS_TOKEN_TTL_SECONDS = 20;
+
 export default defineConfig({
   testDir: "./e2e",
-  fullyParallel: true,
-  forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 2 : 0,
-  reporter: process.env.CI ? "github" : "list",
+  // Journeys use two or three browser contexts each and talk over one API: keep runs predictable
+  fullyParallel: false,
+  workers: isCI ? 2 : 3,
+  forbidOnly: isCI,
+  retries: isCI ? 1 : 0,
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
+  reporter: isCI ? [["github"], ["html", { open: "never" }]] : "list",
   use: {
     baseURL,
-    trace: "on-first-retry",
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: process.env.E2E_BASE_URL
     ? undefined
-    : {
-        command: `npm run dev -- --port ${PORT}`,
-        url: baseURL,
-        reuseExistingServer: !process.env.CI,
-        timeout: 120_000,
-      },
+    : [
+        {
+          name: "api",
+          command: "npx tsx server.ts",
+          cwd: "../server",
+          url: `${apiURL}/health`,
+          reuseExistingServer: !isCI,
+          timeout: 120_000,
+          env: {
+            NODE_ENV: "test",
+            PORT: String(API_PORT),
+            MONGODB_URI: process.env.E2E_MONGODB_URI ?? "mongodb://localhost:27017/chatapp_e2e",
+            REDIS_URL: process.env.E2E_REDIS_URL ?? "redis://localhost:6379",
+            JWT_ACCESS_SECRET: "e2e-access-secret",
+            JWT_REFRESH_SECRET: "e2e-refresh-secret",
+            JWT_ACCESS_EXPIRES_IN: `${E2E_ACCESS_TOKEN_TTL_SECONDS}s`,
+            CLIENT_URL: baseURL,
+            UPLOAD_DRIVER: "memory",
+            PRESENCE_GRACE_MS: "500",
+            LOG_LEVEL: "warn",
+          },
+        },
+        {
+          name: "web",
+          // CI tests the production build; locally dev mode starts faster
+          command: isCI
+            ? `npm run build && npx next start --port ${WEB_PORT}`
+            : `npx next dev --port ${WEB_PORT}`,
+          url: `${baseURL}/login`,
+          reuseExistingServer: !isCI,
+          timeout: 300_000,
+          env: {
+            NEXT_DIST_DIR: ".next-e2e",
+            API_PROXY_TARGET: apiURL,
+            NEXT_PUBLIC_SOCKET_URL: apiURL,
+            NEXT_PUBLIC_API_URL: "",
+          },
+        },
+      ],
 });

@@ -13,7 +13,26 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["**/*.ts"],
-      exclude: ["test/**", "dist/**", "node_modules/**", "*.config.ts", "server.ts"],
+      exclude: [
+        "test/**",
+        "dist/**",
+        "node_modules/**",
+        "coverage/**",
+        "scripts/**",
+        "*.config.ts",
+        "server.ts",
+      ],
+      reporter: ["text-summary", "html"],
+      // A ratchet a little under today's numbers (2026-12-11), checked by `npm run test:coverage`
+      // in CI. Raise it as coverage grows; never lower it to get a change through.
+      thresholds: {
+        statements: 85,
+        branches: 72,
+        functions: 90,
+        lines: 88,
+        // Plan target (section 5.3): services at 80% or more
+        "services/**": { lines: 85 },
+      },
     },
   },
 });

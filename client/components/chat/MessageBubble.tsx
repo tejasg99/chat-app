@@ -207,6 +207,7 @@ export function MessageBubble({
   return (
     <>
       <div
+        data-message-id={message._id}
         className={cn(
           "group/msg flex gap-2",
           isOwn ? "flex-row-reverse" : "flex-row",

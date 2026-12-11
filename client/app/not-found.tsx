@@ -5,7 +5,7 @@ import { Wordmark } from "@/components/brand/Wordmark";
 
 export default function NotFound() {
   return (
-    <div className="bg-doodle flex min-h-screen flex-col items-center justify-center gap-6 bg-background px-6 text-center">
+    <div className="bg-doodle flex min-h-screen flex-col items-center justify-center gap-6 px-6 text-center">
       <Wordmark />
       <div>
         <h1 className="font-heading text-2xl font-semibold text-foreground">There&apos;s nothing at this address</h1>

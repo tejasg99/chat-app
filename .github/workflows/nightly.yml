@@ -1,0 +1,63 @@
+name: Nightly
+
+# Load smoke (plan section 5.1): a throughput and latency baseline, not a merge gate.
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+
+jobs:
+  load-smoke:
+    name: Load smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: server
+    services:
+      mongo:
+        image: mongo:7
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand(\"ping\").ok'"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      NODE_ENV: development
+      PORT: "5000"
+      MONGODB_URI: mongodb://localhost:27017/chatapp_load
+      REDIS_URL: redis://localhost:6379
+      JWT_ACCESS_SECRET: nightly-access-secret
+      JWT_REFRESH_SECRET: nightly-refresh-secret
+      LOG_LEVEL: warn
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - name: Start API
+        run: |
+          npx tsx server.ts > api.log 2>&1 &
+          for i in $(seq 60); do curl -fs http://localhost:5000/health > /dev/null && exit 0; sleep 1; done
+          echo "API didn't become healthy" && exit 1
+      - name: Load smoke (200 sockets, 20 msg/s, 30 s)
+        # bash with pipefail, so a failing run isn't hidden by tee
+        shell: bash
+        run: npm run load:smoke -- --url http://localhost:5000 | tee load-smoke.txt
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-smoke
+          path: |
+            server/load-smoke.txt
+            server/api.log
+          retention-days: 30

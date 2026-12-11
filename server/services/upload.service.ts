@@ -3,9 +3,14 @@ import { env, features } from "../config/env.ts";
 import { ApiError } from "../utils/ApiError.ts";
 import { logger } from "../utils/logger.ts";
 import type { UploadResult } from "../types/index.ts";
+import { storeInMemory } from "./memoryUpload.service.ts";
+
+const useMemory = env.uploadDriver === "memory";
 
 // ─── Configure Cloudinary ─────────────────────────────────────────────────────
-if (features.uploads) {
+if (useMemory) {
+  logger.warn("Image uploads kept in memory (UPLOAD_DRIVER=memory): development and tests only");
+} else if (features.uploads) {
   cloudinary.config({
     cloud_name: env.cloudinaryCloudName,
     api_key: env.cloudinaryApiKey,
@@ -25,6 +30,7 @@ export const uploadImageService = async (
   folder: string = "chat-app",
 ): Promise<UploadResult> => {
   assertUploadsEnabled();
+  if (useMemory) return storeInMemory(fileBuffer);
   return new Promise((resolve, reject) => {
     const uploadStream = cloudinary.uploader.upload_stream(
       {
@@ -62,6 +68,7 @@ export const uploadImageService = async (
 // ─── Upload avatar specifically ───────────────────────────────────────────────
 export const uploadAvatarService = async (fileBuffer: Buffer): Promise<UploadResult> => {
   assertUploadsEnabled();
+  if (useMemory) return storeInMemory(fileBuffer);
   return new Promise((resolve, reject) => {
     const uploadStream = cloudinary.uploader.upload_stream(
       {
@@ -97,6 +104,7 @@ export const uploadAvatarService = async (fileBuffer: Buffer): Promise<UploadRes
 // ─── Delete an image from Cloudinary ─────────────────────────────────────────
 export const deleteImageService = async (publicId: string): Promise<void> => {
   assertUploadsEnabled();
+  if (useMemory) return;
   await cloudinary.uploader.destroy(publicId);
 };
 
@@ -134,7 +142,7 @@ export const ownedPublicIdFromUrl = (url: string | undefined | null): string | n
  * and never fails the request that replaced it.
  */
 export const discardOwnedImage = async (url: string | undefined | null): Promise<void> => {
-  if (!features.uploads) return;
+  if (!features.uploads || useMemory) return;
   const publicId = ownedPublicIdFromUrl(url);
   if (!publicId) return;
   try {

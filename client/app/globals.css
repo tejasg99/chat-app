@@ -50,7 +50,7 @@
 
   /* Bubbles */
   --color-bubble-in: var(--bubble-in);
-  --color-doodle: var(--doodle);
+  --color-doodle-surface: var(--doodle-surface);
 
   /* Message text: a step above UI text, for reading */
   --text-body: 15px;
@@ -124,7 +124,14 @@
   --ring: #c2410c;
 
   --bubble-in: #ffffff;
-  --doodle: rgb(23 23 23 / 0.055);
+  /* Doodle: warm strokes over the page, drawn through the tile mask */
+  --doodle-surface: #f7f7f8;
+  --doodle-a: #ea580c;
+  --doodle-b: #d97706;
+  --doodle-c: #c2410c;
+  --doodle-d: #e11d48;
+  --doodle-opacity: 0.17;
+  --doodle-pill: rgb(23 23 23 / 0.62);
 }
 
 /* ─── Dark: graphite ramp ────────────────────────────────────────────────── */
@@ -153,7 +160,14 @@
   --ring: #f97316;
 
   --bubble-in: #232325;
-  --doodle: rgb(237 237 237 / 0.03);
+  /* Doodle: near-black backdrop, the gradient shows only through the strokes */
+  --doodle-surface: #070707;
+  --doodle-a: #fb923c;
+  --doodle-b: #f59e0b;
+  --doodle-c: #ea580c;
+  --doodle-d: #f43f5e;
+  --doodle-opacity: 0.3;
+  --doodle-pill: rgb(110 48 18 / 0.62);
 }
 
 @layer base {
@@ -225,12 +239,15 @@
   }
 
   /*
-   * Kitchen-table doodle: pencil line drawings of notes, cups and envelopes.
-   * The SVG is a mask, so the colour comes from --doodle and follows the theme.
+   * Kitchen-table doodle, packed densely like a messenger wallpaper.
+   * public/doodle.svg (scripts/generate-doodle.mjs) is a seamless tile used as a mask over a
+   * four-corner warm gradient that spans the whole pane, so the strokes change colour from
+   * top to bottom instead of repeating one flat tint per tile.
    */
   .bg-doodle {
     position: relative;
     isolation: isolate;
+    background-color: var(--doodle-surface);
   }
 
   .bg-doodle::before {
@@ -239,9 +256,23 @@
     inset: 0;
     z-index: -1;
     pointer-events: none;
-    background-color: var(--doodle);
+    opacity: var(--doodle-opacity);
+    background:
+      radial-gradient(circle at 0% 0%, var(--doodle-a), transparent 70%),
+      radial-gradient(circle at 100% 15%, var(--doodle-b), transparent 70%),
+      radial-gradient(circle at 0% 100%, var(--doodle-d), transparent 70%),
+      radial-gradient(circle at 100% 100%, var(--doodle-c), transparent 70%),
+      var(--doodle-c);
     mask-image: url("/doodle.svg");
-    mask-size: 280px 280px;
+    mask-size: 680px 680px;
     mask-repeat: repeat;
+  }
+
+  /* Text that sits straight on the doodle (empty state, day labels): a tinted pill keeps it legible */
+  .doodle-pill {
+    border-radius: 9999px;
+    background-color: var(--doodle-pill);
+    color: #fff;
+    backdrop-filter: blur(8px);
   }
 }
