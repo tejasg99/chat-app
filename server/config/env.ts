@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
 import { parseDurationSeconds } from "../utils/duration.ts";
+import { buildAllowedOrigins, lanAddresses } from "../utils/origins.ts";
 
 // Tests set their own env (see test/setup-env.ts) and must never pick up a developer's .env
 if (process.env.NODE_ENV !== "test") dotenv.config();
@@ -60,6 +61,13 @@ export const env = {
 
   clientUrl,
   mobileOrigins: optional("MOBILE_ORIGINS"),
+  /** Origins for CORS and the socket handshake (see utils/origins.ts) */
+  allowedOrigins: buildAllowedOrigins({
+    clientUrl,
+    extra: optional("MOBILE_ORIGINS"),
+    development: nodeEnv === "development",
+    addresses: nodeEnv === "development" ? lanAddresses() : [],
+  }),
 
   /**
    * How long a user with no open sockets still counts as online, so a page

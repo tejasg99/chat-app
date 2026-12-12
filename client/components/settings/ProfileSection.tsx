@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import api from "@/lib/axios";
+import { UPLOAD_TIMEOUT_MS } from "@/lib/config";
 import { apiErrorMessage } from "@/lib/errors";
 import { imageFileError } from "@/lib/messaging";
 import { useAuthStore } from "@/stores/authStore";
@@ -63,6 +64,7 @@ export function ProfileSection() {
         form,
         {
           headers: { "Content-Type": "multipart/form-data" },
+        timeout: UPLOAD_TIMEOUT_MS,
         },
       );
       if (data.data) updateUser({ avatar: data.data.avatar });
@@ -88,7 +90,7 @@ export function ProfileSection() {
           name={user.name}
           size="md"
         />
-        <form onSubmit={saveName} className="flex-1 space-y-4" noValidate>
+        <form method="post" onSubmit={saveName} className="flex-1 space-y-4" noValidate>
           <div className="space-y-1.5">
             <Label htmlFor="settings-name">Display name</Label>
             <Input

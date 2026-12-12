@@ -22,18 +22,10 @@ app.use(requestContext);
 // ─── Security Middleware ──────────────────────────────────────────────────────
 app.use(helmet());
 
-// Build allowed origins list from CLIENT_URL + optional MOBILE_ORIGINS (comma-separated)
-const allowedOrigins: (string | RegExp)[] = [env.clientUrl];
-if (env.mobileOrigins) {
-  env.mobileOrigins.split(",").forEach((o) => {
-    const trimmed = o.trim();
-    if (trimmed) allowedOrigins.push(trimmed);
-  });
-}
-
 app.use(
   cors({
-    origin: allowedOrigins,
+    // CLIENT_URL, MOBILE_ORIGINS, and LAN addresses in development (config/env.ts)
+    origin: [...env.allowedOrigins],
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
     allowedHeaders: ["Content-Type", "Authorization", "X-Client-Type", "X-Request-Id"],

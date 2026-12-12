@@ -27,7 +27,7 @@ One graphite ramp for each theme. The surfaces stay neutral because people look 
 
 There are three text roles: `foreground` (primary), `subtle` (secondary) and `muted-foreground` (meta, placeholders).
 
-**Accent.** Orange `primary` (#c2410c light, #f97316 dark). It is used only on your own bubbles, the primary action in a view, unread counts, the selected-row rail and the focus ring. When the accent is used as text on a surface (the seen mark, links), use `accent-ink`, which is tuned for contrast.
+**Accent.** Orange `primary` (#c2410c in both themes), always with white `primary-foreground` text: black text on light surfaces, white text on orange. The dark focus ring stays brighter (#f97316). It is used only on your own bubbles, the primary action in a view, unread counts, the selected-row rail and the focus ring. When the accent is used as text on a surface (the seen mark, links), use `accent-ink`, which is tuned for contrast.
 
 **Semantic colors.** `destructive` for errors and destructive actions, and `positive` for the online dot. Nothing else gets a hue.
 

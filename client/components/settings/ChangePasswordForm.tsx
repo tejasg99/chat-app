@@ -87,6 +87,7 @@ export function ChangePasswordForm({ onChanged }: { onChanged?: () => void }) {
 
   return (
     <form
+      method="post"
       onSubmit={submit}
       className="space-y-3 max-w-sm"
       noValidate

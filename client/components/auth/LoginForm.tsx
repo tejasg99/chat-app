@@ -6,6 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
+import { apiErrorMessage } from "@/lib/errors";
 import { Loader2 } from "lucide-react";
 
 import { loginSchema, LoginFormData } from "@/validations";
@@ -57,10 +58,7 @@ export function LoginForm() {
       startSession(data.data.accessToken, data.data.user);
       router.push("/chats");
     } catch (err: unknown) {
-      const message =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "Couldn't sign in. Try again";
-      toast.error(message);
+      toast.error(apiErrorMessage(err, "Couldn't sign in. Try again"));
     }
   }
 
@@ -78,7 +76,7 @@ export function LoginForm() {
       </p>
 
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit)} className="mt-8 space-y-4" noValidate>
+        <form method="post" onSubmit={form.handleSubmit(onSubmit)} className="mt-8 space-y-4" noValidate>
           <FormField
             control={form.control}
             name="email"

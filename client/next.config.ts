@@ -1,4 +1,20 @@
 import type { NextConfig } from "next";
+import { networkInterfaces } from "node:os";
+
+/*
+ * `next dev` serves its own scripts (HMR, chunks) only to localhost. Opening the app
+ * from a phone at http://<this machine>:3000 needs this machine's LAN addresses
+ * allowed too, or the page never hydrates. Dev only: production ignores this.
+ * Add more hosts with DEV_ALLOWED_ORIGINS (comma-separated).
+ */
+const lanAddresses = Object.values(networkInterfaces())
+  .flat()
+  .filter((a) => a && a.family === "IPv4" && !a.internal)
+  .map((a) => a!.address);
+const extraDevOrigins = (process.env.DEV_ALLOWED_ORIGINS ?? "")
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
 
 // Backend origin for the /api proxy below (no trailing slash, no /api)
 const apiProxyTarget = (process.env.API_PROXY_TARGET || "http://localhost:5000").replace(/\/+$/, "");
@@ -6,6 +22,7 @@ const apiProxyTarget = (process.env.API_PROXY_TARGET || "http://localhost:5000")
 const nextConfig: NextConfig = {
   // E2E builds into its own folder so it can run beside `next dev` (see playwright.config.ts)
   distDir: process.env.NEXT_DIST_DIR || ".next",
+  allowedDevOrigins: [...lanAddresses, ...extraDevOrigins],
   images: {
     remotePatterns: [
       {

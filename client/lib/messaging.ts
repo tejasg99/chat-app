@@ -1,4 +1,5 @@
 import api from "@/lib/axios";
+import { UPLOAD_TIMEOUT_MS } from "@/lib/config";
 import { getSocket } from "@/lib/socket";
 import { queryClient } from "@/lib/queryClient";
 import { chatCache, clearUnread } from "@/lib/chatCache";
@@ -24,8 +25,15 @@ import type { ApiResponse, IMessage, IOutgoingMessage, IReplyTo, MessageAck } fr
 
 const SEND_TIMEOUT_MS = 15_000;
 
-export const newClientId = (): string =>
-  `c_${crypto.randomUUID().replace(/-/g, "")}`.slice(0, 34);
+/**
+ * A random id for a message before the server saves it. Uses getRandomValues,
+ * not randomUUID: randomUUID exists only in secure contexts (https, localhost),
+ * so it's missing when a phone opens the dev server over http on the LAN.
+ */
+export const newClientId = (): string => {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return `c_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+};
 
 const toReplyTo = (message: IMessage | null): IReplyTo | null =>
   message
@@ -95,6 +103,7 @@ async function uploadImage(entry: IOutgoingMessage): Promise<void> {
       form,
       {
         headers: { "Content-Type": "multipart/form-data" },
+        timeout: UPLOAD_TIMEOUT_MS,
         onUploadProgress: (e) => {
           if (e.total) {
             useOutboxStore.getState().update(entry.clientId, { progress: e.loaded / e.total });

@@ -84,7 +84,7 @@ export function DeleteAccountSection({
               You&apos;ll be signed out everywhere. This can&apos;t be undone.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={remove} className="space-y-4">
+          <form method="post" onSubmit={remove} className="space-y-4">
             {hasPassword ? (
               <div className="space-y-1.5">
                 <Label htmlFor="delete-password">Your password</Label>

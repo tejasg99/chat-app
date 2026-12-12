@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useAuthStore } from "@/stores/authStore";
 import { bootstrapSession } from "@/lib/auth";
+
+/** After this long without a session, say we're still trying to reach the server */
+const SLOW_RESTORE_MS = 8_000;
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -18,10 +21,17 @@ interface ProtectedRouteProps {
  */
 export function ProtectedRoute({ children }: ProtectedRouteProps) {
   const status = useAuthStore((s) => s.status);
+  const [slow, setSlow] = useState(false);
 
   useEffect(() => {
     if (status === "idle") bootstrapSession();
     if (status === "unauthenticated") window.location.replace("/login");
+  }, [status]);
+
+  useEffect(() => {
+    if (status === "authenticated") return;
+    const timer = setTimeout(() => setSlow(true), SLOW_RESTORE_MS);
+    return () => clearTimeout(timer);
   }, [status]);
 
   if (status !== "authenticated") {
@@ -31,7 +41,14 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
         role="status"
         aria-label="Loading"
       >
-        <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+        <div className="flex flex-col items-center gap-3 px-6 text-center">
+          <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+          {slow && (
+            <p className="text-sm text-muted-foreground">
+              Can&apos;t reach the server yet. Still trying&hellip;
+            </p>
+          )}
+        </div>
       </div>
     );
   }

@@ -1,6 +1,15 @@
-/** The server's message from an axios error, or `fallback`. */
+/** Shown when the request got no answer from the API (offline, timeout, API down). */
+export const UNREACHABLE_MESSAGE = "Can't reach the server. Check your connection and try again";
+
+/**
+ * The server's message from an axios error, or `fallback`. With no response
+ * at all, or a 5xx that didn't come from our API (the /api proxy couldn't
+ * reach it), says the server is unreachable instead.
+ */
 export function apiErrorMessage(error: unknown, fallback: string): string {
-  const message = (error as { response?: { data?: { message?: string } } })
-    ?.response?.data?.message;
-  return typeof message === "string" && message ? message : fallback;
+  const response = (error as { response?: { status?: number; data?: unknown } })?.response;
+  const message = (response?.data as { message?: unknown } | undefined)?.message;
+  if (typeof message === "string" && message) return message;
+  if (!response || (response.status ?? 0) >= 500) return UNREACHABLE_MESSAGE;
+  return fallback;
 }

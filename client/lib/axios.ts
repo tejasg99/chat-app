@@ -1,12 +1,14 @@
 import axios, { AxiosError, AxiosResponse, InternalAxiosRequestConfig } from "axios";
 import { useAuthStore } from "@/stores/authStore";
-import { API_URL } from "@/lib/config";
+import { API_URL, REQUEST_TIMEOUT_MS } from "@/lib/config";
 import { refreshSession } from "@/lib/auth";
 
 const axiosInstance = axios.create({
   baseURL: API_URL,
   // Sends the refresh cookie to /api/auth/*; harmless elsewhere
   withCredentials: true,
+  // Give up instead of spinning forever when the API never answers
+  timeout: REQUEST_TIMEOUT_MS,
   headers: {
     "Content-Type": "application/json",
   },
