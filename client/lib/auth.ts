@@ -1,5 +1,5 @@
 import axios from "axios";
-import { API_URL } from "@/lib/config";
+import { API_URL, REQUEST_TIMEOUT_MS } from "@/lib/config";
 import { useAuthStore } from "@/stores/authStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useOutboxStore } from "@/stores/outboxStore";
@@ -50,7 +50,7 @@ export function isSessionRejected(error: unknown): boolean {
 export function refreshSession(): Promise<string> {
   if (!refreshPromise) {
     refreshPromise = axios
-      .post<ApiResponse<RefreshData>>(`${API_URL}/auth/refresh-token`, {}, { withCredentials: true })
+      .post<ApiResponse<RefreshData>>(`${API_URL}/auth/refresh-token`, {}, { withCredentials: true, timeout: REQUEST_TIMEOUT_MS })
       .then(({ data }) => {
         const result = data.data;
         if (!result?.accessToken) throw new Error("No access token in refresh response");

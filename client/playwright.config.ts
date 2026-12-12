@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { networkInterfaces } from "node:os";
 
 /*
  * E2E runs the real stack: the API (../server) and this app, each on its own port so a
@@ -15,6 +16,11 @@ const apiURL = `http://localhost:${API_PORT}`;
 const isCI = !!process.env.CI;
 
 export const E2E_ACCESS_TOKEN_TTL_SECONDS = 20;
+
+/** This machine's LAN address, for the journey that opens the app the way a phone would. */
+export const LAN_ADDRESS = Object.values(networkInterfaces())
+  .flat()
+  .find((a) => a && a.family === "IPv4" && !a.internal)?.address;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -51,6 +57,8 @@ export default defineConfig({
             JWT_REFRESH_SECRET: "e2e-refresh-secret",
             JWT_ACCESS_EXPIRES_IN: `${E2E_ACCESS_TOKEN_TTL_SECONDS}s`,
             CLIENT_URL: baseURL,
+            // NODE_ENV=test adds no LAN origins by itself (config/env.ts), so pass this one
+            MOBILE_ORIGINS: LAN_ADDRESS ? `http://${LAN_ADDRESS}:${WEB_PORT}` : "",
             UPLOAD_DRIVER: "memory",
             PRESENCE_GRACE_MS: "500",
             LOG_LEVEL: "warn",

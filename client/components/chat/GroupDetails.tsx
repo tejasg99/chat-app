@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 
 import api from "@/lib/axios";
+import { UPLOAD_TIMEOUT_MS } from "@/lib/config";
 import { chatCache } from "@/lib/chatCache";
 import { apiErrorMessage } from "@/lib/errors";
 import { imageFileError } from "@/lib/messaging";
@@ -108,6 +109,7 @@ export function GroupDetails({
           form,
           {
             headers: { "Content-Type": "multipart/form-data" },
+        timeout: UPLOAD_TIMEOUT_MS,
           },
         ),
       "Couldn't change the group photo. Try again",
@@ -190,6 +192,7 @@ export function GroupDetails({
 
         {renaming ? (
           <form
+            method="post"
             className="flex w-full items-center gap-1"
             onSubmit={(e) => {
               e.preventDefault();

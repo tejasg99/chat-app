@@ -250,6 +250,8 @@ cd server && npm run dev   # http://localhost:5000
 cd client && npm run dev   # http://localhost:3000
 ```
 
+**On a phone:** with both dev servers running, open `http://<this machine's LAN IP>:3000` (Next prints it as "Network"). In development, Next allows this machine's LAN addresses for its dev scripts, the API and socket server accept them as origins, API calls go through the web app's same-origin `/api` proxy, and the socket connects to port 5000 on the page's host (allow it through your firewall if the phone can't connect). Allow more hosts with `DEV_ALLOWED_ORIGINS` in `client/.env.local` and `MOBILE_ORIGINS` in `server/.env`. Restart both servers after pulling this change.
+
 ---
 
 ## Testing

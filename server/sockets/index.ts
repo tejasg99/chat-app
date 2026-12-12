@@ -42,20 +42,12 @@ export const initSocket = async (
   httpServer: HttpServer,
   { redisAdapter = true }: InitSocketOptions = {},
 ): Promise<SocketServer> => {
-  // Build allowed origins list from CLIENT_URL + optional MOBILE_ORIGINS
-  const allowedOrigins: string[] = [env.clientUrl];
-  if (env.mobileOrigins) {
-    env.mobileOrigins.split(",").forEach((o) => {
-      const trimmed = o.trim();
-      if (trimmed) allowedOrigins.push(trimmed);
-    });
-  }
-
   const io = new Server<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>(
     httpServer,
     {
       cors: {
-        origin: allowedOrigins,
+        // CLIENT_URL, MOBILE_ORIGINS, and LAN addresses in development (config/env.ts)
+        origin: [...env.allowedOrigins],
         methods: ["GET", "POST"],
         credentials: true,
       },

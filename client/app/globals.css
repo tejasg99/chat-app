@@ -147,9 +147,11 @@
   --subtle: #a1a1a6;
   --muted-foreground: #8b8b91;
 
-  --primary: #f97316;
-  --primary-hover: #fb8a3c;
-  --primary-foreground: #1a0a00;
+  /* Orange fills carry white text in both themes, so the fill stays deep enough
+     for 4.5:1. Bright orange for text and focus rings is accent-ink and ring. */
+  --primary: #c2410c;
+  --primary-hover: #cf470c;
+  --primary-foreground: #ffffff;
   --accent-ink: #fb923c;
 
   --destructive: #ec5d61;
