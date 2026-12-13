@@ -5,10 +5,10 @@
   "license": "ISC",
   "author": "tejas",
   "type": "module",
-  "main": "server.js",
+  "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch server.ts",
-    "build": "tsc",
+    "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -19,7 +19,12 @@
     "typecheck": "tsc --noEmit",
     "load:smoke": "tsx scripts/load-smoke.ts",
     "migrate:direct-keys": "tsx scripts/backfill-direct-keys.ts",
-    "seed:demo": "tsx scripts/seed-demo.ts"
+    "seed:demo": "tsx scripts/seed-demo.ts",
+    "migrate:direct-keys:prod": "node dist/scripts/backfill-direct-keys.js",
+    "migrate:indexes": "tsx scripts/sync-indexes.ts",
+    "migrate:indexes:prod": "node dist/scripts/sync-indexes.js",
+    "migrate:legacy-tokens": "tsx scripts/clear-legacy-refresh-tokens.ts",
+    "migrate:legacy-tokens:prod": "node dist/scripts/clear-legacy-refresh-tokens.js"
   },
   "dependencies": {
     "@socket.io/redis-adapter": "^8.3.0",
@@ -69,5 +74,8 @@
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.57.1",
     "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.12"
   }
 }

@@ -40,6 +40,8 @@ jobs:
         run: npm run typecheck
       - name: Unit + integration tests, with the coverage gate
         run: npm run test:coverage
+      - name: Build
+        run: npm run build
 
   client:
     name: Client

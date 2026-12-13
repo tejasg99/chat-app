@@ -15,6 +15,8 @@ A production-ready real-time chat application built with an emphasis on design a
 - [API Reference](#api-reference)
 - [Socket.io Events](#socketio-events)
 - [Getting Started](#getting-started)
+- [Testing](#testing)
+- [Deployment](#deployment)
 
 ---
 
@@ -268,3 +270,17 @@ cd client && npm run dev   # http://localhost:3000
 The E2E API runs with `NODE_ENV=test` (no HTTP rate limits), 20-second access tokens (so the silent refresh is exercised) and `UPLOAD_DRIVER=memory`, which keeps uploaded images in the API process instead of Cloudinary. The memory driver works for local development too, and the server refuses to start with it in production. E2E users get unique emails in the `chatapp_e2e` database, so runs never collide and nothing needs wiping.
 
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request: lint → typecheck → tests with coverage gates on both apps → client build, then the E2E journeys against Mongo and Redis service containers (only once the first two jobs pass). A failed E2E run uploads the Playwright report and traces. `.github/workflows/nightly.yml` runs the load smoke every night (and on demand) and keeps its output for 30 days.
+
+---
+
+## Deployment
+
+The web app runs on Vercel, the API and Socket.io on Render (Docker, `render.yaml`), with MongoDB Atlas and Upstash Redis. [docs/deployment.md](docs/deployment.md) covers first-time setup, settings per environment, the release checklist (migrations and the staging smoke run), backups and scaling.
+
+| Command | Where | What |
+|---|---|---|
+| `npm run build` / `npm start` | `server/` | Compiles to `dist/` and runs it with plain Node (what the Docker image does). |
+| `npm run migrate:indexes[:prod]` | `server/` | Makes indexes match the schemas. Dry run unless `-- --apply`. |
+| `npm run migrate:direct-keys[:prod]` | `server/` | Backfills DM keys from before Milestone 5. |
+| `npm run migrate:legacy-tokens[:prod]` | `server/` | Removes plaintext refresh tokens from before Milestone 2. |
+| `npm run test:e2e:smoke` | `client/` | The `@smoke` journeys against `E2E_BASE_URL` (a deployed web app). |

@@ -15,7 +15,7 @@ export const OAUTH_STATE_PATH = "/api/auth/google";
 
 const base: CookieOptions = {
   secure: env.cookieSecure,
-  sameSite: "lax",
+  sameSite: env.cookieSameSite,
 };
 
 export const setSessionCookies = (res: Response, refreshToken: string): void => {

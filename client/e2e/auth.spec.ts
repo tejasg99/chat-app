@@ -44,7 +44,7 @@ test("sign up, stay signed in across reload and token expiry, sign out and back 
   await expect(page).toHaveURL(/\/chats$/);
 });
 
-test("a wrong password is refused with a message", async ({ page, request }) => {
+test("a wrong password is refused with a message", { tag: "@smoke" }, async ({ page, request }) => {
   const email = freshEmail("Wrong Password");
   await request.post("/api/auth/signup", { data: { name: "Wrong Password", email, password: PASSWORD } });
 

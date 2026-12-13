@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { bubble, createUser, newSignedInUser, openChat, sendMessage, signIn } from "./support";
 
 // Journey 2: two users start a DM and talk; typing, presence, receipts and unread update live
-test("two users start a DM and see each other's messages, typing, presence and receipts live", async ({
+test("two users start a DM and see each other's messages, typing, presence and receipts live", { tag: "@smoke" }, async ({
   browser,
   request,
 }) => {
@@ -50,7 +50,7 @@ test("two users start a DM and see each other's messages, typing, presence and r
 });
 
 // Journey 3: reply, react, delete; a reply to a deleted message still reads correctly
-test("reply, react and delete, and a reply to a deleted message shows it was deleted", async ({
+test("reply, react and delete, and a reply to a deleted message shows it was deleted", { tag: "@smoke" }, async ({
   browser,
   request,
 }) => {

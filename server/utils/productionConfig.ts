@@ -1,0 +1,78 @@
+/**
+ * Settings that are fine on a laptop but unsafe on a public host. In production
+ * the server refuses to start while any of these is wrong (config/env.ts), so a
+ * missing secret or a stray localhost origin is caught at deploy, not by a user.
+ */
+export interface ProductionConfig {
+  jwtAccessSecret: string;
+  clientUrl: string;
+  allowedOrigins: readonly string[];
+  cookieSecure: boolean;
+  cookieSameSite: "lax" | "strict" | "none";
+  trustProxy: boolean | number | string;
+  googleAuth: boolean;
+  googleCallbackUrl: string;
+}
+
+const MIN_SECRET_LENGTH = 32;
+const PLACEHOLDER = /change[_-]?me|secret$|^test|^e2e/i;
+const LOOPBACK = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
+
+/** Hostname of an http(s) URL, or null when it isn't one */
+const httpHost = (value: string): { protocol: string; hostname: string } | null => {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Everything wrong with this config for a production deploy; empty when it's fine. */
+export const productionProblems = (config: ProductionConfig): string[] => {
+  const problems: string[] = [];
+
+  if (
+    config.jwtAccessSecret.length < MIN_SECRET_LENGTH ||
+    PLACEHOLDER.test(config.jwtAccessSecret)
+  ) {
+    problems.push(
+      `JWT_ACCESS_SECRET must be a random value of at least ${MIN_SECRET_LENGTH} characters (e.g. \`openssl rand -base64 48\`)`,
+    );
+  }
+
+  const client = httpHost(config.clientUrl);
+  if (!client || client.protocol !== "https:" || LOOPBACK.test(client.hostname)) {
+    problems.push("CLIENT_URL must be the web app's public https:// origin");
+  }
+
+  // Native apps use custom schemes (capacitor://localhost and the like): only web origins are checked
+  for (const origin of config.allowedOrigins) {
+    if (origin === config.clientUrl) continue; // reported above
+    const url = httpHost(origin);
+    if (url && (url.protocol !== "https:" || LOOPBACK.test(url.hostname))) {
+      problems.push(
+        `Allowed origin ${origin} is not a public https:// origin (CORS_ORIGINS / MOBILE_ORIGINS)`,
+      );
+    }
+  }
+
+  if (!config.cookieSecure) problems.push("COOKIE_SECURE must not be false in production");
+  if (config.cookieSameSite === "none" && !config.cookieSecure) {
+    problems.push("COOKIE_SAMESITE=none needs secure cookies");
+  }
+
+  // `true` trusts every X-Forwarded-For hop, so any client could pick its own IP for the rate limits
+  if (config.trustProxy === true) {
+    problems.push("TRUST_PROXY=true lets clients spoof their IP; use a hop count such as 1 or 2");
+  }
+
+  if (config.googleAuth) {
+    const callback = httpHost(config.googleCallbackUrl);
+    if (!callback || callback.protocol !== "https:" || LOOPBACK.test(callback.hostname)) {
+      problems.push("GOOGLE_CALLBACK_URL must be a public https:// URL");
+    }
+  }
+
+  return problems;
+};

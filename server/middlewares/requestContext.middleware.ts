@@ -3,6 +3,10 @@ import type { NextFunction, Request, Response } from "express";
 import type { Logger } from "pino";
 import { logger } from "../utils/logger.ts";
 
+// Off by default: an IP is personal data. Turn on briefly after a deploy to check
+// that TRUST_PROXY resolves the browser's address and not the proxy's.
+const logClientIp = process.env.LOG_CLIENT_IP === "true";
+
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
@@ -42,6 +46,7 @@ export const requestContext = (req: Request, res: Response, next: NextFunction):
         status: res.statusCode,
         ms: Math.round(ms * 10) / 10,
         userId: req.user?._id?.toString(),
+        ...(logClientIp ? { ip: req.ip, forwardedFor: req.get("x-forwarded-for") } : {}),
       },
       "request",
     );

@@ -1,0 +1,48 @@
+name: Staging smoke
+
+# Runs the @smoke journeys against a deployed web app (docs/deployment.md, release checklist).
+# Each run signs up a few throwaway users (*@e2e.test) on that deploy.
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Web app URL to test (defaults to the STAGING_URL repository variable)
+        required: false
+
+jobs:
+  smoke:
+    name: Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: client
+    env:
+      E2E_BASE_URL: ${{ inputs.url || vars.STAGING_URL }}
+    steps:
+      - name: Check the target
+        run: |
+          if [ -z "$E2E_BASE_URL" ]; then
+            echo "Pass a url, or set the STAGING_URL repository variable." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Smoke journeys
+        run: npm run test:e2e:smoke
+      - name: Upload report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-smoke-report
+          path: |
+            client/playwright-report
+            client/test-results
+          retention-days: 7

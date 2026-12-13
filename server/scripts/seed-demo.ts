@@ -1,18 +1,36 @@
 /* eslint-disable no-console -- a CLI script that reports to the terminal */
 /**
  * Seeds a few demo users, a DM and a group with a short history, through the
- * running API. Local development only: used for screenshots and visual checks.
+ * running API. Used for screenshots and visual checks locally, and for a demo
+ * workspace on staging.
  *
  *   npm run seed:demo                      # API at http://localhost:5000
  *   API_URL=http://host:5000 npm run seed:demo
  *
+ * Against anything but localhost it needs SEED_DEMO_PASSWORD, so a public
+ * deploy never gets accounts with the well-known local password:
+ *
+ *   API_URL=https://staging.example.com SEED_DEMO_PASSWORD=... npm run seed:demo
+ *
  * Re-running is safe: existing users log in instead of signing up, and the
  * DM is reused. The group and messages are added again each run.
  */
-const API = `${process.env.API_URL ?? "http://localhost:5000"}/api`;
+const API_BASE = (process.env.API_URL ?? "http://localhost:5000").replace(/\/+$/, "");
+const API = `${API_BASE}/api`;
+const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(API_BASE);
 
-// Shared local-only password for the demo accounts
-export const DEMO_PASSWORD = "demo-pass-2026";
+// The fixed password is for local use only; anywhere else it must come from the environment
+const DEMO_PASSWORD = process.env.SEED_DEMO_PASSWORD || (isLocal ? "demo-pass-2026" : "");
+if (!DEMO_PASSWORD) {
+  console.error(
+    `Refusing to seed ${API_BASE} with the local demo password. Set SEED_DEMO_PASSWORD.`,
+  );
+  process.exit(1);
+}
+if (DEMO_PASSWORD.length < 12 && !isLocal) {
+  console.error("SEED_DEMO_PASSWORD must be at least 12 characters for a hosted deploy.");
+  process.exit(1);
+}
 
 const PEOPLE = [
   { key: "maya", name: "Maya Fernandes", email: "maya@demo.local" },
@@ -118,7 +136,11 @@ async function main(): Promise<void> {
 
   console.log("Seeded. Sign in as any of:");
   for (const p of PEOPLE) console.log(`  ${p.email}`);
-  console.log(`Password: ${DEMO_PASSWORD}`);
+  console.log(
+    process.env.SEED_DEMO_PASSWORD
+      ? "Password: the value of SEED_DEMO_PASSWORD"
+      : `Password: ${DEMO_PASSWORD}`,
+  );
 }
 
 main().catch((err) => {
