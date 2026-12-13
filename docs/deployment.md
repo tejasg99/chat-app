@@ -1,0 +1,134 @@
+# Deploying Chat2vent
+
+How the app runs on public hosts, how to set it up the first time, and what to do on every release.
+
+## Topology
+
+```
+browser ──https──▶ Vercel (client/, Next.js)
+   │                 └─ /api/* rewrite ──https──▶ Render (server/, Express + Socket.io)
+   │                                                 ├─▶ MongoDB Atlas
+   └──wss── socket, token in the handshake ─────────▶ └─▶ Upstash Redis (cache, presence,
+                                                          rate buckets, Socket.io adapter)
+```
+
+- **Web app on Vercel.** Every REST call goes to `/api/*` on the web app's own domain, and Next rewrites it to the API. The auth cookies (refresh token, session hint, OAuth state) are first-party, so `SameSite=Lax` works and no third-party cookie rules apply.
+- **API + Socket.io on Render**, as a Docker web service (`server/Dockerfile`, `render.yaml`). The socket connects straight to the API host and authenticates with the access token, not a cookie.
+- **MongoDB Atlas** and **Upstash Redis.** The Socket.io adapter needs pub/sub, so use Upstash's TCP URL (`rediss://…`), not its REST URL.
+
+The Dockerfile works on any host that runs containers and supports WebSockets (Fly, Railway, a VM). Only `render.yaml` is Render-specific.
+
+## Environments
+
+| | Local | Staging | Production |
+|---|---|---|---|
+| Web | `npm run dev` (:3000) | Vercel preview or a staging project | Vercel production |
+| API | `npm run dev` (:5000) | Render service `chat2vent-api-staging` | Render service `chat2vent-api` |
+| Mongo | docker (`chatapp`) | Atlas DB `chat2vent_staging` | Atlas DB `chat2vent` |
+| Redis | docker | its own Upstash database | its own Upstash database |
+| Settings | `server/.env`, `client/.env.local` | host secret stores | host secret stores |
+| Template | `.env.example` | `.env.production.example` | `.env.production.example` |
+
+Staging and production share nothing: separate databases, Redis, JWT secret and origins. A shared Redis would mix presence and rate limits across both.
+
+`server/test/unit/envExample.test.ts` fails when the server reads a variable that `.env.example` or `.env.production.example` doesn't list, so the templates stay in sync with the code.
+
+### Guards
+
+- In production the API refuses to start, and lists what to fix, when the JWT secret is short or a placeholder, `CLIENT_URL` or an allowed web origin isn't public `https://`, cookies aren't secure, `TRUST_PROXY=true`, or the Google callback isn't public `https://` (`server/utils/productionConfig.ts`). It also refuses `UPLOAD_DRIVER=memory`.
+- A Vercel production or preview build fails when `API_PROXY_TARGET` or `NEXT_PUBLIC_SOCKET_URL` is missing, isn't `https://`, or points at localhost (`client/next.config.ts`).
+
+## First deploy
+
+### 1. MongoDB Atlas
+1. Create a cluster (M0 is enough for a demo; M10+ for real use, which adds backups, see below).
+2. Add a database user with `readWrite` on `chat2vent` (and a second one for `chat2vent_staging`).
+3. Network access: allow the outbound IP ranges Render lists for the service's region (the service's Connect → Outbound tab). If you'd rather not track them, `0.0.0.0/0` works and leaves the database user's password as the only guard, so make it long and random.
+4. Copy the `mongodb+srv://` string and add the database name: `…mongodb.net/chat2vent?retryWrites=true&w=majority`.
+
+### 2. Upstash Redis
+Create one database per environment, in the region closest to the Render service. Copy the **TCP** URL (`rediss://default:<password>@<host>.upstash.io:6379`). Leave `REDIS_TOKEN` empty.
+
+### 3. API on Render
+1. New → Blueprint, pick this repository. Render reads `render.yaml`, generates `JWT_ACCESS_SECRET` and asks for the values marked `sync: false`.
+2. `MONGODB_URI`, `REDIS_URL` from steps 1–2. `CLIENT_URL` is the web app's origin. If you don't know it yet, enter the Vercel project's expected `https://<project>.vercel.app` and fix it after step 4.
+3. Optional features stay off until their keys are set: Google (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) and Cloudinary (`CLOUDINARY_*`).
+4. Deploy. `https://<service>.onrender.com/health` should return `{"status":"OK",…}` with `mongo` and `redis` `up`. If the service won't start, the log lists the config problems.
+
+For staging, apply the Blueprint a second time and rename the service, or duplicate the service in the dashboard, with staging values.
+
+### 4. Web app on Vercel
+1. Import the repository, set **Root Directory** to `client`. The framework is detected as Next.js.
+2. Environment variables (Production, and Preview with the staging API):
+   - `API_PROXY_TARGET` = `https://<service>.onrender.com` (no `/api`, no trailing slash)
+   - `NEXT_PUBLIC_SOCKET_URL` = the same origin
+   - leave `NEXT_PUBLIC_API_URL` unset, so the browser uses the same-origin `/api` rewrite
+3. Deploy, then make sure the API's `CLIENT_URL` is exactly this origin (scheme and host, no path).
+
+### 5. Google sign-in (optional)
+In the Google Cloud console, add the authorized redirect URI `https://<web app>/api/auth/google/callback` (through the web app, so the session cookie is first-party), and `https://<web app>` as an authorized JavaScript origin. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on the API. `GOOGLE_CALLBACK_URL` defaults to the right value from `CLIENT_URL`.
+
+### 6. Check the proxy hop count
+Rate limits key on the client IP, which Express reads from `X-Forwarded-For` according to `TRUST_PROXY`. Behind Vercel's rewrite and Render's proxy that's normally `2`. If it's wrong, every visitor shares the proxy's address and one busy minute locks everyone out of sign-up.
+
+1. Set `LOG_CLIENT_IP=true` on the API and redeploy.
+2. Load the app and sign in. The API's request log lines now carry `ip` and `forwardedFor`.
+3. `ip` must be your own public address. If it's a Vercel or Render address, lower or raise `TRUST_PROXY` by one and check again.
+4. Remove `LOG_CLIENT_IP`: an IP is personal data and doesn't belong in routine logs.
+
+### 7. Demo data (optional)
+`npm run seed:demo` creates four users, a group and two DMs through the API. Against a hosted deploy it needs its own password:
+
+```
+API_URL=https://<web app> SEED_DEMO_PASSWORD=<12+ characters> npm run seed:demo
+```
+
+Seed staging only. The script refuses a non-localhost API without `SEED_DEMO_PASSWORD`, so a public deploy never gets accounts with the fixed local password.
+
+## Release checklist
+
+Merges to `main` deploy both apps automatically (Vercel and Render auto-deploy). For a release that changes the data model, deploy to staging first.
+
+**Before**
+- [ ] CI is green on the merge commit (Server, Client, E2E).
+- [ ] New settings are in the host secret stores for both environments (compare with `.env.production.example`).
+
+**Migrations.** Run them in a Render shell (or `docker run` of the image) against the environment's database. Every script is a dry run unless given `--apply`, and is safe to re-run.
+
+| Order | Command | When it's needed |
+|---|---|---|
+| 1 | `npm run migrate:direct-keys:prod` then `-- --apply` | Once, for databases with DMs from before Milestone 5. Gives each DM its `directKey`. Duplicate DMs are listed for a person to merge, not changed. |
+| 2 | `npm run migrate:indexes:prod` then `-- --apply` | Every release that changes an index. Creates missing indexes (the sessions TTL index, chat-member read state, the DM unique key) and drops replaced ones, which the app's startup never does. |
+| 3 | `npm run migrate:legacy-tokens:prod` then `-- --apply` | Once, for databases from before Milestone 2. Removes plaintext refresh tokens from user documents. Those users sign in once more. |
+
+Nothing needs a migration for unread counts: chat-member read state (`lastReadAt`, `lastDeliveredAt`) is created as people read chats, and older chats fall back to each message's `readBy`.
+
+**After**
+- [ ] `GET /health` on the API returns 200 with Mongo and Redis `up`.
+- [ ] Staging smoke: Actions → *Staging smoke* → Run workflow (the URL defaults to the `STAGING_URL` repository variable). Locally: `E2E_BASE_URL=https://<staging web> npm run test:e2e:smoke` in `client/`. It runs the `@smoke` journeys: sign-in page, the signed-out redirect, a wrong password, a live DM between two people (typing, presence, receipts), and reply, react and delete. Each run signs up a few `@e2e.test` users on that deploy.
+- [ ] Sign in on production by hand, send a message from two browsers, and check the socket stays connected for more than 15 minutes (one access-token lifetime).
+
+**Rollback.** Redeploy the previous build from the Render and Vercel dashboards. Migrations above only add fields and indexes or remove dead data, so the previous build runs against a migrated database.
+
+## Backups and retention
+
+- **Backups.** Atlas M10 and larger take continuous cloud backups with point-in-time restore; turn them on and keep at least 7 days. M0/M2/M5 have no backups: take a nightly `mongodump --uri "$MONGODB_URI" --gzip --archive=chat2vent-$(date +%F).gz` from a scheduled job and keep the files outside Atlas (14 dailies, 8 weeklies). Restore into a scratch database once to know it works.
+- **Redis** holds nothing that needs a backup: profile cache, presence, rate-limit buckets and Socket.io pub/sub all rebuild themselves.
+- **Uploads** live in Cloudinary. Replaced or deleted avatars are removed there. Photos stay in Cloudinary after their message is deleted: nothing removes them yet.
+- **What the database expires by itself.** Sessions are removed by a TTL index when they expire (7 days idle by default, `JWT_REFRESH_EXPIRES_IN`). One-time sign-in codes for the native app live in Redis for 60 seconds.
+- **What it keeps.** Messages (deleted ones as tombstones with the content cleared), chats, reports and deleted accounts (anonymised as "Deleted account" so conversations stay intact) are kept with no time limit. If you need a retention period, add a scheduled job that deletes messages older than it, and say so in the privacy notice.
+- **Logs.** Request logs carry a request id, path, status and user id, but not IPs unless `LOG_CLIENT_IP` is on. Keep host log retention short.
+
+## Scaling past one API instance
+
+One instance handles the baseline from Milestone 5 (200 sockets, about 16 msg/s, p95 under 50 ms). Before adding a second:
+
+- **Sticky sessions.** Render has no sticky sessions, and Socket.io's HTTP long-polling needs every request of a session to reach the same instance. Switch the client to WebSocket only (`transports: ["websocket"]` in `client/lib/socket.ts`) first. The Redis adapter already carries events between instances.
+- **HTTP rate limits** (`express-rate-limit`) count in process memory, so each instance has its own budget. Move them to a shared store such as `rate-limit-redis`. Socket rate limits already live in Redis.
+- In-memory uploads (`UPLOAD_DRIVER=memory`) are refused in production, so uploads are fine on several instances.
+
+## Known gaps
+
+- **Vercel previews.** A preview build has its own `*.vercel.app` origin. REST calls work through the rewrite, but Google sign-in returns to `CLIENT_URL`, and the socket's polling fallback is refused by CORS unless the preview origin is in the staging API's `CORS_ORIGINS`. WebSocket connections work.
+- **Direct calls to the API host** skip Vercel, so a caller can add its own `X-Forwarded-For` hops and pick the IP the login limiter sees. The limiter also keys on the email, which bounds guessing against one account per IP but not across forged IPs. Closing this fully needs the API to accept REST only from the web app (a shared secret header added by a Next.js proxy) or a per-account limit.
+- Making the CI checks required for merge is a branch-protection setting on `main` (see Milestone 7).

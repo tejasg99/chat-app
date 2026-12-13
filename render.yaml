@@ -1,0 +1,50 @@
+# Render Blueprint for the API + Socket.io server (docs/deployment.md).
+# The web app deploys to Vercel from client/, MongoDB is Atlas and Redis is Upstash.
+#
+# Values marked `sync: false` are secrets or per-environment URLs: Render asks
+# for them when the Blueprint is first applied and keeps them in its own store.
+services:
+  - type: web
+    name: chat2vent-api
+    runtime: docker
+    rootDir: server
+    dockerfilePath: ./Dockerfile
+    # Starter or above: the free plan sleeps when idle, which drops every socket
+    plan: starter
+    region: oregon
+    healthCheckPath: /health
+    # One instance. Scaling out needs a shared rate-limit store and websocket-only
+    # clients, because Render has no sticky sessions (docs/deployment.md, "Scaling").
+    numInstances: 1
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_ACCESS_EXPIRES_IN
+        value: 15m
+      - key: JWT_REFRESH_EXPIRES_IN
+        value: 7d
+      # The web app's public origin, e.g. https://chat2vent.vercel.app
+      - key: CLIENT_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      # Vercel's rewrite plus Render's proxy: two hops in front of the app
+      - key: TRUST_PROXY
+        value: "2"
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false

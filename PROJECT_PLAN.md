@@ -262,6 +262,19 @@ See section 5. Fill in coverage gaps, add the E2E suite to CI, and make the chec
 - Seed script for demo users and chats. Backup and retention notes for Mongo.
 - Release checklist: migrations (sessions collection, member `lastReadAt`, DM unique key backfill), smoke E2E against staging.
 
+**Built (2026-12-13), with these choices.** [docs/deployment.md](docs/deployment.md) is the runbook.
+- **Hosts:** the suggested ones. Web on Vercel (root `client/`), API + Socket.io on Render as a Docker web service (`server/Dockerfile`, `render.yaml` Blueprint, starter plan so sockets aren't dropped by idle sleep), Atlas and Upstash (TCP URL). The image runs on any container host; only `render.yaml` is Render-specific.
+- **The server build didn't work before this:** `tsconfig.json` has `noEmit` and the code imports `.ts` paths, so `npm run build` emitted nothing and `npm start` had no `dist/`. `tsconfig.build.json` now emits with `rewriteRelativeImportExtensions`, and CI runs the build. The image is multi-stage, production dependencies only, runs as `node`.
+- **Production guard:** with `NODE_ENV=production` the API refuses to start, listing every problem, on a short or placeholder JWT secret, a non-https or localhost `CLIENT_URL` or web origin, insecure cookies, `TRUST_PROXY=true` or a local Google callback (`utils/productionConfig.ts`). A Vercel production/preview build fails when `API_PROXY_TARGET` or `NEXT_PUBLIC_SOCKET_URL` is missing or local.
+- **Cookies and CORS:** `COOKIE_SAMESITE` (default `lax`, which fits the same-site rewrite from M2; `none` needs secure cookies). `CORS_ORIGINS` adds web origins next to `CLIENT_URL` and `MOBILE_ORIGINS`.
+- **Env files:** `.env.example` (local) and `.env.production.example` (what to put in the host's secret store; no env file on servers). A unit test fails when the server reads a variable either template doesn't list.
+- **Proxy hops:** `TRUST_PROXY=2` for Vercel → Render, checked after the first deploy with the opt-in `LOG_CLIENT_IP` (adds `ip` and `X-Forwarded-For` to request logs).
+- **Release scripts** (dry run unless `--apply`, compiled `:prod` variants for the image): `migrate:indexes` (create missing, drop replaced; startup never drops), the existing `migrate:direct-keys`, and `migrate:legacy-tokens`, which removes the plaintext `refreshToken` that pre-M2 user documents still carry. Member read state needs no migration (falls back to `readBy`).
+- **Staging smoke:** five journeys are tagged `@smoke` and run against any deploy with `E2E_BASE_URL=… npm run test:e2e:smoke`, or from Actions (*Staging smoke*, manual, `STAGING_URL` variable).
+- **Seed:** `seed:demo` refuses a non-localhost API unless `SEED_DEMO_PASSWORD` (12+ characters) is set.
+- Web pages now send `nosniff`, `X-Frame-Options: DENY`, a referrer policy and a permissions policy.
+- **Not done here:** creating the Atlas, Upstash, Render and Vercel accounts and services, and the first staging run, need your accounts. Scaling past one API instance needs websocket-only clients and a shared HTTP rate-limit store (written up in the guide, not built). Message photos aren't removed from Cloudinary when a message is deleted.
+
 ---
 
 ## 4. UI audit (unslop skill, for Milestone 6)

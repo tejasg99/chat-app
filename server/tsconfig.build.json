@@ -1,0 +1,13 @@
+{
+  // Production build: emits dist/ and rewrites the ".ts" import paths to ".js",
+  // so `npm start` runs plain Node with no TypeScript loader.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rewriteRelativeImportExtensions": true,
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["./**/*.ts"],
+  "exclude": ["node_modules", "dist", "coverage", "test", "**/*.test.ts", "vitest.config.ts", "scripts/load-smoke.ts", "scripts/e2e-db.ts"]
+}

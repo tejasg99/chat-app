@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import { productionProblems, type ProductionConfig } from "../../utils/productionConfig.ts";
+
+const good: ProductionConfig = {
+  jwtAccessSecret: "k7Qp2v9XwLr4Tz8Nm1Bc6Hd3Fj5Gs0Ya-Ue_Wi",
+  clientUrl: "https://chat.example.com",
+  allowedOrigins: ["https://chat.example.com", "capacitor://localhost"],
+  cookieSecure: true,
+  cookieSameSite: "lax",
+  trustProxy: 2,
+  googleAuth: true,
+  googleCallbackUrl: "https://chat.example.com/api/auth/google/callback",
+};
+
+describe("productionProblems", () => {
+  it("accepts a real production config, including native app schemes", () => {
+    expect(productionProblems(good)).toEqual([]);
+  });
+
+  it.each([
+    ["short", "abc123"],
+    ["the .env.example placeholder", "change_me_access_secret_change_me_access"],
+    ["a test secret", "test-access-secret-test-access-secret-x"],
+  ])("refuses a %s JWT secret", (_label, jwtAccessSecret) => {
+    expect(productionProblems({ ...good, jwtAccessSecret })).toEqual([
+      expect.stringContaining("JWT_ACCESS_SECRET"),
+    ]);
+  });
+
+  it.each(["http://chat.example.com", "https://localhost:3000", "not a url"])(
+    "refuses CLIENT_URL %s",
+    (clientUrl) => {
+      expect(productionProblems({ ...good, clientUrl })).toEqual([
+        expect.stringContaining("CLIENT_URL"),
+      ]);
+    },
+  );
+
+  it("refuses plain-http and loopback web origins", () => {
+    const problems = productionProblems({
+      ...good,
+      allowedOrigins: [...good.allowedOrigins, "http://preview.example.com", "https://127.0.0.1"],
+    });
+    expect(problems).toHaveLength(2);
+    expect(problems[0]).toContain("http://preview.example.com");
+    expect(problems[1]).toContain("https://127.0.0.1");
+  });
+
+  it("refuses insecure cookies, and SameSite=None without them", () => {
+    expect(productionProblems({ ...good, cookieSecure: false, cookieSameSite: "none" })).toEqual([
+      expect.stringContaining("COOKIE_SECURE"),
+      expect.stringContaining("COOKIE_SAMESITE"),
+    ]);
+  });
+
+  it("refuses TRUST_PROXY=true but accepts hop counts and named ranges", () => {
+    expect(productionProblems({ ...good, trustProxy: true })).toEqual([
+      expect.stringContaining("TRUST_PROXY"),
+    ]);
+    expect(productionProblems({ ...good, trustProxy: "loopback" })).toEqual([]);
+  });
+
+  it("checks the Google callback only when Google sign-in is on", () => {
+    const localCallback = { googleCallbackUrl: "http://localhost:3000/api/auth/google/callback" };
+    expect(productionProblems({ ...good, ...localCallback })).toEqual([
+      expect.stringContaining("GOOGLE_CALLBACK_URL"),
+    ]);
+    expect(productionProblems({ ...good, ...localCallback, googleAuth: false })).toEqual([]);
+  });
+});

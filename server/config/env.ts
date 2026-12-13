@@ -1,9 +1,10 @@
 import dotenv from "dotenv";
 import { parseDurationSeconds } from "../utils/duration.ts";
 import { buildAllowedOrigins, lanAddresses } from "../utils/origins.ts";
+import { productionProblems } from "../utils/productionConfig.ts";
 
 // Tests set their own env (see test/setup-env.ts) and must never pick up a developer's .env
-if (process.env.NODE_ENV !== "test") dotenv.config();
+if (process.env.NODE_ENV !== "test") dotenv.config({ quiet: true });
 
 const required = (key: string, fallback?: string): string => {
   const value = process.env[key] || fallback;
@@ -16,6 +17,11 @@ const required = (key: string, fallback?: string): string => {
 const optional = (key: string): string => process.env[key] ?? "";
 
 /** "true"/"false", a hop count, or an Express trust-proxy string like "loopback" */
+const parseSameSite = (value: string): "lax" | "strict" | "none" => {
+  if (value === "lax" || value === "strict" || value === "none") return value;
+  throw new Error(`COOKIE_SAMESITE must be "lax", "strict" or "none", got "${value}"`);
+};
+
 const parseTrustProxy = (value: string): boolean | number | string => {
   if (value === "true") return true;
   if (value === "false") return false;
@@ -61,10 +67,14 @@ export const env = {
 
   clientUrl,
   mobileOrigins: optional("MOBILE_ORIGINS"),
-  /** Origins for CORS and the socket handshake (see utils/origins.ts) */
+  /**
+   * Origins for CORS and the socket handshake (see utils/origins.ts): CLIENT_URL,
+   * plus CORS_ORIGINS (other web origins, e.g. a second domain) and MOBILE_ORIGINS
+   * (native app schemes), both comma-separated.
+   */
   allowedOrigins: buildAllowedOrigins({
     clientUrl,
-    extra: optional("MOBILE_ORIGINS"),
+    extra: [optional("CORS_ORIGINS"), optional("MOBILE_ORIGINS")].join(","),
     development: nodeEnv === "development",
     addresses: nodeEnv === "development" ? lanAddresses() : [],
   }),
@@ -78,6 +88,12 @@ export const env = {
   // ── Cookies & proxies ──
   /** Secure (HTTPS-only) cookies. Defaults to on in production; override with COOKIE_SECURE. */
   cookieSecure: (optional("COOKIE_SECURE") || String(nodeEnv === "production")) === "true",
+  /**
+   * SameSite for the auth cookies. "lax" fits the default topology, where the browser
+   * reaches the API through the web app's /api rewrite, so the cookies are first-party.
+   * "none" (with secure cookies) only if the browser calls a different site's API directly.
+   */
+  cookieSameSite: parseSameSite(optional("COOKIE_SAMESITE") || "lax"),
   /**
    * Express "trust proxy", so req.ip is the browser's address when the API sits
    * behind the Next.js /api rewrite or a load balancer. Defaults to loopback only.
@@ -105,3 +121,11 @@ export const features = {
     uploadDriver === "memory" ||
     Boolean(cloudinaryCloudName && cloudinaryApiKey && cloudinaryApiSecret),
 } as const;
+
+// Refuse to start a production server with development settings (see utils/productionConfig.ts)
+if (env.nodeEnv === "production") {
+  const problems = productionProblems({ ...env, googleAuth: features.googleAuth });
+  if (problems.length) {
+    throw new Error(`Unsafe production config:\n  - ${problems.join("\n  - ")}`);
+  }
+}
