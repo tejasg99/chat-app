@@ -56,6 +56,11 @@ export function describeSystem(
       return `${actor} removed ${targets} as admin`;
     case "admin_assigned":
       return actorIsMe ? "You're now an admin" : `${actor} is now an admin`;
+    case "random_match": {
+      // Worded from the reader's side: whoever isn't you
+      const other = actorIsMe ? system.targets[0] : system.actor;
+      return `You and ${other?.name || "someone"} were matched at random`;
+    }
     default:
       return "";
   }

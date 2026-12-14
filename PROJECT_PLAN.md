@@ -2,7 +2,7 @@
 
 _Prepared 2026-12-04 from a full read of `server/` and `client/`, plus typecheck, lint and a production build of both apps._
 
-This plan has three parts: **functionality** (Milestones 0–5), **UI redesign** (Milestone 6) and **testing** (set up in Milestone 0, extended at every milestone, finished in Milestone 7). Milestone 8 covers deployment. Each milestone ends with exit criteria so it can be built, checked and merged on its own.
+This plan has three parts: **functionality** (Milestones 0–5), **UI redesign** (Milestone 6) and **testing** (set up in Milestone 0, extended at every milestone, finished in Milestone 7). Milestone 8 covers deployment, and Milestone 9 adds random matching. Each milestone ends with exit criteria so it can be built, checked and merged on its own.
 
 ---
 
@@ -275,6 +275,20 @@ See section 5. Fill in coverage gaps, add the E2E suite to CI, and make the chec
 - Web pages now send `nosniff`, `X-Frame-Options: DENY`, a referrer policy and a permissions policy.
 - **Not done here:** creating the Atlas, Upstash, Render and Vercel accounts and services, and the first staging run, need your accounts. Scaling past one API instance needs websocket-only clients and a shared HTTP rate-limit store (written up in the guide, not built). Message photos aren't removed from Cloudinary when a message is deleted.
 
+### Milestone 9: Random matching (S)
+**Goal:** start a chat without knowing anyone's name or email. A user asks to be matched and is paired with another online user who is asking too, in a new direct chat.
+
+- **Both sides opt in.** Only people who pressed "Find someone" are paired, so nobody gets a chat from a stranger they didn't ask for. If no one else is looking, you wait (the dialog says so after 20 s) until someone is.
+- **Never matched with:** yourself, anyone either side has blocked, or anyone you already have (or had) a direct chat with.
+- **Server:** the waiting room is one Redis sorted set (`match:queue`, user id → when they started waiting), shared by every node. Claiming the longest-waiting compatible person, or joining the queue when there is none, is one Lua script, so two people asking at once always pair with each other. A claimed partner who has no live socket (an entry left by a crashed node) is skipped. The pair gets a new DM through the normal `getOrCreateDirectChat` path (`chat:new` to both), opened by a `random_match` system message ("You and Grace were matched at random"). The person who was waiting gets `match:found`.
+- **Socket events:** `match:find` (ack: `matched` with the chat, or `waiting`) and `match:cancel`. Both go through the guard: no payload, rate limited per user (`match:find`: 5 in a row, then one every 5 s). Disconnecting the socket that asked leaves the queue, so the queue only holds people who are online and looking. A new `{ blockedUsers: 1 }` index on users answers "who blocked me?"; run `migrate:indexes` on release.
+- **Client:** "Random match" in the New chat menu and in the empty chat list opens `RandomMatchModal` (`useRandomMatch` hook). It explains matching first, shows a live waiting state with "Stop looking", opens the chat when matched, and cancels the search when the dialog closes. A search in progress asks again after a reconnect. The waiting dots are the typing dots, moved into a shared `LiveDots` (live, so allowed to loop).
+
+**Tests:** socket integration tests (`server/test/integration/match.test.ts`: pairing, self, cancel, disconnect, blocks both ways, existing DMs, stale entries, rate limit) and component tests for the dialog and the system message wording.
+
+**Built (2026-12-14).** Checked by hand with two local accounts: one waiting in the browser, the other asking over a socket; the waiting browser opened the new chat with the matched note.
+- **Not done here:** no E2E journey yet (it needs two browser contexts asking at once). No filters (language, interests) and no "skip to the next person"; a match is an ordinary DM, so block and report work as usual.
+
 ---
 
 ## 4. UI audit (unslop skill, for Milestone 6)
@@ -392,4 +406,4 @@ _Audit method: unslop by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)),
 5. ~~**UI direction (4.1)**~~: confirmed as written on 2026-12-04.
 
 ## 7. Suggested order
-M0 → M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8. M5 items can be pulled forward into M3/M4 where they touch the same files (socket validation goes well with M3). M6 can begin with the visual review and tokens while M4 is in progress, since those don't depend on each other.
+M0 → M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8 → M9. M5 items can be pulled forward into M3/M4 where they touch the same files (socket validation goes well with M3). M6 can begin with the visual review and tokens while M4 is in progress, since those don't depend on each other.

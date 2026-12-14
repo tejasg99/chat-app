@@ -75,6 +75,9 @@ userSchema.index(
   { weights: { name: 10, email: 5 }, name: "user_search_text_index" },
 );
 
+// "Who has blocked me?" (random matching skips them)
+userSchema.index({ blockedUsers: 1 });
+
 // ─── Pre-save: hash password ──────────────────────────────────────────────────
 userSchema.pre("save", async function () {
   // Only hash if password was modified

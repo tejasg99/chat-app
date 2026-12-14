@@ -2,6 +2,7 @@ import type { Server, Socket } from "socket.io";
 import { registerPresenceHandlers } from "./handlers/presence.handler.ts";
 import { registerChatHandlers } from "./handlers/chat.handler.ts";
 import { registerAuthHandlers } from "./handlers/auth.handler.ts";
+import { registerMatchHandlers } from "./handlers/match.handler.ts";
 import type {
   ServerToClientEvents,
   ClientToServerEvents,
@@ -17,4 +18,5 @@ export const registerSocketHandlers = (io: IoType, socket: SocketType): void => 
   registerAuthHandlers(io, socket);
   registerPresenceHandlers(io, socket);
   registerChatHandlers(io, socket);
+  registerMatchHandlers(io, socket);
 };

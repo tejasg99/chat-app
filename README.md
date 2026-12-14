@@ -68,6 +68,7 @@ A production-ready real-time chat application built with an emphasis on design a
 - Live send/receive using Socket.io for text, and images via REST multipart (needs Cloudinary) with upload progress.
 - Reliable sending: messages show at once as pending, are confirmed by the server, and offer Retry if they fail. Nothing is duplicated or lost across a dropped connection, and missed messages are fetched on reconnect.
 - Direct messages and multi-member group chats. New chats, added members and removals show up live for everyone involved.
+- Random match: get paired with another online user who is also looking, in a new direct chat (both sides opt in; never across a block or with someone you already chat with).
 - Every chat stays live, not just the open one: order, previews and server-counted unread badges. The unread total shows in the tab title, with optional browser notifications.
 - Read receipts: sent, delivered and seen ticks; "Seen by N" in groups.
 - Optimistic emoji reactions.

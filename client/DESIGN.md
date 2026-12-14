@@ -68,7 +68,7 @@ Radius grows with size: 6 for small chips, 8 for controls, 10–12 for inputs an
 
 - One curve, `--ease-out` = `cubic-bezier(0.22, 1, 0.36, 1)`. Hover and press transitions are 150ms. Menus and entering content take 160–220ms (`animate-rise`).
 - Transitions are named (`transition-colors`, `transition-[transform,opacity]`). There is no `transition-all`.
-- Only live things loop. The typing dots do.
+- Only live things loop: the typing dots, and the same dots (`components/shared/LiveDots.tsx`) while a random match is being looked for.
 - `prefers-reduced-motion` turns off animations and transitions.
 - Themes switch through `next-themes` with `disableTransitionOnChange`, so there's no flash and no fade.
 

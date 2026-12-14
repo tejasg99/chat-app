@@ -168,6 +168,8 @@ export const describeSystemEvent = (
         : `${actor} removed ${who} as admin`;
     case "admin_assigned":
       return `${actor} is now an admin`;
+    case "random_match":
+      return `${actor} and ${who} were matched at random`;
   }
 };
 

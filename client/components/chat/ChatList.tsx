@@ -8,6 +8,7 @@ import {
   Search,
   Settings,
   ShieldAlert,
+  Shuffle,
   SquarePen,
   Sun,
   Users,
@@ -25,6 +26,7 @@ import { UserAvatar } from "@/components/user/UserAvatar";
 import { Wordmark } from "@/components/brand/Wordmark";
 import { NewDirectChatModal } from "@/components/modals/NewDirectChatModal";
 import { NewGroupChatModal } from "@/components/modals/NewGroupChatModal";
+import { RandomMatchModal } from "@/components/modals/RandomMatchModal";
 import { ChatListSkeleton } from "@/components/skeletons/ChatListSkeleton";
 import { EmptyChats } from "@/components/empty-states/EmptyChats";
 import { NotificationPrompt } from "./NotificationPrompt";
@@ -51,6 +53,7 @@ export function ChatList() {
   const [search, setSearch] = useState("");
   const [showDirectModal, setShowDirectModal] = useState(false);
   const [showGroupModal, setShowGroupModal] = useState(false);
+  const [showMatchModal, setShowMatchModal] = useState(false);
   const router = useRouter();
 
   useEffect(() => {
@@ -69,7 +72,12 @@ export function ChatList() {
     if (isLoading) return <ChatListSkeleton count={7} />;
 
     if (chats.length === 0 && !term) {
-      return <EmptyChats onNewChat={() => setShowDirectModal(true)} />;
+      return (
+        <EmptyChats
+          onNewChat={() => setShowDirectModal(true)}
+          onRandomMatch={() => setShowMatchModal(true)}
+        />
+      );
     }
 
     if (filtered.length === 0) {
@@ -117,6 +125,10 @@ export function ChatList() {
               <DropdownMenuItem onClick={() => setShowGroupModal(true)}>
                 <Users />
                 New group
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setShowMatchModal(true)}>
+                <Shuffle />
+                Random match
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -210,6 +222,7 @@ export function ChatList() {
         open={showGroupModal}
         onOpenChange={setShowGroupModal}
       />
+      <RandomMatchModal open={showMatchModal} onOpenChange={setShowMatchModal} />
     </>
   );
 }

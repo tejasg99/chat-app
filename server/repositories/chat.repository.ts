@@ -136,6 +136,15 @@ export const findGroupIdsByUserId = async (userId: string): Promise<string[]> =>
   return chats.map((c) => c._id.toString());
 };
 
+/** Everyone the user has ever had a direct chat with, active or not. */
+export const findDirectPartnerIds = async (userId: string): Promise<string[]> => {
+  const ids: Types.ObjectId[] = await Chat.distinct("members", {
+    members: userId,
+    type: "direct",
+  }).exec();
+  return ids.map(String).filter((id) => id !== userId);
+};
+
 /** Active direct chats a user belongs to, populated like the chat list. */
 export const findDirectChatsByUserId = async (userId: string): Promise<IChat[]> =>
   Chat.find({ members: userId, type: "direct", isActive: true })
