@@ -20,6 +20,12 @@ export const findUserNames = async (ids: string[]): Promise<Map<string, string>>
   return new Map(users.map((u) => [u._id.toString(), u.name]));
 };
 
+/** Ids of the users who have `userId` on their block list. */
+export const findUserIdsBlocking = async (userId: string): Promise<string[]> => {
+  const ids: Types.ObjectId[] = await User.distinct("_id", { blockedUsers: userId }).exec();
+  return ids.map(String);
+};
+
 export const userHasPassword = async (id: string): Promise<boolean> =>
   !!(await User.exists({ _id: id, password: { $type: "string" } }).exec());
 

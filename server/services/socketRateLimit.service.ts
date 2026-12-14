@@ -29,6 +29,9 @@ export const SOCKET_LIMITS = {
   "typing:start": { capacity: 10, perSecond: 2 },
   "typing:stop": { capacity: 10, perSecond: 2 },
   "auth:refresh": { capacity: 5, perSecond: 0.1 },
+  // Each find scans the queue and may create a chat: a few in a row, then one every 5 s
+  "match:find": { capacity: 5, perSecond: 0.2 },
+  "match:cancel": { capacity: 10, perSecond: 1 },
 } as const satisfies Record<string, BucketConfig>;
 
 export type LimitedEvent = keyof typeof SOCKET_LIMITS;

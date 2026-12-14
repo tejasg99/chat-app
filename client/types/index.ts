@@ -107,7 +107,9 @@ export type SystemEvent =
   | "group_avatar_changed"
   | "admin_promoted"
   | "admin_demoted"
-  | "admin_assigned";
+  | "admin_assigned"
+  /** A direct chat started by random matching */
+  | "random_match";
 
 /** What a system message records; names are as they were at the time */
 export interface ISystemInfo {
@@ -234,6 +236,11 @@ export type SendMessageAck =
   | { ok: true; message: IMessage }
   | { ok: false; error: string };
 export type MessageAck = SendMessageAck;
+/** Reply to `match:find`: paired now, or waiting for someone else to ask */
+export type MatchAck =
+  | { ok: true; status: "matched"; chat: IChat }
+  | { ok: true; status: "waiting" }
+  | { ok: false; error: string };
 
 export interface ServerToClientEvents {
   "message:new": (message: INewMessage) => void;
@@ -249,6 +256,8 @@ export interface ServerToClientEvents {
   "chat:new": (chat: IChat) => void;
   "chat:updated": (chat: IChat) => void;
   "chat:removed": (data: { chatId: string }) => void;
+  /** Someone asked for a random match while you were waiting */
+  "match:found": (data: { chat: IChat }) => void;
   "user:online": (data: { userId: string }) => void;
   "user:offline": (data: { userId: string; lastSeen: string }) => void;
   "presence:snapshot": (data: { online: string[] }) => void;
@@ -288,6 +297,10 @@ export interface ClientToServerEvents {
   }) => void;
   "typing:start": (data: { chatId: string }) => void;
   "typing:stop": (data: { chatId: string }) => void;
+  /** Pair me with someone else who is looking, or wait for them */
+  "match:find": (ack: (res: MatchAck) => void) => void;
+  /** Stop waiting for a random match */
+  "match:cancel": (ack?: (res: { ok: boolean }) => void) => void;
   /** Hand the live socket a refreshed access token */
   "auth:refresh": (token: string, ack?: (res: { ok: boolean }) => void) => void;
 }

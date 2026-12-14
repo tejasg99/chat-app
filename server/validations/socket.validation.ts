@@ -25,6 +25,9 @@ export const socketSchemas = {
   }),
   "typing:start": z.object({ chatId: objectIdSchema }),
   "typing:stop": z.object({ chatId: objectIdSchema }),
+  // Ack-only events: nothing to send
+  "match:find": z.undefined(),
+  "match:cancel": z.undefined(),
   // A JWT is three base64url parts; anything much longer is not ours
   "auth:refresh": z.string().min(1).max(4096),
 } as const;

@@ -132,7 +132,9 @@ export type SystemEvent =
   | "admin_promoted"
   | "admin_demoted"
   /** Nobody was admin any more, so the server made `actor` one */
-  | "admin_assigned";
+  | "admin_assigned"
+  /** A direct chat started by random matching: `actor` asked, `targets[0]` was waiting */
+  | "random_match";
 
 /** A user named in a system message, with their name at the time */
 export interface ISystemUser {
@@ -388,6 +390,11 @@ export interface ReceiptPayload {
 
 export type SendMessageAck = { ok: true; message: MessageDTO } | { ok: false; error: string };
 export type MessageAck = SendMessageAck;
+/** Reply to `match:find`: paired now, or waiting for someone to ask */
+export type MatchAck =
+  | { ok: true; status: "matched"; chat: ChatDTO }
+  | { ok: true; status: "waiting" }
+  | { ok: false; error: string };
 
 export interface ServerToClientEvents {
   "message:new": (message: NewMessagePayload) => void;
@@ -409,6 +416,8 @@ export interface ServerToClientEvents {
   "chat:updated": (chat: ChatDTO) => void;
   /** You are no longer a member of this chat */
   "chat:removed": (data: { chatId: string }) => void;
+  /** Someone asked for a random match while you were waiting: here's your chat */
+  "match:found": (data: { chat: ChatDTO }) => void;
   "user:online": (data: { userId: string }) => void;
   "user:offline": (data: { userId: string; lastSeen: string }) => void;
   /** Sent once on connect: which of your contacts are online right now */
@@ -442,6 +451,10 @@ export interface ClientToServerEvents {
   "message:react": (data: { messageId: string; chatId: string; emoji: string }) => void;
   "typing:start": (data: { chatId: string }) => void;
   "typing:stop": (data: { chatId: string }) => void;
+  /** Pair me with someone else who is looking right now, or wait for them */
+  "match:find": (ack?: (res: MatchAck) => void) => void;
+  /** Stop waiting for a random match */
+  "match:cancel": (ack?: (res: { ok: boolean }) => void) => void;
   /** Hands the socket a refreshed access token so it isn't disconnected at expiry */
   "auth:refresh": (token: string, ack?: (res: { ok: boolean }) => void) => void;
 }
@@ -459,4 +472,6 @@ export interface SocketData {
   sessionId: string;
   /** Access-token expiry, ms since epoch */
   tokenExpiresAt: number;
+  /** This socket put the user in the random-match queue */
+  waitingForMatch?: boolean;
 }
