@@ -2,7 +2,7 @@
 
 _Prepared 2026-12-04 from a full read of `server/` and `client/`, plus typecheck, lint and a production build of both apps._
 
-This plan has three parts: **functionality** (Milestones 0–5), **UI redesign** (Milestone 6) and **testing** (set up in Milestone 0, extended at every milestone, finished in Milestone 7). Milestone 8 covers deployment, and Milestone 9 adds random matching. Each milestone ends with exit criteria so it can be built, checked and merged on its own.
+This plan has three parts: **functionality** (Milestones 0–5), **UI redesign** (Milestone 6) and **testing** (set up in Milestone 0, extended at every milestone, finished in Milestone 7). Milestone 8 covers deployment, and Milestone 9 adds random matching. Milestones 10–16 cover **security and privacy**, from the audit in section 8 (2026-12-15). Each milestone ends with exit criteria so it can be built, checked and merged on its own.
 
 ---
 
@@ -289,6 +289,120 @@ See section 5. Fill in coverage gaps, add the E2E suite to CI, and make the chec
 **Built (2026-12-14).** Checked by hand with two local accounts: one waiting in the browser, the other asking over a socket; the waiting browser opened the new chat with the matched note.
 - **Not done here:** no E2E journey yet (it needs two browser contexts asking at once). No filters (language, interests) and no "skip to the next person"; a match is an ordinary DM, so block and report work as usual.
 
+### Milestone 10: Urgent security fixes (S–M)
+**Goal:** close everything in section 8 that a stranger or any signed-in user can exploit today. Ship this before any new feature. Finding numbers (S11 and up) refer to section 8.
+
+- **Dependencies (S14).** Next.js to 16.5.1 or later, then the non-major fixes for the rest (`npm audit fix` covers every production advisory in both apps). Move `shadcn` to `devDependencies`: only its CSS is used, at build time, and it brings an MCP SDK and a web server into the production tree.
+- **Mongoose upgrade trap (S24).** Mongoose 9.11.4 and later make `sanitizeFilter: true` in `config/db.ts` start working. It has never worked, and with it on the app's own queries fail: the chat list, sending, sessions and search all returned 500 in a probe. In the same commit as the upgrade, remove the option (and from `test/helpers/db.ts`) and make input validation the guard, with a test per route that an operator object like `{ "$ne": null }` is refused.
+- **Account pre-hijacking (S11).** Until email verification exists (M11): when Google sign-in links to an existing password account whose email was never verified, remove the password, end every session, then link. Add a unique partial index on `googleId`.
+- **Avatar URLs (S12, S13).** Drop `avatar` from `updateProfileSchema` and `createGroupChatSchema`; avatars change only through the upload routes. Store the Cloudinary `publicId` next to the URL and delete by that, never by parsing a URL. A one-off script lists users and groups whose avatar isn't ours or Google's, and clears them with `--apply`.
+- **Refresh token exposure (S16).** Return a refresh token in the body only when the request sent it in the body, never when it came from the cookie.
+- **Login throttling (S15).** Add a per-account failure limit (with a growing delay, not a hard lockout that lets a stranger lock people out) and a per-IP failure limit, both in Redis so they survive restarts. Refuse REST calls that skip Vercel: a secret header added on the web side and checked by the API, which makes `TRUST_PROXY=2` true for every REST request.
+- **Uploads (S19, first half).** Check membership and the block state before the file is parsed or sent to Cloudinary.
+- **Blocked reactions (S20, first half).** Reactions go through the same `requireCanPost` check as messages, and the emoji must be a real single emoji.
+
+**Tests:** one regression test per finding that fails before the fix. The probes in section 8 describe each one.
+**Exit:** `npm audit --omit=dev` shows no high or critical advisory in either app. Every 🔴 in section 8 has a passing regression test.
+
+### Milestone 11: Account security (M)
+**Goal:** an account belongs to whoever controls its email, and stays theirs.
+
+- **Email sending.** Pick a provider (Resend, Postmark or SES) behind a small `mail.service.ts`, with a driver that logs to the console in dev and tests.
+- **Email verification (S11).** New accounts verify by link: a single-use, hashed, 24-hour token. Unverified accounts can sign in, but can't start chats, be found in search or use random match. Existing accounts verify on next sign-in.
+- **Password reset** by the same kind of token (30 minutes). It ends every session. The reply is the same whether or not the address exists.
+- **Passwords (S26).** At least 10 characters, checked against the Have I Been Pwned range API (only the first 5 characters of the hash leave the server). Refuse more than 72 bytes instead of silently cutting. Existing passwords keep working until changed.
+- **No account enumeration (S25).** Same message and same work for an unknown email, a Google-only account and a wrong password (compare against a dummy hash). Sign-up answers "check your email" either way.
+- **Two-step sign-in.** TOTP with recovery codes, optional for users and required for admins. Passkeys are a later option.
+- **Sessions (S31).** A 90-day absolute limit on top of the 7-day idle one. Email on a sign-in from a new device. Deleting an account, changing the email and turning off two-step need a fresh sign-in (password, or Google again for Google-only accounts, which today need nothing).
+- **Login CSRF (S29).** Remove `express.urlencoded` and refuse auth requests whose `Origin` isn't an allowed one.
+- **Admin (S33).** An append-only log of moderation actions (who, what, when, why), shown on the admin page. Reporter emails hidden unless opened.
+
+**Tests:** integration tests for token reuse and expiry, reset ending sessions, response parity for enumeration, two-step sign-in. E2E for verify and reset using the dev mail driver.
+**Exit:** someone who signs up with another person's email gets nothing from it. No sign-in, sign-up or reset response says whether an address is registered.
+
+### Milestone 12: Abuse resistance and web hardening (M)
+**Goal:** one bad client can't flood people, the server or the bill, and an injected script can't do much.
+
+- **Content Security Policy (S17).** Nonce-based `script-src` set in `proxy.ts`, `connect-src` limited to self and the socket host, `img-src` to self, Cloudinary and Google avatars, `frame-ancestors 'none'`. Ship as report-only first. Add HSTS explicitly. A nonce makes pages render dynamically, so check load times.
+- **REST limits match socket limits (S19).** REST sends, edits, deletes and reactions spend from the same per-user Redis buckets as the socket events. New buckets for starting DMs, creating groups, adding members, reports, search and uploads (count and bytes per day). Move `express-rate-limit` to a Redis store.
+- **Sockets (S28).** `maxHttpBufferSize` 64 kB, at most 10 sockets per user, a handshake limit per IP, websocket-only transport (also needed for scaling). Re-check membership after joining rooms, so someone removed during the handshake can't stay in the room. Keep failing open when Redis is down, but with a small in-process fallback limit.
+- **Clean errors (S30).** One ObjectId check for every id and cursor in a route, so bad ids get 404 or 422, not 500. Socket acks send only `ApiError` messages; anything else becomes "Something went wrong".
+- **Image optimizer (S36).** Limit `remotePatterns` to our own Cloudinary cloud and folder.
+- **Supply chain (S35).** CI: `permissions: contents: read`, actions pinned to commit SHAs, an `npm audit --omit=dev --audit-level=high` step, Dependabot, CodeQL and secret scanning.
+
+**Tests:** limit tests for each new bucket, REST and socket sharing one budget, the handshake race, a Playwright check that pages load with no CSP violation.
+**Exit:** CSP enforced with no violations in the E2E run. No single account can send more than the socket limit by any route.
+
+### Milestone 13: Privacy controls (M)
+**Goal:** people decide who can see and reach them.
+
+- **Privacy settings**, stored on the user and enforced on the server: last seen and online (everyone, people I chat with, nobody), read receipts on or off, typing on or off, who can message me, who can add me to groups, findable by email on or off. Receipts and last seen are mutual: hide yours and you don't see others'.
+- **Blocking that holds (S20).** A blocked person gets no presence, last seen, typing, receipts or avatar changes, over REST or socket. `GET /users/:id` answers as if the profile were private.
+- **Profiles (S21).** People you share no chat with see name and avatar only.
+- **Message requests (S27).** A first DM from someone you share no chat with lands in "Requests": no receipts or notifications, photos not loaded, at most 3 messages until you accept. Accept, delete or block. Random matches skip this, since both sides asked.
+- **Group invites (S27).** Being added by someone outside your allowed list becomes an invite to accept. New members see history only from when they joined (per group, default on).
+- **Search (S22).** Take `email` out of the text index. An email matches only when typed in full, and only if that person allows it. Needs `migrate:indexes`.
+- **Private photos (S18).** Upload as Cloudinary `authenticated` assets and serve them through short-lived signed URLs, handed out only to current members. Strip EXIF and GPS data explicitly and test it. Migrate existing photos.
+- **This device (S34).** Setting to hide message text in notifications. Drafts cleared after 7 days. `Clear-Site-Data` on sign-out.
+
+**Tests:** a matrix test of viewer (stranger, contact, blocked) against field (last seen, online, typing, receipt, avatar) over REST and sockets. Component tests for the settings page. E2E for a message request.
+**Exit:** two accounts that blocked each other can't learn anything new about each other. A photo URL stops working after it expires and after its message is deleted.
+
+### Milestone 14: Deleting and disappearing messages (M–L)
+**Goal:** when someone removes a message it is really gone, and they choose for whom.
+
+Where it stands: today's single "Delete" is already delete for everyone (the text is wiped and a "Message deleted" note stays), but the photo file stays on Cloudinary at a working URL.
+
+- **Keep evidence first (S23).** A report saves its own copy of the reported message and the 5 before it, readable by admins only and deleted 90 days after the report closes. Only members of the chat can report a message. This must land before anything below, or disappearing messages become a way to abuse people without trace.
+- **Delete for everyone.** Keep today's rule (sender, no time limit). Also delete the photo from Cloudinary, through a retried queue so a Cloudinary outage doesn't lose the deletion. Group admins can remove anyone's message ("Removed by an admin").
+- **Delete for me.** `hiddenFor: [userId]` on the message (groups are capped at 50). Every read path has to respect it: history, unread counts, reply previews and the chat list preview. `chat.lastMessage` is shared by all members, so the preview needs a per-user lookup when the latest message is hidden. Your other devices get `message:hidden` through your user room.
+- **API.** `DELETE /messages/:id?scope=me|everyone`, with the same `scope` on the socket event. The menu shows both choices on your own messages and "Delete for me" on others'. Multi-select for several messages.
+- **Clear chat and delete chat.** A `clearedAt` mark per member in `ChatMemberState`: messages before it aren't served to that person. A deleted chat comes back on the next message, without the old history.
+- **Disappearing messages.** Per-chat timer: off, 24 hours, 7 days or 90 days. Either person can change it in a DM, admins in a group. A system message records each change, and it applies to new messages only. A default for new chats sits in Settings.
+  - The message gets `expiresAt` when sent. Every read filters on it, because Mongo's TTL job runs only about once a minute.
+  - A sweeper (one node at a time, Redis lock) deletes photos, messages and reply previews, fixes `lastMessage`, and emits `message:expired`. A TTL index an hour later is the safety net; TTL alone would leave the photos behind.
+  - Clients remove messages on their own timer too, including from the query cache and open notifications.
+- **View-once photos** (optional): the signed URL from M13 is issued once per recipient.
+- **Your data (S37).** Export my data (JSON plus photos). Account deletion offers "also delete my messages". Retention periods for sessions, reports and logs written down on a privacy page.
+
+Say plainly in the UI that none of this stops a screenshot, and in the privacy page that database backups keep deleted content until they rotate out (7 days or more, see `docs/deployment.md`).
+
+**Tests:** delete for me against every read path, sweeper (photo removed, preview fixed, crash halfway), a timer change affecting only new messages, reporting a message that then expires. E2E with a short timer in the test env.
+**Exit:** after delete for everyone or expiry, the text is in no collection except an open report, and the photo URL returns 404.
+
+### Milestone 15: End-to-end encrypted direct chats (L)
+**Goal:** only the two people in a DM can read it. Not the server, the database host or whoever runs the app.
+
+**Start with a spike (1 session) that ends in a written protocol choice.** Use an audited implementation; don't design one. Candidates: MLS (RFC 9420, e.g. OpenMLS compiled to WebAssembly), which also covers groups in M16, or Matrix's vodozemac (Olm/Megolm) in WebAssembly. Signal's official library targets Node and native apps, not browsers. Recommended: MLS, if the spike shows a maintained browser build.
+
+- **Keys.** Each device makes its own identity key. Private keys stay in IndexedDB as non-extractable WebCrypto keys where the library allows it, or wrapped by one. The server stores public keys and one-time prekeys only.
+- **Messages.** New `type: "encrypted"` holding the ciphertext, one copy per recipient device (or per MLS group). The server still sees who, when and size; say so in the app.
+- **Several devices, and history.** A new device can't read old messages unless the user restores a key backup, encrypted with a recovery phrase the server never sees. Lose every device and the phrase, and the history is lost. The UI has to say this before it's turned on.
+- **Verification.** A safety number or QR code to compare, and a note in the chat when someone's keys change.
+- **Photos.** Encrypt in the browser with a one-time key sent inside the message. Cloudinary can't resize or check encrypted files, so resize in the browser first and store the result as a plain file (R2, S3 or Cloudinary `raw`).
+- **What changes elsewhere:**
+  - Reports: the reporter's app sends the decrypted messages, with a proof the server can check that they weren't made up (message franking).
+  - Chat list previews, reply previews and notifications are decrypted on the device. Edits are new ciphertexts.
+  - Server-side message search is off the table; search on the device instead.
+  - Old messages stay as they are and are labelled "not encrypted".
+  - WebCrypto needs https or localhost, so testing from a phone over plain http on the LAN stops working. Use a dev certificate.
+- **Honest limit.** In a web app the server delivers the code that does the encrypting, so a hacked server could ship code that leaks keys. The M12 CSP, pinned dependencies and no third-party scripts lower that risk but don't remove it. The native app would.
+
+**Depends on:** M12 (CSP: any XSS reads everything), M14 (evidence copies, and expiry that works on ciphertext).
+**Tests:** test vectors from the protocol, two devices per user, lost and reordered messages, key change warning, and an integration test that the database and logs never contain the text.
+**Exit:** a full database dump plus server logs reveals no DM text or photos. An outside review of the key handling before it's called "end-to-end encrypted" in public.
+
+### Milestone 16: Encrypted groups (L)
+**Goal:** the same promise for groups of up to 50.
+
+- Group keys change whenever someone joins, leaves or adds a device, so removed members can't read later messages and new ones can't read earlier ones.
+- Membership changes are signed by an admin's device, so the server can't quietly add a listener.
+- Group name and photo encrypted too. System messages stay readable by the server, since it needs membership to deliver.
+- Every member's app must support it before a group switches over.
+
+**Tests:** join, leave and remove with three or more devices online and offline, two admins changing members at once, load smoke at 50 members.
+**Exit:** M15's exit criteria hold for groups.
+
 ---
 
 ## 4. UI audit (unslop skill, for Milestone 6)
@@ -404,6 +518,75 @@ _Audit method: unslop by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)),
 3. **Message editing, search, delete-for-me** in M4: in or out?
 4. **Native app:** keep the mobile auth paths compatible (planned) but don't build the app here. Confirm.
 5. ~~**UI direction (4.1)**~~: confirmed as written on 2026-12-04.
+6. **Email provider** (M11): Resend, Postmark or SES. Verification and password reset need one, plus a domain to send from.
+7. **What "encrypted" should mean** (M15): end-to-end, so not even you can read chats (recommended, and what the milestone assumes), or encrypted in the database only, which is far smaller but leaves the server able to read everything. End-to-end means people can lose their history, and moderators see only what's reported.
+8. **Encryption on by default or opt-in** (M15). Recommended: on for every new DM once it's proven, with no mix of modes inside one chat.
+9. **Delete for everyone** (M14): keep it unlimited as today (recommended), or a time window such as 48 hours.
+10. **Message requests** (M13): on by default (recommended), or only when the person chooses.
 
 ## 7. Suggested order
-M0 → M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8 → M9. M5 items can be pulled forward into M3/M4 where they touch the same files (socket validation goes well with M3). M6 can begin with the visual review and tokens while M4 is in progress, since those don't depend on each other.
+M0 → M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8 → M9 → M10 → M11 → M12 → M13 → M14 → M15 → M16. M5 items can be pulled forward into M3/M4 where they touch the same files (socket validation goes well with M3). M6 can begin with the visual review and tokens while M4 is in progress, since those don't depend on each other.
+
+For the security milestones: **M10 comes before anything else and before a public launch.** M11 and M12 don't depend on each other. M14 can go ahead of M13 if deleting and disappearing messages matter more to you, but it then has to bring M13's signed photo URLs with it. M15 needs M12 and M14 finished first.
+
+---
+
+## 8. Security and privacy audit (for Milestones 10–16)
+
+_Run on 2026-12-15 against `m9-random-match` (b8aeb20). It covered all server source, the client's auth, network, storage and message-rendering code, the CI and deployment config, git history (scanned for committed secrets) and `npm audit` for both apps. No application code was changed. Findings marked **Probed** were reproduced with throwaway tests against the in-memory test database, with Cloudinary mocked; **Code** means found by reading; **Advisory** means published against the installed version._
+
+**Verdict:** the foundations are good, but four problems need fixing before the app is public: two let one user harm another's account or photos, one removes the limit on password guessing, and one is a set of outdated packages. Privacy is the larger gap: the server can read every message, deleted photos stay online, and blocking leaks.
+
+Severity here: 🔴 exploitable now with real harm, fix first · 🟠 real weakness or privacy gap · 🟡 hardening.
+
+### 8.1 Findings
+| # | Sev | Finding | Where | Checked | Fix in |
+|---|---|---|---|---|---|
+| S11 | 🔴 | **Account pre-hijacking.** Emails are never verified, so anyone can sign up with someone else's address. When the real owner later uses Google sign-in, Google is linked to that same account, and the attacker's password **and** open session keep working. They can then read everything the victim writes. | `auth.service.ts` `googleAuthService` | Probed | M10, M11 |
+| S12 | 🔴 | **Any user can delete any other user's or group's photo.** `PATCH /users/me` accepts any avatar URL. Set yours to the victim's photo URL, change it again, and the server deletes "your old photo", which is theirs. | `user.validation.ts`, `user.service.ts`, `upload.service.ts` | Probed | M10 |
+| S14 | 🔴 | **Outdated packages with published holes.** Production packages: server 3 critical and 7 high, client 3 critical and 17 high. The ones that matter here are below this table. | both `package-lock.json` | Advisory | M10 |
+| S15 | 🔴 | **Password guessing isn't really limited.** The login limit counts per IP *and* email, so one IP can try many accounts, and many IPs one account. Calling the API host directly also lets a caller invent its own IP (already noted in `docs/deployment.md`), which resets the limit at will. With 6-character passwords allowed, that's enough to break in. | `rateLimiter.middleware.ts`, `TRUST_PROXY=2` | Code (not tried on a live deploy) | M10 |
+| S13 | 🟠 | **Tracking through avatars.** The same field, and the avatar on group creation, accepts any address, including plain `http://`. Everyone who sees that avatar sends their IP address to its owner. | `user.validation.ts`, `chat.validation.ts`, `UserAvatar.tsx` | Probed | M10 |
+| S16 | 🟠 | **Scripts can get the refresh token.** Sending `X-Client-Type: mobile` to `/auth/refresh-token` returns the token from the httpOnly cookie in the body. Any XSS could take a 7-day session, which the cookie is there to prevent. | `auth.controller.ts` `sessionResponse` | Probed | M10 |
+| S17 | 🟠 | **No Content Security Policy.** No XSS was found (React escapes everything, no raw HTML), but nothing would contain one. HSTS is left to the host. | `client/next.config.ts` | Code | M12 |
+| S18 | 🟠 | **Photos are public links that never die.** Anyone with the URL can open a chat photo without signing in, and it stays on Cloudinary after the message or the account is deleted. | `upload.service.ts`, `message.service.ts` | Probed | M13, M14 |
+| S19 | 🟠 | **REST skips the socket limits.** Sends are held to 2 a second over the socket but 600 a minute over REST, and starting DMs, reports and 5 MB uploads have no limit of their own. Someone outside a chat can still make the server upload to Cloudinary: the file is stored, then the 403 is sent. | `routes/*`, `message.controller.ts` `sendImageMessage` | Probed (upload), Code | M10, M12 |
+| S20 | 🟠 | **Blocking leaks.** A blocked person can still react to your messages, and a "reaction" can be any text up to 10 characters, so it works as a message. They also still see you online, last seen, typing and reading. | `reaction.service.ts`, `chat.handler.ts`, `presence.service.ts` | Probed (reaction, last seen), Code | M10, M13 |
+| S21 | 🟠 | **No privacy settings.** Any signed-in user can read anyone's online state, last seen and join date. Receipts and typing can't be turned off. | `user.controller.ts` `getUserProfile` | Probed | M13 |
+| S22 | 🟠 | **Search reveals emails by halves.** The text index includes `email`, so searching "acme" finds `jane@acme-corp.com`. The address is hidden but the match gives it away. | `user.model.ts`, `user.repository.ts` | Probed | M13 |
+| S23 | 🟠 | **Deleting beats reporting.** A report stores only the message id. Delete the message and the moderator sees nothing. Separately, someone outside the chat can report a message if they know its id. | `report.service.ts` | Probed | M14 |
+| S24 | 🟠 | **The NoSQL-injection guard does nothing, and fixing it breaks the app.** Installed Mongoose 9.3.3 ignores `sanitizeFilter` when set on the connection (GHSA-gg4r-jv3p-qx3c). No injectable route was found, since inputs go through Zod or are strings. The danger is the upgrade: see M10. | `config/db.ts` | Probed | M10 |
+| S25 | 🟠 | **You can tell who has an account.** Sign-in takes about 245 ms for a known email and 5 ms for an unknown one. Sign-up says "Email already in use", and Google-only accounts get their own message. | `auth.service.ts` | Probed | M11 |
+| S26 | 🟠 | **Weak passwords, no way back in.** 6 characters is enough, "password" is accepted, and nothing past 72 bytes is checked although 100 characters are allowed. There's no password reset and no second factor, not even for admins. | `auth.validation.ts` | Probed (72 bytes), Code | M11 |
+| S27 | 🟠 | **Strangers can reach you without asking.** Anyone can DM anyone or add them to a group, and new members can read the group's whole history. | `chat.service.ts` | Probed (groups) | M13 |
+| S28 | 🟠 | **Sockets are loosely bounded.** 1 MB messages (the default), no cap on sockets per user or handshakes per IP. Someone removed from a group while their socket is connecting stays in its room until they reconnect. | `sockets/index.ts` | Code | M12 |
+| S32 | 🟠 | **The server can read everything.** Messages are plain text in MongoDB, so a database leak, the host or an admin exposes all of them. | `message.model.ts` | Code | M15, M16 |
+| S29 | 🟡 | **Login CSRF.** The API accepts form posts from any site, so a page can sign a visitor into the attacker's account, where what they type can be read. | `app.ts` `express.urlencoded` | Probed (the API accepts it) | M11 |
+| S30 | 🟡 | **Internal errors reach clients.** Malformed ids give 500s, and socket acks return raw database error text, in production too. | `message.repository.ts`, `chat.handler.ts` `errorMessage` | Probed (500s), Code | M12 |
+| S31 | 🟡 | **Session gaps.** A session used weekly never ends. A Google-only account can be deleted from an open tab with no check. No alert for new sign-ins. The access token carries the email address, and the JWT algorithm isn't pinned. The mobile sign-in code has no PKCE, so another app claiming the same link scheme could take it. | `session.service.ts`, `user.service.ts`, `token.ts` | Code | M11 |
+| S33 | 🟡 | **No trail of admin actions.** Bans leave no record of who did it or why. Admins see reporters' emails. | `user.service.ts` `setBanService` | Code | M11 |
+| S34 | 🟡 | **Text left on the device.** Drafts sit in `localStorage` until sign-out, and notifications always show the message. | `draftStore.ts`, `notifications.ts` | Code | M13 |
+| S35 | 🟡 | **Build pipeline.** Actions are pinned to tags, not commits. No token permissions set, no dependency audit, no secret scanning, and `main` deploys itself. | `.github/workflows/*` | Code | M12 |
+| S36 | 🟡 | **Open image optimizer.** `/_next/image` fetches from any Cloudinary account, so others can use it at our cost, and it widens the Next.js image holes in S14. | `client/next.config.ts` | Code | M12 |
+| S37 | 🟡 | **Data rights.** No export, no retention limits, no privacy page. Deleting an account keeps its messages and photos (the messages part is shown to the user, the photos part isn't). | `user.service.ts` | Code | M14 |
+
+**S14, the advisories that apply to how this app runs:**
+- **Next.js 16.2.1** (fixed in 16.5.1): remote code execution through the image optimizer, which this app uses with a remote host anyone can upload to (GHSA-2xp9-vwfh-vxw4, GHSA-2464-fhr4-w9xw). The second applies to glibc Linux servers; Vercel runs its own optimizer, so check its notice. Also remote code execution on **Windows-hosted** servers (GHSA-p293-qw3h-jr36). The dev machine is Windows and serves the LAN, so upgrade before opening it to the network again.
+- **Socket.io stack** (engine.io, socket.io-parser, ws): several memory-exhaustion attacks. The API's socket port faces the internet directly.
+- **multer and body-parser:** crash or hang from crafted requests.
+- **axios, mongodb, proxy-addr:** flagged critical or high, but mostly for features not used here (Node proxies, `timeoutMS`, IPv6 trust ranges). They're fixed by the same update.
+
+### 8.2 What's already solid
+Checked and found sound, so later milestones should keep it:
+- Refresh tokens are hashed, rotated, and revoke the session on reuse. Access tokens stay in memory. Logout, bans and password changes cut live sockets at once.
+- Every chat, message and group route checks membership or admin rights on the server. No way was found to read a chat you're not in.
+- Socket events are validated and rate limited per user. Clients can't fake system or image messages.
+- Serializers list allowed fields, so password hashes, Google ids and other people's emails don't leak.
+- Uploads are checked by their real bytes. Google sign-in has a real `state` check.
+- Production refuses to start with weak secrets or insecure cookies. The container runs as a non-root user. No secrets were found in git history.
+
+### 8.3 Not covered
+- The live deployment and the Atlas, Upstash, Render, Vercel, Cloudinary and Google consoles (access lists, backups, two-step sign-in on those accounts).
+- Whether Cloudinary strips GPS data from photos. M13 tests it.
+- The native app, which isn't built. `native_app_plan.md` still describes tokens in deep links, which M2 replaced; correct it before anyone builds from it.
+- An outside penetration test. Worth having after M12, and needed for M15.
