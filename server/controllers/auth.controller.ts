@@ -24,6 +24,7 @@ import {
   mobileCodeSchema,
 } from "../validations/auth.validation.ts";
 import { asyncHandler } from "../utils/asyncHandler.ts";
+import { beginLoginAttempt } from "../services/loginThrottle.service.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
 import { ApiError } from "../utils/ApiError.ts";
 import { env } from "../config/env.ts";
@@ -66,19 +67,32 @@ const sessionMeta = (req: Request): SessionMeta => ({
   ip: req.ip ?? "",
 });
 
-/** Sets cookies (web) and builds the body shared by signup, login and refresh. */
+/**
+ * Sets cookies (web) and builds the body shared by signup, login and refresh.
+ * `exposeRefreshToken` puts the refresh token in the body, where scripts can
+ * read it. Web clients never need that: theirs stays in an httpOnly cookie.
+ */
 const sessionResponse = (
-  req: Request,
   res: Response,
   user: IUser,
   accessToken: string,
   refreshToken: string | null,
+  exposeRefreshToken: boolean,
 ): Record<string, unknown> => {
   if (refreshToken) setSessionCookies(res, refreshToken);
   const data: Record<string, unknown> = { user: toSelfUser(user), accessToken };
-  // Web clients never see the refresh token; it stays in an httpOnly cookie
-  if (isMobileClient(req)) data.refreshToken = refreshToken;
+  if (exposeRefreshToken) data.refreshToken = refreshToken;
   return data;
+};
+
+/**
+ * The refresh token a request carries. One in the body wins: native apps send it
+ * there, and their HTTP stack may attach an old cookie as well.
+ */
+const refreshTokenFrom = (req: Request): { token?: string; fromBody: boolean } => {
+  const inBody: unknown = req.body?.refreshToken;
+  if (typeof inBody === "string" && inBody) return { token: inBody, fromBody: true };
+  return { token: req.cookies?.[REFRESH_COOKIE], fromBody: false };
 };
 
 // ─── Signup ───────────────────────────────────────────────────────────────────
@@ -95,17 +109,33 @@ export const signup = asyncHandler(async (req: Request, res: Response) => {
       createApiResponse(
         201,
         "Account created successfully",
-        sessionResponse(req, res, user, session.accessToken, session.refreshToken),
+        sessionResponse(res, user, session.accessToken, session.refreshToken, isMobileClient(req)),
       ),
     );
 });
 
 // ─── Login ────────────────────────────────────────────────────────────────────
+const describeWait = (seconds: number): string => {
+  const [n, unit] = seconds < 60 ? [seconds, "second"] : [Math.ceil(seconds / 60), "minute"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+};
+
 export const login = asyncHandler(async (req: Request, res: Response) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) throw parsed.error;
 
+  const attempt = await beginLoginAttempt(parsed.data.email, req.ip ?? "");
+  if (attempt.retryAfterMs > 0) {
+    const seconds = Math.ceil(attempt.retryAfterMs / 1000);
+    res.set("Retry-After", String(seconds));
+    throw new ApiError(
+      429,
+      `Too many failed sign-in attempts. Try again in ${describeWait(seconds)}.`,
+    );
+  }
   const user = await loginService(parsed.data);
+  await attempt.succeed();
+
   const session = await createSession(user, sessionMeta(req));
 
   res
@@ -114,7 +144,7 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
       createApiResponse(
         200,
         "Login successful",
-        sessionResponse(req, res, user, session.accessToken, session.refreshToken),
+        sessionResponse(res, user, session.accessToken, session.refreshToken, isMobileClient(req)),
       ),
     );
 });
@@ -123,7 +153,7 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
 // Rotates the refresh token. Also how a freshly loaded web app gets its
 // in-memory access token: the cookie is the only thing that survives a reload.
 export const refreshToken = asyncHandler(async (req: Request, res: Response) => {
-  const incoming: string | undefined = req.cookies?.[REFRESH_COOKIE] ?? req.body?.refreshToken;
+  const { token: incoming, fromBody } = refreshTokenFrom(req);
 
   if (!incoming) {
     clearSessionCookies(res);
@@ -132,15 +162,15 @@ export const refreshToken = asyncHandler(async (req: Request, res: Response) => 
 
   try {
     const result = await refreshSession(incoming, sessionMeta(req), disconnectSessions);
-    res
-      .status(200)
-      .json(
-        createApiResponse(
-          200,
-          "Tokens refreshed",
-          sessionResponse(req, res, result.user, result.accessToken, result.refreshToken),
-        ),
-      );
+    res.status(200).json(
+      createApiResponse(
+        200,
+        "Tokens refreshed",
+        // Only a caller that already had the token in hand gets its successor. A header
+        // can't ask for it: a script on our page could send one with the cookie (S16).
+        sessionResponse(res, result.user, result.accessToken, result.refreshToken, fromBody),
+      ),
+    );
   } catch (error) {
     // Dead session: drop the cookies so page routing stops treating us as signed in
     if (error instanceof ApiError) clearSessionCookies(res);
@@ -152,9 +182,7 @@ export const refreshToken = asyncHandler(async (req: Request, res: Response) => 
 // Works without a valid access token: the refresh cookie (or body token for
 // mobile) identifies the session. Always succeeds and clears cookies.
 export const logout = asyncHandler(async (req: Request, res: Response) => {
-  let sessionId = await verifiedSessionIdFromRefreshToken(
-    req.cookies?.[REFRESH_COOKIE] ?? req.body?.refreshToken,
-  );
+  let sessionId = await verifiedSessionIdFromRefreshToken(refreshTokenFrom(req).token);
 
   if (!sessionId) {
     const bearer = req.get("authorization")?.replace(/^Bearer\s+/i, "");

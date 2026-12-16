@@ -3,6 +3,7 @@ import { Types } from "mongoose";
 import { ApiError } from "../utils/ApiError.ts";
 import {
   findUserByIdFull,
+  replaceUserAvatar,
   updateUserById,
   setUserOnlineStatus,
   blockUser,
@@ -20,8 +21,8 @@ import { endAllSessions } from "./session.service.ts";
 import { disconnectUser, toChat, toUsers } from "../sockets/realtime.ts";
 import { toChatDTO, toUserSummary } from "../utils/serializers.ts";
 import { logger } from "../utils/logger.ts";
-import { discardOwnedImage } from "./upload.service.ts";
-import type { IUser, UpdateProfileInput, UserSummaryDTO } from "../types/index.ts";
+import { discardImage } from "./upload.service.ts";
+import type { AvatarImage, IUser, UpdateProfileInput, UserSummaryDTO } from "../types/index.ts";
 
 // The profile cache is cleared by the User model itself on every write
 // (see models/user.model.ts), so no code path has to remember to bust it.
@@ -45,13 +46,17 @@ export const updateProfileService = async (
   userId: string,
   update: UpdateProfileInput,
 ): Promise<IUser> => {
-  const before = update.avatar !== undefined ? await findUserById(userId) : null;
   const user = await updateUserById(userId, update);
   if (!user) throw new ApiError(404, "User not found");
+  return user;
+};
 
-  // The old photo has no other owner: remove it from Cloudinary
-  if (before?.avatar && before.avatar !== user.avatar) await discardOwnedImage(before.avatar);
-
+/** Sets an avatar this server just uploaded, and deletes the upload it replaces. */
+export const setAvatarService = async (userId: string, image: AvatarImage): Promise<IUser> => {
+  const before = await replaceUserAvatar(userId, image);
+  const user = before && (await findUserByIdFull(userId));
+  if (!user) throw new ApiError(404, "User not found");
+  await discardImage(before.avatarPublicId);
   return user;
 };
 
@@ -113,7 +118,7 @@ export const deleteAccountService = async (userId: string, password?: string): P
   }
 
   await anonymiseUser(userId);
-  await discardOwnedImage(user.avatar);
+  await discardImage(user.avatarPublicId);
   await endAllSessions(userId, "account_deleted");
   disconnectUser(userId);
 

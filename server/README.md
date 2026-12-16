@@ -301,7 +301,7 @@ Request → Route → Middleware → Controller → Service → Repository → M
 * Access tokens (15 min) are sent as Bearer headers and kept in memory by the web app, never in storage or cookies
 * The refresh token is an httpOnly, SameSite=Lax cookie scoped to `/api/auth`; a non-secret `hasSession` cookie lets the web app route pages
 * Google OAuth uses a CSRF `state` nonce, links existing accounts only for verified Google emails, and gives the mobile app a one-time code instead of tokens in the URL
-* Failed logins are rate-limited per IP + email; the general API limit is per user when signed in (`TRUST_PROXY` must be right behind a proxy)
+* Failed logins are limited per account (a growing delay) and per IP, in Redis; the general API limit is per user when signed in (`TRUST_PROXY` must be right behind a proxy)
 * Zod validation on all requests
 * Helmet for secure headers
 * Rate limiting enabled

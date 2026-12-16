@@ -16,7 +16,6 @@ export const createGroupChatSchema = z.object({
     .array(z.string().min(1))
     .min(2, "A group must have at least 2 other members")
     .max(49, "A group cannot exceed 50 members"),
-  avatar: z.url("Avatar must be a valid URL").optional(),
 });
 
 const groupName = z
@@ -76,11 +75,14 @@ export const offsetPaginationSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 
+/** Exactly one emoji as keyboards send it: sequences like ❤️‍🔥 and flags count as one. */
+const SINGLE_EMOJI = new RegExp("^\\p{RGI_Emoji}$", "v");
+
 export const reactionSchema = z.object({
   emoji: z
     .string({ error: "Emoji is required" })
-    .min(1, "Emoji cannot be empty")
-    .max(10, "Invalid emoji"),
+    .max(40, "Invalid emoji")
+    .regex(SINGLE_EMOJI, "Invalid emoji"),
 });
 
 export const createReportSchema = z.object({

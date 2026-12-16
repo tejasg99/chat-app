@@ -35,6 +35,9 @@ services:
         sync: false
       - key: CORS_ORIGINS
         sync: false
+      # The same value as WEB_PROXY_SECRET on Vercel, where it must be set first
+      - key: WEB_PROXY_SECRET
+        sync: false
       # Vercel's rewrite plus Render's proxy: two hops in front of the app
       - key: TRUST_PROXY
         value: "2"

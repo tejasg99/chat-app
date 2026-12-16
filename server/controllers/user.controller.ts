@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import {
   getProfileService,
   updateProfileService,
+  setAvatarService,
   blockUserService,
   unblockUserService,
   searchUsersService,
@@ -58,10 +59,7 @@ export const uploadAvatar = asyncHandler(async (req: Request, res: Response) => 
 
   const result = await uploadAvatarService(req.file.buffer);
 
-  // Persist the new avatar URL to the user profile
-  const user = await updateProfileService(req.user!._id.toString(), {
-    avatar: result.url,
-  });
+  const user = await setAvatarService(req.user!._id.toString(), result);
 
   // Return the whole updated user so the client can merge it into its state
   res.status(200).json(createApiResponse(200, "Avatar uploaded successfully", toSelfUser(user)));

@@ -4,12 +4,16 @@ import cookieParser from "cookie-parser";
 import request from "supertest";
 import app from "../../app.ts";
 import { useTestDb } from "../helpers/db.ts";
-import { createTestUser } from "../helpers/auth.ts";
+import { createTestUser, loginAgain } from "../helpers/auth.ts";
+import { authHeader } from "../helpers/chat.ts";
+import { useSocketServer } from "../helpers/sockets.ts";
+import { createSession } from "../../services/session.service.ts";
 import { googleAuthService, createMobileAuthCode } from "../../services/auth.service.ts";
 import { verifyGoogleState } from "../../controllers/auth.controller.ts";
 import { User } from "../../models/user.model.ts";
 
 useTestDb();
+const { connect } = useSocketServer();
 
 const profile = (overrides: Partial<Parameters<typeof googleAuthService>[0]> = {}) => ({
   googleId: "g-123",
@@ -64,6 +68,66 @@ describe("googleAuthService", () => {
     const user = await googleAuthService(profile());
     await User.updateOne({ _id: user._id }, { isBlocked: true });
     await expect(googleAuthService(profile())).rejects.toMatchObject({ statusCode: 403 });
+  });
+});
+
+describe("account pre-hijacking (S11)", () => {
+  const VICTIM = "victim@example.com";
+
+  it("shuts out whoever signed up with the address before its owner did", async () => {
+    const attacker = await createTestUser({ email: VICTIM, password: "attacker-pass" });
+    const attackerSocket = await connect(attacker);
+    const cut = new Promise((resolve) => attackerSocket.once("disconnect", resolve));
+
+    const owner = await googleAuthService(profile({ email: VICTIM }));
+    expect(String(owner._id)).toBe(attacker._id);
+
+    // The open session, its refresh token, the password and the live socket are all dead
+    await cut;
+    await request(app).get("/api/users/me").set(authHeader(attacker)).expect(401);
+    await request(app)
+      .post("/api/auth/refresh-token")
+      .set("Cookie", attacker.refreshCookie)
+      .expect(401);
+    await expect(loginAgain(attacker)).rejects.toThrow("login failed: 401");
+    const saved = await User.findById(attacker._id).select("+password").lean();
+    expect(saved).toMatchObject({ googleId: "g-123", emailVerified: true });
+    expect(saved!.password).toBeUndefined();
+  });
+
+  it("does the same for accounts that were linked before the fix", async () => {
+    const attacker = await createTestUser({ email: VICTIM, password: "attacker-pass" });
+    await User.updateOne({ _id: attacker._id }, { googleId: "g-123" });
+
+    await googleAuthService(profile({ email: VICTIM }));
+    await request(app).get("/api/users/me").set(authHeader(attacker)).expect(401);
+    await expect(loginAgain(attacker)).rejects.toThrow("login failed: 401");
+  });
+
+  it("keeps the password and sessions of an account whose email was verified", async () => {
+    const user = await createTestUser({ email: "mine@example.com" });
+    await User.updateOne({ _id: user._id }, { emailVerified: true });
+
+    await googleAuthService(profile({ email: "mine@example.com" }));
+    await request(app).get("/api/users/me").set(authHeader(user)).expect(200);
+    await loginAgain(user);
+  });
+
+  it("doesn't end a Google user's other sessions on every sign-in", async () => {
+    await createTestUser({ email: "mine@example.com" });
+    const user = await googleAuthService(profile({ email: "mine@example.com" }));
+    const session = await createSession(user, { platform: "web", userAgent: "", ip: "" });
+
+    await googleAuthService(profile({ email: "mine@example.com" }));
+    await request(app).get("/api/users/me").set(authHeader(session)).expect(200);
+  });
+
+  it("allows one account per Google login, and any number without one", async () => {
+    const [a, b] = await Promise.all([createTestUser(), createTestUser()]);
+    await User.updateOne({ _id: a._id }, { googleId: "g-same" });
+    await expect(User.updateOne({ _id: b._id }, { googleId: "g-same" })).rejects.toMatchObject({
+      code: 11000,
+    });
   });
 });
 

@@ -49,8 +49,12 @@ const requireAccess = async (
   return access;
 };
 
-/** Members who may post in the chat: in direct chats, not if either side blocked the other. */
-const requireCanPost = async (chatId: string, userId: string): Promise<string[]> => {
+/**
+ * Throws unless `userId` may post in the chat: members only, and in direct chats
+ * not if either side blocked the other. Returns the member ids. Guards sending,
+ * editing, reacting and, before the file is read, photo uploads.
+ */
+export const requireCanPost = async (chatId: string, userId: string): Promise<string[]> => {
   const { type, members } = await requireAccess(chatId, userId);
   if (type === "direct") {
     const other = members.find((id) => id !== userId);

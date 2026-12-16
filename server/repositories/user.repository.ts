@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
 import { User } from "../models/user.model.ts";
-import type { IUser, UpdateProfileInput } from "../types/index.ts";
+import type { AvatarImage, IUser, UpdateProfileInput } from "../types/index.ts";
 
 /** The fields block and membership checks need */
 export type UserGate = Pick<IUser, "_id" | "name" | "isBlocked" | "blockedUsers" | "deletedAt">;
@@ -63,13 +63,14 @@ export const anonymiseUser = async (id: string): Promise<void> => {
         name: "Deleted account",
         email: `deleted-${id}@deleted.invalid`,
         avatar: "",
+        emailVerified: false,
         blockedUsers: [],
         isBlocked: true,
         isOnline: false,
         lastSeen: new Date(),
         deletedAt: new Date(),
       },
-      $unset: { password: 1, googleId: 1 },
+      $unset: { password: 1, googleId: 1, avatarPublicId: 1 },
     },
   ).exec();
 };
@@ -82,6 +83,20 @@ export const updateUserById = async (
   update: UpdateProfileInput,
 ): Promise<IUser | null> =>
   User.findByIdAndUpdate(id, update, { returnDocument: "after", runValidators: true }).exec();
+
+/**
+ * Points the profile at a newly uploaded avatar. Returns the user as they were
+ * before, so the caller deletes the exact file this write replaced, even when
+ * two uploads race.
+ */
+export const replaceUserAvatar = async (id: string, image: AvatarImage): Promise<IUser | null> =>
+  User.findByIdAndUpdate(
+    id,
+    { avatar: image.url, avatarPublicId: image.publicId },
+    { returnDocument: "before" },
+  )
+    .lean<IUser>()
+    .exec();
 
 export const setUserOnlineStatus = async (
   userId: string,

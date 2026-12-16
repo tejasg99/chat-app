@@ -99,6 +99,11 @@ export const env = {
    * behind the Next.js /api rewrite or a load balancer. Defaults to loopback only.
    */
   trustProxy: parseTrustProxy(optional("TRUST_PROXY") || "loopback"),
+  /**
+   * Shared with the web app, which adds it to every /api request it proxies. When
+   * set, REST calls without it are refused (middlewares/webProxy.middleware.ts).
+   */
+  webProxySecret: optional("WEB_PROXY_SECRET"),
 
   // ── Optional: Google OAuth (disabled unless id + secret are set) ──
   googleClientId,

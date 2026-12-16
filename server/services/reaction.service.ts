@@ -1,7 +1,8 @@
+import { Types } from "mongoose";
 import { ApiError } from "../utils/ApiError.ts";
 import { toggleReaction } from "../repositories/reaction.repository.ts";
 import { findMessageById } from "../repositories/message.repository.ts";
-import { isChatMember } from "../repositories/chat.repository.ts";
+import { requireCanPost } from "./message.service.ts";
 import type { IMessage, IReaction, IReactionToggleInput } from "../types/index.ts";
 
 export const toggleReactionService = async (
@@ -9,13 +10,13 @@ export const toggleReactionService = async (
 ): Promise<{ message: IMessage; reactions: IReaction[] }> => {
   const { messageId, userId, emoji } = input;
 
+  if (!Types.ObjectId.isValid(messageId)) throw new ApiError(404, "Message not found");
   const message = await findMessageById(messageId);
   if (!message) throw new ApiError(404, "Message not found");
-  if (message.isDeleted) throw new ApiError(400, "Cannot react to a deleted message");
 
-  // Ensure the user is a member of the chat this message belongs to
-  const isMember = await isChatMember(message.chat.toString(), userId);
-  if (!isMember) throw new ApiError(403, "You are not a member of this chat");
+  // Same rule as sending: a member, and not blocked either way in a direct chat (S20)
+  await requireCanPost(message.chat.toString(), userId);
+  if (message.isDeleted) throw new ApiError(400, "Cannot react to a deleted message");
 
   const updated = await toggleReaction(messageId, userId, emoji);
   if (!updated) throw new ApiError(500, "Failed to update reaction");

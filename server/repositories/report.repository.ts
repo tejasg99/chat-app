@@ -1,5 +1,5 @@
 import { Report } from "../models/report.model.ts";
-import type { IReport, ReportStatus } from "../types/index.ts";
+import type { IReport, ReportStatus, ReportTargetType } from "../types/index.ts";
 
 export const createReport = async (data: Partial<IReport>): Promise<IReport> => {
   const report = new Report(data);
@@ -16,7 +16,7 @@ export const findReportById = async (reportId: string): Promise<IReport | null> 
 export const findDuplicateReport = async (
   reportedBy: string,
   targetId: string,
-  targetType: string,
+  targetType: ReportTargetType,
 ): Promise<IReport | null> =>
   Report.findOne({ reportedBy, targetId, targetType }).lean<IReport>().exec();
 

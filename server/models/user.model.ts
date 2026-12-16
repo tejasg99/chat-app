@@ -30,6 +30,11 @@ const userSchema = new Schema<IUser>(
       type: String,
       default: "",
     },
+    // Cloudinary id of an avatar uploaded here, so replacing it deletes exactly
+    // that file. Unset for Google photos. Never derived from a URL.
+    avatarPublicId: {
+      type: String,
+    },
     role: {
       type: String,
       enum: ["user", "admin"],
@@ -45,7 +50,12 @@ const userSchema = new Schema<IUser>(
     },
     googleId: {
       type: String,
-      sparse: true, // Allows multiple null values
+    },
+    // Someone proved they own this address. Only Google sign-in can today;
+    // verification by email comes in Milestone 11.
+    emailVerified: {
+      type: Boolean,
+      default: false,
     },
     isBlocked: {
       type: Boolean,
@@ -73,6 +83,17 @@ const userSchema = new Schema<IUser>(
 userSchema.index(
   { name: "text", email: "text" },
   { weights: { name: 10, email: 5 }, name: "user_search_text_index" },
+);
+
+// One account per Google login. Partial, so password accounts aren't indexed.
+// Named, so it can be built beside the plain index older versions created.
+userSchema.index(
+  { googleId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { googleId: { $type: "string" } },
+    name: "google_id_unique",
+  },
 );
 
 // "Who has blocked me?" (random matching skips them)

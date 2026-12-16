@@ -15,7 +15,7 @@ import "../../models/chatMemberState.model.ts";
 export const useTestDb = (): void => {
   beforeAll(async () => {
     const dbName = `test_${process.env.VITEST_POOL_ID ?? "0"}_${process.pid}`;
-    await mongoose.connect(inject("mongoUri"), { dbName, sanitizeFilter: true });
+    await mongoose.connect(inject("mongoUri"), { dbName });
     // Make sure indexes exist so unique constraints behave like production
     await Promise.all(Object.values(mongoose.models).map((m) => m.syncIndexes()));
   });

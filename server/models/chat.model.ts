@@ -18,6 +18,10 @@ const chatSchema = new Schema<IChat>(
       type: String,
       default: "",
     },
+    // Cloudinary id of the group photo (see user.model.ts)
+    avatarPublicId: {
+      type: String,
+    },
     members: [
       {
         type: Schema.Types.ObjectId,

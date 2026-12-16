@@ -16,6 +16,7 @@ for (const key of [
   "CLOUDINARY_API_KEY",
   "CLOUDINARY_API_SECRET",
   "UPLOAD_DRIVER",
+  "WEB_PROXY_SECRET",
 ]) {
   delete process.env[key];
 }
