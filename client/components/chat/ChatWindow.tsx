@@ -128,7 +128,7 @@ export function ChatWindow({ chat }: ChatWindowProps) {
             chat={chat}
             chatName={chatName}
             onReply={startReply}
-            onReact={handleReact}
+            onReact={blocked ? undefined : handleReact}
             onEdit={startEdit}
           />
 

@@ -3,7 +3,7 @@ import request from "supertest";
 import app from "../../app.ts";
 import { useTestDb } from "../helpers/db.ts";
 import { createTestUser, type TestUser } from "../helpers/auth.ts";
-import { createDirectChat } from "../helpers/chat.ts";
+import { createDirectChat, createGroupChat } from "../helpers/chat.ts";
 import { User } from "../../models/user.model.ts";
 
 // Pretend Cloudinary is configured and stub the upload itself.
@@ -11,9 +11,11 @@ vi.mock("../../config/env.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../config/env.ts")>();
   return { ...actual, features: { ...actual.features, uploads: true } };
 });
-const { discardOwnedImage } = vi.hoisted(() => ({ discardOwnedImage: vi.fn(async () => {}) }));
+const { discardImage } = vi.hoisted(() => ({
+  discardImage: vi.fn(async (_publicId?: string | null) => {}),
+}));
 vi.mock("../../services/upload.service.ts", () => ({
-  discardOwnedImage,
+  discardImage,
   uploadAvatarService: vi.fn(async () => ({
     url: "https://res.cloudinary.com/demo/avatars/new.png",
     publicId: "avatars/new",
@@ -124,18 +126,25 @@ describe("upload content checks (M5)", () => {
     expect(res.status).toBe(413);
   });
 
-  it("deletes the previous avatar from Cloudinary when it is replaced", async () => {
+  it("deletes the previous avatar from Cloudinary, by its stored id, when it is replaced", async () => {
     const user = await createTestUser();
-    const old = "https://res.cloudinary.com/demo/image/upload/v1/chat-app/avatars/old.png";
-    await User.updateOne({ _id: user._id }, { avatar: old });
-    discardOwnedImage.mockClear();
+    await User.updateOne(
+      { _id: user._id },
+      {
+        avatar: "https://res.cloudinary.com/demo/image/upload/v1/chat-app/avatars/old.png",
+        avatarPublicId: "chat-app/avatars/old",
+      },
+    );
+    discardImage.mockClear();
 
     const res = await request(app)
       .post("/api/users/me/avatar")
       .set(auth(user))
       .attach("avatar", png, { filename: "a.png", contentType: "image/png" });
     expect(res.status).toBe(200);
-    expect(discardOwnedImage).toHaveBeenCalledWith(old);
+    expect(discardImage.mock.calls).toEqual([["chat-app/avatars/old"]]);
+    const saved = await User.findById(user._id).lean();
+    expect(saved!.avatarPublicId).toBe("avatars/new");
   });
 
   it("checks group admin rights before uploading a group photo", async () => {
@@ -157,5 +166,59 @@ describe("upload content checks (M5)", () => {
       .attach("image", png, { filename: "g.png", contentType: "image/png" });
     expect(res.status).toBe(403);
     expect(uploadImageService).not.toHaveBeenCalled();
+  });
+});
+
+describe("who may upload is checked before the file is read (S19)", () => {
+  const sendPhoto = (from: TestUser, chatId: string, file = png) =>
+    request(app)
+      .post(`/api/chats/${chatId}/messages/image`)
+      .set(auth(from))
+      .attach("image", file, { filename: "p.png", contentType: "image/png" });
+
+  // Would be refused with 413 if anything read it
+  const tooBig = Buffer.concat([png, Buffer.alloc(5 * 1024 * 1024 + 1)]);
+
+  it("refuses someone outside the chat without uploading or reading the file", async () => {
+    const [a, b, stranger] = await Promise.all([
+      createTestUser(),
+      createTestUser(),
+      createTestUser(),
+    ]);
+    const chat = await createDirectChat(a, b);
+    const { uploadImageService } = await import("../../services/upload.service.ts");
+    vi.mocked(uploadImageService).mockClear();
+
+    expect((await sendPhoto(stranger, chat._id)).status).toBe(403);
+    expect((await sendPhoto(stranger, chat._id, notAnImage)).status).toBe(403);
+    expect((await sendPhoto(stranger, chat._id, tooBig)).status).toBe(403);
+    expect((await sendPhoto(stranger, "not-an-id")).status).toBe(403);
+    expect(uploadImageService).not.toHaveBeenCalled();
+  });
+
+  it("refuses both sides of a blocked chat without uploading", async () => {
+    const [a, b] = await Promise.all([createTestUser(), createTestUser()]);
+    const chat = await createDirectChat(a, b);
+    await request(app).post(`/api/users/block/${b._id}`).set(auth(a)).expect(200);
+    const { uploadImageService } = await import("../../services/upload.service.ts");
+    vi.mocked(uploadImageService).mockClear();
+
+    expect((await sendPhoto(a, chat._id)).status).toBe(403);
+    expect((await sendPhoto(b, chat._id)).status).toBe(403);
+    expect(uploadImageService).not.toHaveBeenCalled();
+  });
+
+  it("refuses a group photo from a non-admin before reading the file", async () => {
+    const [admin, m1, m2] = await Promise.all([
+      createTestUser(),
+      createTestUser(),
+      createTestUser(),
+    ]);
+    const group = await createGroupChat(admin, [m1, m2]);
+    const res = await request(app)
+      .patch(`/api/chats/${group._id}/avatar`)
+      .set(auth(m1))
+      .attach("image", notAnImage, { filename: "g.png", contentType: "image/png" });
+    expect(res.status).toBe(403);
   });
 });

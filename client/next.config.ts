@@ -30,6 +30,9 @@ if (process.env.VERCEL_ENV === "production" || process.env.VERCEL_ENV === "previ
   ]
     .filter(([, value]) => !value || !/^https:\/\//.test(value) || /localhost|127\.0\.0\.1/.test(value))
     .map(([key]) => `${key} must be the API's public https:// origin`);
+  // proxy.ts sends it with every API call, and the API refuses calls without it
+  if ((process.env.WEB_PROXY_SECRET ?? "").length < 32)
+    problems.push("WEB_PROXY_SECRET must be the same 32+ character secret the API has");
   if (problems.length) throw new Error(`Deployment config:\n  - ${problems.join("\n  - ")}`);
 }
 

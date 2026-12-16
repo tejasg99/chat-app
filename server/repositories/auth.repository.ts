@@ -27,6 +27,22 @@ export const createUser = async (data: Partial<IUser>): Promise<IUser> => {
 export const linkGoogleAccount = async (userId: string, googleId: string): Promise<IUser | null> =>
   User.findByIdAndUpdate(userId, { googleId }, { returnDocument: "after" }).lean<IUser>().exec();
 
+/**
+ * Hands an account with an unverified email to the Google login that proved it
+ * owns the address: links it and removes the password in one write.
+ */
+export const claimAccountWithGoogle = async (
+  userId: string,
+  googleId: string,
+): Promise<IUser | null> =>
+  User.findByIdAndUpdate(
+    userId,
+    { $set: { googleId, emailVerified: true }, $unset: { password: 1 } },
+    { returnDocument: "after" },
+  )
+    .lean<IUser>()
+    .exec();
+
 /** Sets a new password through save() so the pre-save hook hashes it. */
 export const setUserPassword = async (userId: string, password: string): Promise<void> => {
   const user = await User.findById(userId).select("+password").exec();

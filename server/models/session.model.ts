@@ -27,7 +27,8 @@ export interface ISession {
     | "reuse"
     | "password_change"
     | "banned"
-    | "account_deleted";
+    | "account_deleted"
+    | "google_claim";
   createdAt: Date;
   updatedAt: Date;
 }

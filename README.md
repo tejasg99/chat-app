@@ -283,5 +283,6 @@ The web app runs on Vercel, the API and Socket.io on Render (Docker, `render.yam
 | `npm run build` / `npm start` | `server/` | Compiles to `dist/` and runs it with plain Node (what the Docker image does). |
 | `npm run migrate:indexes[:prod]` | `server/` | Makes indexes match the schemas. Dry run unless `-- --apply`. |
 | `npm run migrate:direct-keys[:prod]` | `server/` | Backfills DM keys from before Milestone 5. |
+| `npm run migrate:avatars[:prod]` | `server/` | Clears avatars that point at other servers, from before Milestone 10. |
 | `npm run migrate:legacy-tokens[:prod]` | `server/` | Removes plaintext refresh tokens from before Milestone 2. |
 | `npm run test:e2e:smoke` | `client/` | The `@smoke` journeys against `E2E_BASE_URL` (a deployed web app). |

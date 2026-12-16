@@ -25,7 +25,8 @@ interface MessageListProps {
   chat: IChat;
   chatName: string;
   onReply: (message: IMessage) => void;
-  onReact: (messageId: string, emoji: string) => void;
+  /** Absent when nobody can react: one side of a direct chat blocked the other */
+  onReact?: (messageId: string, emoji: string) => void;
   onEdit: (message: IMessage) => void;
 }
 

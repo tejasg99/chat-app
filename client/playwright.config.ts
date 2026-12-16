@@ -14,6 +14,8 @@ const API_PORT = Number(process.env.E2E_API_PORT ?? 5100);
 const baseURL = process.env.E2E_BASE_URL ?? `http://localhost:${WEB_PORT}`;
 const apiURL = `http://localhost:${API_PORT}`;
 const isCI = !!process.env.CI;
+// Set on both sides, so every journey also proves that proxy.ts passes it on (S15)
+const WEB_PROXY_SECRET = "e2e-web-proxy-secret";
 
 export const E2E_ACCESS_TOKEN_TTL_SECONDS = 20;
 
@@ -57,6 +59,7 @@ export default defineConfig({
             JWT_REFRESH_SECRET: "e2e-refresh-secret",
             JWT_ACCESS_EXPIRES_IN: `${E2E_ACCESS_TOKEN_TTL_SECONDS}s`,
             CLIENT_URL: baseURL,
+            WEB_PROXY_SECRET,
             // NODE_ENV=test adds no LAN origins by itself (config/env.ts), so pass this one
             MOBILE_ORIGINS: LAN_ADDRESS ? `http://${LAN_ADDRESS}:${WEB_PORT}` : "",
             UPLOAD_DRIVER: "memory",
@@ -76,6 +79,7 @@ export default defineConfig({
           env: {
             NEXT_DIST_DIR: ".next-e2e",
             API_PROXY_TARGET: apiURL,
+            WEB_PROXY_SECRET,
             NEXT_PUBLIC_SOCKET_URL: apiURL,
             NEXT_PUBLIC_API_URL: "",
           },

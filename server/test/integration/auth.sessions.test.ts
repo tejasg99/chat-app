@@ -87,6 +87,30 @@ describe("POST /auth/refresh-token", () => {
     expect(res.body.data.refreshToken).toEqual(expect.any(String));
   });
 
+  it("never puts a token that came from the cookie in the body (S16)", async () => {
+    const user = await createTestUser();
+    const res = await request(app)
+      .post("/api/auth/refresh-token")
+      .set("Cookie", user.refreshCookie)
+      .set("X-Client-Type", "mobile");
+    expect(res.status).toBe(200);
+    expect(res.body.data).not.toHaveProperty("refreshToken");
+    // The cookie still rotated
+    expect(getSetCookie(res, "refreshToken")!.value).not.toBe(user.refreshToken);
+  });
+
+  it("uses the body's token when a native client's stack attaches an old cookie too", async () => {
+    const [user, other] = await Promise.all([createTestUser(), createTestUser()]);
+    const res = await request(app)
+      .post("/api/auth/refresh-token")
+      .set("Cookie", other.refreshCookie)
+      .set("X-Client-Type", "mobile")
+      .send({ refreshToken: user.refreshToken });
+    expect(res.status).toBe(200);
+    expect(res.body.data.user._id).toBe(user._id);
+    expect(res.body.data.refreshToken).toEqual(expect.any(String));
+  });
+
   it("401s and clears cookies without a token", async () => {
     const res = await request(app).post("/api/auth/refresh-token");
     expect(res.status).toBe(401);

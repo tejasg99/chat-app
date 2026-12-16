@@ -1,11 +1,11 @@
-import rateLimit, { ipKeyGenerator, type Options } from "express-rate-limit";
+import { rateLimit, ipKeyGenerator, type Options } from "express-rate-limit";
 import type { Request } from "express";
 import { createApiResponse } from "../utils/ApiResponse.ts";
 import { verifyAccessToken } from "../utils/token.ts";
 import { env } from "../config/env.ts";
 
 // Counters live in process memory. With several API nodes, swap in a shared
-// store (e.g. rate-limit-redis); planned for M5 hardening.
+// store (e.g. rate-limit-redis).
 
 type LimiterOptions = Partial<Options>;
 
@@ -22,7 +22,11 @@ const make = (options: LimiterOptions, { skipInTests = true } = {}) =>
 
 const ipKey = (req: Request): string => ipKeyGenerator(req.ip ?? "");
 
-/** Failed logins per IP + email. Successful logins don't count. */
+/**
+ * Failed logins per IP + email. Successful logins don't count. The real limits on
+ * guessing are per account and per IP, in Redis (services/loginThrottle.service.ts);
+ * this one still holds when Redis is down.
+ */
 export const loginKey = (req: Request): string =>
   `${ipKey(req)}|${String(req.body?.email ?? "")
     .trim()

@@ -59,7 +59,8 @@ interface MessageBubbleProps {
   /** Show names and avatars (groups); DMs don't need them */
   showSender?: boolean;
   onReply: (message: IMessage) => void;
-  onReact: (messageId: string, emoji: string) => void;
+  /** Absent when reacting isn't possible (a blocked chat): existing reactions still show */
+  onReact?: (messageId: string, emoji: string) => void;
   /** Start editing one of your text messages */
   onEdit?: (message: IMessage) => void;
   /** Set while the message is still being sent (or failed to send) */
@@ -276,19 +277,23 @@ export function MessageBubble({
                   </div>
                 </ContextMenuTrigger>
                 <ContextMenuContent className="w-56">
-                  <div className="flex justify-between px-1 pt-1 pb-1">
-                    {QUICK_REACTIONS.slice(0, 6).map((emoji) => (
-                      <ContextMenuItem
-                        key={emoji}
-                        onSelect={() => onReact(message._id, emoji)}
-                        aria-label={`React ${emoji}`}
-                        className="size-8 justify-center px-0 text-lg pointer-coarse:size-10"
-                      >
-                        {emoji}
-                      </ContextMenuItem>
-                    ))}
-                  </div>
-                  <ContextMenuSeparator />
+                  {onReact && (
+                    <>
+                      <div className="flex justify-between px-1 pt-1 pb-1">
+                        {QUICK_REACTIONS.slice(0, 6).map((emoji) => (
+                          <ContextMenuItem
+                            key={emoji}
+                            onSelect={() => onReact(message._id, emoji)}
+                            aria-label={`React ${emoji}`}
+                            className="size-8 justify-center px-0 text-lg pointer-coarse:size-10"
+                          >
+                            {emoji}
+                          </ContextMenuItem>
+                        ))}
+                      </div>
+                      <ContextMenuSeparator />
+                    </>
+                  )}
                   <ContextMenuItem onSelect={() => onReply(message)}>
                     <Reply />
                     Reply
@@ -331,16 +336,18 @@ export function MessageBubble({
                   isOwn ? "flex-row-reverse" : "flex-row",
                 )}
               >
-                <ReactionPicker
-                  onReact={(emoji) => onReact(message._id, emoji)}
-                  side="top"
-                  align={isOwn ? "end" : "start"}
-                  trigger={
-                    <Button variant="ghost" size="icon-sm" aria-label="Add reaction">
-                      <SmilePlus />
-                    </Button>
-                  }
-                />
+                {onReact && (
+                  <ReactionPicker
+                    onReact={(emoji) => onReact(message._id, emoji)}
+                    side="top"
+                    align={isOwn ? "end" : "start"}
+                    trigger={
+                      <Button variant="ghost" size="icon-sm" aria-label="Add reaction">
+                        <SmilePlus />
+                      </Button>
+                    }
+                  />
+                )}
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -400,14 +407,15 @@ export function MessageBubble({
                 <button
                   key={emoji}
                   type="button"
-                  onClick={() => onReact(message._id, emoji)}
+                  onClick={() => onReact?.(message._id, emoji)}
+                  disabled={!onReact}
                   aria-pressed={includedMe}
                   aria-label={`${emoji} ${count}${includedMe ? ", including you" : ""}`}
                   className={cn(
                     "flex h-6 items-center gap-1 rounded-full border px-2 text-xs tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-8",
                     includedMe
                       ? "border-primary/40 bg-card text-foreground"
-                      : "border-border bg-card text-subtle hover:bg-raised",
+                      : "border-border bg-card text-subtle enabled:hover:bg-raised",
                   )}
                 >
                   <span aria-hidden="true">{emoji}</span>

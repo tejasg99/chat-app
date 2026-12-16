@@ -191,4 +191,13 @@ describe("MessageBubble (Milestone 4)", () => {
     );
     expect(screen.getByText("Grace Hopper added you")).toBeInTheDocument();
   });
+
+  it("offers no way to react in a blocked chat, but still shows reactions (S20)", async () => {
+    renderBubble(makeMessage({ reactions: [{ emoji: "👍", reactedBy: [grace._id] }] }), {
+      onReact: undefined,
+    });
+    expect(screen.queryByRole("button", { name: "Add reaction" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "👍 1" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reply" })).toBeInTheDocument();
+  });
 });

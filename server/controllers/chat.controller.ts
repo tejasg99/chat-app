@@ -7,7 +7,6 @@ import {
   addMembersService,
   removeMemberService,
   updateGroupAvatarService,
-  assertCanChangeGroupAvatar,
   renameGroupService,
   setAdminService,
 } from "../services/chat.service.ts";
@@ -126,7 +125,6 @@ export const removeAdmin = setAdmin(false);
 // Admin only — guard enforced in service layer
 export const updateGroupAvatarHandler = asyncHandler(async (req: Request, res: Response) => {
   if (!req.file) throw new ApiError(400, "No image file provided");
-  await assertCanChangeGroupAvatar(req.params.chatId as string, req.user!._id.toString());
 
   // Reuse the general image upload service with a dedicated folder
   const uploadResult = await uploadImageService(req.file.buffer, "chat-app/group-avatars");
@@ -134,7 +132,7 @@ export const updateGroupAvatarHandler = asyncHandler(async (req: Request, res: R
   const chat = await updateGroupAvatarService(
     req.params.chatId as string,
     req.user!._id.toString(),
-    uploadResult.url,
+    uploadResult,
   );
 
   res.status(200).json(

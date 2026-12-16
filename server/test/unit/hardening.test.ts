@@ -1,13 +1,8 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { detectImageType } from "../../utils/imageType.ts";
 import { takeToken } from "../../services/socketRateLimit.service.ts";
 import { parseSocketPayload } from "../../validations/socket.validation.ts";
 import { directKeyFor } from "../../models/chat.model.ts";
-
-vi.mock("../../config/env.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../config/env.ts")>();
-  return { ...actual, env: { ...actual.env, cloudinaryCloudName: "demo" } };
-});
 
 describe("detectImageType", () => {
   it.each([
@@ -83,8 +78,8 @@ describe("directKeyFor", () => {
   });
 });
 
-describe("ownedPublicIdFromUrl", async () => {
-  const { ownedPublicIdFromUrl } = await import("../../services/upload.service.ts");
+describe("publicIdFromAvatarUrl", async () => {
+  const { publicIdFromAvatarUrl } = await import("../../utils/avatarUrl.ts");
 
   it.each([
     [
@@ -96,7 +91,7 @@ describe("ownedPublicIdFromUrl", async () => {
       "chat-app/group-avatars/g1",
     ],
   ])("extracts the id from %s", (url, id) => {
-    expect(ownedPublicIdFromUrl(url)).toBe(id);
+    expect(publicIdFromAvatarUrl(url, "demo")).toBe(id);
   });
 
   it.each([
@@ -107,6 +102,6 @@ describe("ownedPublicIdFromUrl", async () => {
     "https://res.cloudinary.com/demo/image/upload/v1/chat-app/messages/photo.jpg",
     "https://evil.example/demo/image/upload/v1/chat-app/avatars/x.jpg",
   ])("ignores %s", (url) => {
-    expect(ownedPublicIdFromUrl(url)).toBeNull();
+    expect(publicIdFromAvatarUrl(url, "demo")).toBeNull();
   });
 });

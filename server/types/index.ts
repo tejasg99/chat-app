@@ -11,10 +11,14 @@ export interface IUser extends Document {
   email: string;
   password?: string;
   avatar?: string;
+  /** Cloudinary id of an uploaded avatar; unset for Google photos */
+  avatarPublicId?: string;
   role: UserRole;
   isOnline: boolean;
   lastSeen: Date;
   googleId?: string;
+  /** Someone proved they own the email address (today: by signing in with Google) */
+  emailVerified?: boolean;
   /** Banned by a moderator, or the account was deleted: can't sign in */
   isBlocked: boolean;
   blockedUsers: Types.ObjectId[];
@@ -94,7 +98,12 @@ export interface SessionDTO {
 
 export interface UpdateProfileInput {
   name?: string;
-  avatar?: string;
+}
+
+/** An avatar stored by one of the upload routes */
+export interface AvatarImage {
+  url: string;
+  publicId: string;
 }
 
 // ─── Chat ────────────────────────────────────────────────────────────────────
@@ -106,6 +115,7 @@ export interface IChat extends Document {
   type: ChatType;
   name?: string; // only for group chats
   avatar?: string; // only for group chats
+  avatarPublicId?: string;
   members: Types.ObjectId[];
   admins: Types.ObjectId[];
   lastMessage?: Types.ObjectId;
@@ -197,7 +207,6 @@ export interface CreateGroupChatInput {
   name: string;
   members: string[];
   createdBy: string;
-  avatar?: string;
 }
 
 export interface SendMessageInput {

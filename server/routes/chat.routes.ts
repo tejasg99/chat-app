@@ -17,6 +17,7 @@ import {
   sendImageMessage,
   markAsRead,
 } from "../controllers/message.controller.ts";
+import { canChangeGroupPhoto, canPostInChat } from "../middlewares/chatAccess.middleware.ts";
 import { protect } from "../middlewares/auth.middleware.ts";
 import { uploadChatImage } from "../middlewares/upload.middleware.ts";
 
@@ -36,13 +37,14 @@ router.patch("/:chatId", updateGroup);
 router.put("/:chatId/admins/:memberId", addAdmin);
 router.delete("/:chatId/admins/:memberId", removeAdmin);
 
-// uploadChatImage middleware parses the multipart body before the controller
-router.patch("/:chatId/avatar", uploadChatImage, updateGroupAvatarHandler);
+// Who may upload is settled before uploadChatImage reads the multipart body, so a
+// stranger's file is never buffered or sent to Cloudinary (S19)
+router.patch("/:chatId/avatar", canChangeGroupPhoto, uploadChatImage, updateGroupAvatarHandler);
 
 // ─── Message Routes (scoped under chat) ──────────────────────────────────────
 router.get("/:chatId/messages", getMessages);
 router.post("/:chatId/messages", sendMessage);
-router.post("/:chatId/messages/image", uploadChatImage, sendImageMessage);
+router.post("/:chatId/messages/image", canPostInChat, uploadChatImage, sendImageMessage);
 router.patch("/:chatId/messages/read", markAsRead);
 
 export default router;

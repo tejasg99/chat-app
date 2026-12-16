@@ -8,10 +8,14 @@ import {
   findUserById,
   findUserByIdWithPassword,
   createUser,
+  claimAccountWithGoogle,
   linkGoogleAccount,
   setUserPassword,
 } from "../repositories/auth.repository.ts";
+import { userHasPassword } from "../repositories/user.repository.ts";
 import { redisClient } from "../config/redis.ts";
+import { endAllSessions } from "./session.service.ts";
+import { disconnectUser } from "../sockets/realtime.ts";
 import type { SignupInput, LoginInput, IUser } from "../types/index.ts";
 
 // Sessions and tokens are created by services/session.service.ts. These
@@ -83,12 +87,31 @@ export interface GoogleProfileInput {
 }
 
 /**
+ * Links a Google login to an account whose email nobody had verified. Whoever
+ * signed up may not own the address, so their way in goes first: the password
+ * is removed and every session and socket ends (S11). The real owner keeps
+ * Google sign-in.
+ */
+const claimUnverifiedAccount = async (userId: string, googleId: string): Promise<IUser | null> => {
+  const user = await claimAccountWithGoogle(userId, googleId);
+  await endAllSessions(userId, "google_claim");
+  disconnectUser(userId);
+  return user;
+};
+
+/**
  * Finds or creates the user for a Google profile. An existing email account is
  * only linked when Google says the address is verified, so nobody can take
  * over an account by creating a Google login with an unverified copy of its email.
  */
 export const googleAuthService = async (profile: GoogleProfileInput): Promise<IUser> => {
   let user = await findUserByGoogleId(profile.googleId);
+
+  // Linked before S11 was fixed: whoever set the password may still have it.
+  // Runs once per account, on its next Google sign-in.
+  if (user && !user.emailVerified && (await userHasPassword(user._id.toString()))) {
+    user = await claimUnverifiedAccount(user._id.toString(), profile.googleId);
+  }
 
   if (!user) {
     if (!profile.emailVerified) {
@@ -102,11 +125,15 @@ export const googleAuthService = async (profile: GoogleProfileInput): Promise<IU
         email: profile.email,
         googleId: profile.googleId,
         avatar: profile.avatar,
+        emailVerified: true,
       })) as IUser;
     } else if (byEmail.googleId && byEmail.googleId !== profile.googleId) {
       throw new ApiError(409, "This email is linked to a different Google account");
+    } else if (byEmail.isBlocked) {
+      throw new ApiError(403, "Your account has been blocked");
     } else {
-      user = await linkGoogleAccount(byEmail._id.toString(), profile.googleId);
+      const link = byEmail.emailVerified ? linkGoogleAccount : claimUnverifiedAccount;
+      user = await link(byEmail._id.toString(), profile.googleId);
     }
   }
 

@@ -7,6 +7,7 @@ import { env, features } from "./config/env.ts";
 import { generalRateLimiter } from "./middlewares/rateLimiter.middleware.ts";
 import { errorHandler, notFoundHandler } from "./middlewares/error.middleware.ts";
 import router from "./routes/index.ts";
+import { requireWebProxy } from "./middlewares/webProxy.middleware.ts";
 import { requestContext } from "./middlewares/requestContext.middleware.ts";
 import { checkHealth } from "./services/health.service.ts";
 
@@ -32,6 +33,10 @@ app.use(
     exposedHeaders: ["X-Request-Id"],
   }),
 );
+
+// ─── Only through the web app ─────────────────────────────────────────────────
+// After CORS, so preflights are answered; before any body is read
+app.use("/api", requireWebProxy);
 
 // ─── Body & Cookie Parsing ────────────────────────────────────────────────────
 // JSON bodies are small (a message is at most 5000 characters); images go

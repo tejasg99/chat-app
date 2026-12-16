@@ -8,6 +8,7 @@ const good: ProductionConfig = {
   cookieSecure: true,
   cookieSameSite: "lax",
   trustProxy: 2,
+  webProxySecret: "Zx81-Qw3n_Lk7Rt5Vb2Ym9Pd4Hs6Jf0Gc1Ua",
   googleAuth: true,
   googleCallbackUrl: "https://chat.example.com/api/auth/google/callback",
 };
@@ -58,6 +59,16 @@ describe("productionProblems", () => {
       expect.stringContaining("TRUST_PROXY"),
     ]);
     expect(productionProblems({ ...good, trustProxy: "loopback" })).toEqual([]);
+  });
+
+  it.each([
+    ["missing", ""],
+    ["short", "abc123"],
+    ["reused JWT", good.jwtAccessSecret],
+  ])("refuses a %s web proxy secret (S15)", (_label, webProxySecret) => {
+    expect(productionProblems({ ...good, webProxySecret })).toEqual([
+      expect.stringContaining("WEB_PROXY_SECRET"),
+    ]);
   });
 
   it("checks the Google callback only when Google sign-in is on", () => {

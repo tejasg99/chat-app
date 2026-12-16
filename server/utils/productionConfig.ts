@@ -10,6 +10,7 @@ export interface ProductionConfig {
   cookieSecure: boolean;
   cookieSameSite: "lax" | "strict" | "none";
   trustProxy: boolean | number | string;
+  webProxySecret: string;
   googleAuth: boolean;
   googleCallbackUrl: string;
 }
@@ -65,6 +66,17 @@ export const productionProblems = (config: ProductionConfig): string[] => {
   // `true` trusts every X-Forwarded-For hop, so any client could pick its own IP for the rate limits
   if (config.trustProxy === true) {
     problems.push("TRUST_PROXY=true lets clients spoof their IP; use a hop count such as 1 or 2");
+  }
+
+  // Without it anyone can call the API host directly and invent an IP for the rate limits
+  if (
+    config.webProxySecret.length < MIN_SECRET_LENGTH ||
+    PLACEHOLDER.test(config.webProxySecret) ||
+    config.webProxySecret === config.jwtAccessSecret
+  ) {
+    problems.push(
+      `WEB_PROXY_SECRET must be a random value of at least ${MIN_SECRET_LENGTH} characters, the same one the web app has, and not the JWT secret`,
+    );
   }
 
   if (config.googleAuth) {

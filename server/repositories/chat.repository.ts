@@ -1,7 +1,7 @@
 import type { PopulateOptions, Types } from "mongoose";
 import { Chat, directKeyFor } from "../models/chat.model.ts";
 import { MESSAGE_POPULATE } from "./message.repository.ts";
-import type { IChat } from "../types/index.ts";
+import type { AvatarImage, IChat } from "../types/index.ts";
 
 // Members (public fields only) and the last message in the same shape as a
 // fetched message, so the chat list can render previews and reply banners.
@@ -189,9 +189,16 @@ export const removeMemberFromGroup = async (
     .lean<IChat>()
     .exec();
 
-export const updateGroupAvatar = async (chatId: string, avatarUrl: string): Promise<IChat | null> =>
-  Chat.findByIdAndUpdate(chatId, { avatar: avatarUrl }, { returnDocument: "after" })
-    .populate(CHAT_POPULATE)
+/** Returns the chat as it was before, like replaceUserAvatar (user.repository.ts). */
+export const replaceGroupAvatar = async (
+  chatId: string,
+  image: AvatarImage,
+): Promise<IChat | null> =>
+  Chat.findByIdAndUpdate(
+    chatId,
+    { avatar: image.url, avatarPublicId: image.publicId },
+    { returnDocument: "before" },
+  )
     .lean<IChat>()
     .exec();
 

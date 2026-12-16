@@ -14,8 +14,28 @@ const PROTECTED_ROUTES = ["/chats", "/settings", "/admin"];
  */
 const SESSION_HINT_COOKIE = "hasSession";
 
+/**
+ * The API refuses REST calls without this header (server/middlewares/
+ * webProxy.middleware.ts), so nobody can skip this app, call the API host
+ * directly and make up their own IP address for the rate limits. Server side
+ * only: never give the variable a NEXT_PUBLIC_ name.
+ */
+const API_SECRET_HEADER = "x-web-proxy-secret";
+
+function forwardToApi(request: NextRequest) {
+  const headers = new Headers(request.headers);
+  // Whatever the browser sent under this name is not ours
+  headers.delete(API_SECRET_HEADER);
+  const secret = process.env.WEB_PROXY_SECRET;
+  if (secret) headers.set(API_SECRET_HEADER, secret);
+  // next.config.ts rewrites the request to the API with these headers
+  return NextResponse.next({ request: { headers } });
+}
+
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  if (pathname.startsWith("/api/")) return forwardToApi(request);
 
   const hasSession = request.cookies.get(SESSION_HINT_COOKIE)?.value === "1";
 
@@ -51,14 +71,15 @@ export function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     /*
-     * Match all request paths EXCEPT:
-     * - api (proxied to the backend by next.config.ts rewrites)
+     * Every API call, then all request paths EXCEPT:
+     * - api (matched on its own, so a page rule can't drop it)
      * - _next/static (static files)
      * - _next/image (image optimization)
      * - favicon.ico
      * - public folder
      * - auth/success (Google OAuth callback landing)
      */
+    "/api/:path*",
     "/((?!api|_next/static|_next/image|favicon.ico|public|auth/success).*)",
   ],
 };

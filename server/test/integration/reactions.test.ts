@@ -108,6 +108,43 @@ describe("POST /messages/:id/reactions (toggle)", () => {
     expect((await react(ben, messageId, "x".repeat(50))).status).toBe(422);
   });
 
+  it.each([
+    "\u{1F44D}",
+    "\u2764\uFE0F",
+    "\u2764\uFE0F\u200D\u{1F525}", // heart on fire
+    "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}", // family of four
+    "\u{1F44D}\u{1F3FD}", // skin tone
+    "\u{1F1EE}\u{1F1F3}", // flag
+    "1\uFE0F\u20E3", // keycap
+  ])("accepts %s", async (emoji) => {
+    const { ben, messageId } = await setup();
+    expect((await react(ben, messageId, emoji)).status).toBe(200);
+  });
+
+  it.each(["call me", "\u{1F44D}\u{1F44D}", "\u{1F44D}!", "7", "#", " \u{1F44D}", "\u200D", "<b>"])(
+    "refuses %j: a reaction is one emoji, not a message (S20)",
+    async (emoji) => {
+      const { ben, messageId } = await setup();
+      expect((await react(ben, messageId, emoji)).status).toBe(422);
+    },
+  );
+
+  it("refuses both sides once either has blocked the other (S20)", async () => {
+    const { ana, ben, chat, messageId } = await setup();
+    await request(app).post(`/api/users/block/${ben._id}`).set(authHeader(ana)).expect(200);
+
+    expect((await react(ben, messageId, "\u{1F44D}")).status).toBe(403);
+    expect((await react(ana, messageId, "\u{1F44D}")).status).toBe(403);
+
+    const sb = await connect(ben);
+    const error = waitFor<{ message: string }>(sb, "error");
+    sb.emit("message:react", { messageId, emoji: "\u{1F44D}" });
+    await expect(error).resolves.toMatchObject({ message: expect.any(String) });
+
+    const history = await request(app).get(`/api/chats/${chat._id}/messages`).set(authHeader(ana));
+    expect(history.body.data.messages[0].reactions).toEqual([]);
+  });
+
   it("requires sign-in", async () => {
     const { messageId } = await setup();
     const res = await request(app)

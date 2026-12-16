@@ -12,7 +12,7 @@ import {
   isChatMember,
   addMembersToGroup,
   removeMemberFromGroup,
-  updateGroupAvatar,
+  replaceGroupAvatar,
   renameGroup,
   addGroupAdmin,
   removeGroupAdmin,
@@ -30,9 +30,10 @@ import {
 import { countUnreadByChat } from "../repositories/message.repository.ts";
 import { joinChatRoom, leaveChatRoom, toChat, toUsers } from "../sockets/realtime.ts";
 import { toChatDTO } from "../utils/serializers.ts";
-import { discardOwnedImage } from "./upload.service.ts";
+import { discardImage } from "./upload.service.ts";
 import { Types } from "mongoose";
 import type {
+  AvatarImage,
   ChatDTO,
   IChat,
   IChatMemberState,
@@ -202,7 +203,7 @@ export const getOrCreateDirectChatService = async (
 // ─── Create a group chat ──────────────────────────────────────────────────────
 
 export const createGroupChatService = async (input: CreateGroupChatInput): Promise<ChatDTO> => {
-  const { name, members, createdBy, avatar } = input;
+  const { name, members, createdBy } = input;
 
   // Ensure creator is always in the members list
   const uniqueMembers = [...new Set([createdBy, ...members])];
@@ -224,7 +225,6 @@ export const createGroupChatService = async (input: CreateGroupChatInput): Promi
   const chat = await createChat({
     type: "group",
     name,
-    avatar,
     members: uniqueMembers as unknown as never,
     admins: [createdBy as unknown as never],
     createdBy: createdBy as unknown as never,
@@ -406,7 +406,7 @@ export const setAdminService = async (
 
 // ─── Update group avatar ──────────────────────────────────────────────────────
 
-/** Run before uploading, so non-admins can't put files on Cloudinary. */
+/** Runs before the file is read (see chat.routes.ts), so non-admins can't upload anything. */
 export const assertCanChangeGroupAvatar = async (
   chatId: string,
   requesterId: string,
@@ -417,13 +417,13 @@ export const assertCanChangeGroupAvatar = async (
 export const updateGroupAvatarService = async (
   chatId: string,
   requesterId: string,
-  avatarUrl: string,
+  image: AvatarImage,
 ): Promise<ChatDTO> => {
-  const before = await requireGroupAdmin(chatId, requesterId, "change the group photo");
+  await requireGroupAdmin(chatId, requesterId, "change the group photo");
 
-  const updated = await updateGroupAvatar(chatId, avatarUrl);
-  if (before.avatar && before.avatar !== avatarUrl) await discardOwnedImage(before.avatar);
-  const dto = await broadcastUpdate(updated!);
+  const before = await replaceGroupAvatar(chatId, image);
+  await discardImage(before?.avatarPublicId);
+  const dto = await broadcastUpdate((await findChatByIdWithMembers(chatId))!);
   const [actor] = await people([requesterId]);
   await postSystemMessage(chatId, "group_avatar_changed", actor);
   return dto;
