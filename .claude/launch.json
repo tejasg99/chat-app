@@ -14,6 +14,7 @@
       "port": 5000,
       "env": {
         "NODE_ENV": "development",
+        "MAIL_DRIVER": "console",
         "MONGODB_URI": "mongodb://localhost:27017/chatapp",
         "REDIS_URL": "redis://localhost:6379",
         "JWT_ACCESS_SECRET": "local_access_secret",

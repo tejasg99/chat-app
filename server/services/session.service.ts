@@ -160,7 +160,8 @@ export const endAllSessions = async (
     | "password_change"
     | "banned"
     | "account_deleted"
-    | "google_claim" = "logout_all",
+    | "google_claim"
+    | "password_reset" = "logout_all",
   exceptSessionId?: string,
 ): Promise<string[]> => revokeUserSessions(userId, reason, exceptSessionId);
 

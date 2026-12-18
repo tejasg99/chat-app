@@ -1,5 +1,6 @@
 import request from "supertest";
 import app from "../../app.ts";
+import { User } from "../../models/user.model.ts";
 
 let counter = 0;
 
@@ -28,9 +29,12 @@ export const getSetCookie = (
   return { value: decodeURIComponent(raw.split(";")[0].slice(name.length + 1)), raw };
 };
 
-/** Signs up a fresh user through the real API and returns its tokens. */
+/**
+ * Signs up a fresh user through the real API and returns its tokens. The email is
+ * marked verified unless `verified: false`, since most tests aren't about that.
+ */
 export const createTestUser = async (
-  overrides: Partial<{ name: string; email: string; password: string }> = {},
+  overrides: Partial<{ name: string; email: string; password: string; verified: boolean }> = {},
 ): Promise<TestUser> => {
   counter += 1;
   const body = {
@@ -44,6 +48,9 @@ export const createTestUser = async (
     throw new Error(`signup failed: ${res.status} ${JSON.stringify(res.body)}`);
   }
   const refreshToken = getSetCookie(res, "refreshToken")!.value;
+  if (overrides.verified !== false) {
+    await User.updateOne({ _id: res.body.data.user._id }, { emailVerified: true });
+  }
 
   return {
     _id: String(res.body.data.user._id),

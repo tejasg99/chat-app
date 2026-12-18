@@ -25,6 +25,19 @@ export const changePasswordSchema = z.object({
   newPassword: password,
 });
 
+/** A link token from an email (base64url, 32 random bytes) */
+const linkToken = z
+  .string({ error: "Token is required" })
+  .regex(/^[A-Za-z0-9_-]{20,100}$/, "This link is invalid or has expired");
+
+export const verifyEmailSchema = z.object({ token: linkToken });
+
+export const forgotPasswordSchema = z.object({
+  email: z.email({ message: "Enter a valid email" }).toLowerCase(),
+});
+
+export const resetPasswordSchema = z.object({ token: linkToken, password });
+
 export const mobileCodeSchema = z.object({
   code: z.string({ error: "Code is required" }).min(16).max(200),
 });

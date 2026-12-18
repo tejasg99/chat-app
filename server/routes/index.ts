@@ -7,6 +7,7 @@ import reportRoutes from "./report.routes.ts";
 import adminRoutes from "./admin.routes.ts";
 import { env } from "../config/env.ts";
 import { readFromMemory } from "../services/memoryUpload.service.ts";
+import { lastMailTo } from "../services/mail.service.ts";
 
 const router = Router();
 
@@ -26,6 +27,19 @@ if (env.uploadDriver === "memory") {
       return;
     }
     res.type(image.mime).set("Cache-Control", "private, max-age=3600").send(image.bytes);
+  });
+}
+
+// E2E only: the newest email the console driver "sent" to an address, so a journey
+// can follow a verification or reset link. Never mounted outside NODE_ENV=test.
+if (env.nodeEnv === "test" && env.mailDriver === "console") {
+  router.get("/test/mail", (req, res) => {
+    const mail = lastMailTo(String(req.query.to ?? ""));
+    if (!mail) {
+      res.status(404).end();
+      return;
+    }
+    res.json({ subject: mail.subject, text: mail.text });
   });
 }
 

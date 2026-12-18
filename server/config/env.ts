@@ -51,6 +51,16 @@ if (uploadDriver === "memory" && nodeEnv === "production") {
   throw new Error("UPLOAD_DRIVER=memory is for development and tests only");
 }
 
+/**
+ * How email goes out: "mailjet" sends through Mailjet's Send API; "console" logs each
+ * message and keeps the last few in memory (services/mail.service.ts), for local runs,
+ * tests and E2E. Defaults to console outside production; production must use mailjet.
+ */
+const mailDriver = optional("MAIL_DRIVER") || (nodeEnv === "production" ? "mailjet" : "console");
+if (mailDriver !== "mailjet" && mailDriver !== "console") {
+  throw new Error(`MAIL_DRIVER must be "mailjet" or "console", got "${mailDriver}"`);
+}
+
 export const env = {
   port,
   nodeEnv,
@@ -118,6 +128,16 @@ export const env = {
   cloudinaryApiKey,
   cloudinaryApiSecret,
   uploadDriver: uploadDriver as "cloudinary" | "memory",
+
+  // ── Email (verification, password reset, sign-in alerts) ──
+  mailDriver: mailDriver as "mailjet" | "console",
+  mailjetApiKey: optional("MAILJET_API_KEY"),
+  mailjetApiSecret: optional("MAILJET_API_SECRET"),
+  /** Validates the request at Mailjet without delivering it: for checking credentials */
+  mailjetSandbox: optional("MAILJET_SANDBOX") === "true",
+  /** Must be a sender (or on a domain) validated in Mailjet */
+  mailFromEmail: optional("MAIL_FROM_EMAIL") || "no-reply@localhost",
+  mailFromName: optional("MAIL_FROM_NAME") || "Chat2Vent",
 } as const;
 
 export const features = {

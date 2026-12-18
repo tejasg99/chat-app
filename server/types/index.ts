@@ -17,7 +17,7 @@ export interface IUser extends Document {
   isOnline: boolean;
   lastSeen: Date;
   googleId?: string;
-  /** Someone proved they own the email address (today: by signing in with Google) */
+  /** Someone proved they own the email address: by an emailed link or Google sign-in */
   emailVerified?: boolean;
   /** Banned by a moderator, or the account was deleted: can't sign in */
   isBlocked: boolean;
@@ -253,6 +253,8 @@ export interface PublicUserDTO extends UserSummaryDTO {
 
 export interface SelfUserDTO extends PublicUserDTO {
   email: string;
+  /** False until the owner follows the link we email them (or signs in with Google) */
+  emailVerified: boolean;
   role: UserRole;
   blockedUsers: string[];
   /** False for accounts that only sign in with Google. Only on GET /users/me. */

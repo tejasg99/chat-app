@@ -78,6 +78,7 @@ export const toSelfUser = (raw: unknown, extras: { hasPassword?: boolean } = {})
   return {
     ...toPublicUser(u),
     email: String(u.email ?? ""),
+    emailVerified: u.emailVerified === true,
     role: (u.role as SelfUserDTO["role"]) ?? "user",
     blockedUsers: Array.isArray(u.blockedUsers) ? u.blockedUsers.map(id) : [],
     ...(extras.hasPassword !== undefined && { hasPassword: extras.hasPassword }),

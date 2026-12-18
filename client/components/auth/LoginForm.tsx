@@ -96,7 +96,15 @@ export function LoginForm() {
             name="password"
             render={({ field }) => (
               <FormItem className="space-y-1.5">
-                <FormLabel>Password</FormLabel>
+                <div className="flex items-baseline justify-between">
+                  <FormLabel>Password</FormLabel>
+                  <Link
+                    href="/forgot-password"
+                    className="rounded-sm text-xs text-subtle underline-offset-4 hover:text-foreground hover:underline"
+                  >
+                    Forgot password?
+                  </Link>
+                </div>
                 <FormControl>
                   <PasswordInput autoComplete="current-password" {...field} />
                 </FormControl>

@@ -36,12 +36,47 @@ const unique = () => `${Date.now().toString(36)}${(counter++).toString(36)}${Mat
 /** A fresh email, so journeys never collide with each other or with earlier runs. */
 export const freshEmail = (label: string) => `${label.toLowerCase().replace(/\W+/g, "")}-${unique()}@e2e.test`;
 
-/** Signs up a user through the API. */
-export async function createUser(request: APIRequestContext, name: string): Promise<User> {
+/**
+ * The link in the newest email to `email` whose subject matches, read from the API's
+ * console mail driver (GET /api/test/mail, mounted only with NODE_ENV=test).
+ * Emails go out in the background, so this waits for one to arrive.
+ */
+export async function mailedLink(request: APIRequestContext, email: string, subject: RegExp): Promise<string> {
+  let link = "";
+  await expect
+    .poll(async () => {
+      const res = await request.get(`/api/test/mail?to=${encodeURIComponent(email)}`);
+      if (!res.ok()) return "";
+      const mail: { subject: string; text: string } = await res.json();
+      link = subject.test(mail.subject) ? (mail.text.match(/https?:\/\/\S+#token=[\w-]+/)?.[0] ?? "") : "";
+      return link;
+    })
+    .not.toBe("");
+  return link;
+}
+
+/** Follows the verification link emailed to this address, through the API. */
+export async function verifyEmail(request: APIRequestContext, email: string): Promise<void> {
+  const link = await mailedLink(request, email, /verify/i);
+  const token = new URL(link).hash.replace("#token=", "");
+  const res = await request.post("/api/auth/verify-email", { data: { token } });
+  expect(res.status(), await res.text()).toBe(200);
+}
+
+/**
+ * Signs up a user through the API. Their email is verified too, unless
+ * `verified: false`: unverified accounts can't start chats or find anyone.
+ */
+export async function createUser(
+  request: APIRequestContext,
+  name: string,
+  { verified = true }: { verified?: boolean } = {},
+): Promise<User> {
   const email = freshEmail(name);
   const res = await request.post("/api/auth/signup", { data: { name, email, password: PASSWORD } });
   expect(res.status(), await res.text()).toBe(201);
   const body = await res.json();
+  if (verified) await verifyEmail(request, email);
   return { _id: body.data.user._id, name, email, password: PASSWORD };
 }
 

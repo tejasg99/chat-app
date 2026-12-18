@@ -18,10 +18,20 @@ import {
   verifiedSessionIdFromRefreshToken,
 } from "../services/session.service.ts";
 import {
+  sendVerificationEmail,
+  sendVerificationEmailInBackground,
+  verifyEmailService,
+  requestPasswordReset,
+  resetPasswordService,
+} from "../services/accountEmail.service.ts";
+import {
   signupSchema,
   loginSchema,
   changePasswordSchema,
   mobileCodeSchema,
+  verifyEmailSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
 } from "../validations/auth.validation.ts";
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { beginLoginAttempt } from "../services/loginThrottle.service.ts";
@@ -102,6 +112,7 @@ export const signup = asyncHandler(async (req: Request, res: Response) => {
 
   const user = await signupService(parsed.data);
   const session = await createSession(user, sessionMeta(req));
+  sendVerificationEmailInBackground(user);
 
   res
     .status(201)
@@ -135,6 +146,8 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
   }
   const user = await loginService(parsed.data);
   await attempt.succeed();
+  // Accounts from before verification existed (or whose link expired) get one now
+  sendVerificationEmailInBackground(user);
 
   const session = await createSession(user, sessionMeta(req));
 
@@ -243,6 +256,59 @@ export const changePassword = asyncHandler(async (req: Request, res: Response) =
   res
     .status(200)
     .json(createApiResponse(200, "Password changed", { otherSessionsEnded: ended.length }));
+});
+
+// ─── Email verification ───────────────────────────────────────────────────────
+// No session needed: the link may be opened in another browser or on a phone.
+export const verifyEmail = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = verifyEmailSchema.safeParse(req.body);
+  if (!parsed.success) throw new ApiError(400, "This link is invalid or has expired");
+
+  const user = await verifyEmailService(parsed.data.token);
+  res.status(200).json(createApiResponse(200, "Email verified", { user: toSelfUser(user) }));
+});
+
+export const resendVerification = asyncHandler(async (req: Request, res: Response) => {
+  const result = await sendVerificationEmail(req.user!);
+  if (result === "throttled") {
+    throw new ApiError(
+      429,
+      "We've sent a few links already. Check your inbox and spam, or try again in an hour.",
+    );
+  }
+  const verified = result === "already_verified";
+  res.status(200).json(
+    createApiResponse(200, verified ? "Email already verified" : "Verification email sent", {
+      emailVerified: verified,
+    }),
+  );
+});
+
+// ─── Password reset ───────────────────────────────────────────────────────────
+// The answer is the same whether or not the address has an account (S25).
+export const forgotPassword = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = forgotPasswordSchema.safeParse(req.body);
+  if (!parsed.success) throw parsed.error;
+
+  requestPasswordReset(parsed.data.email);
+  res
+    .status(200)
+    .json(
+      createApiResponse(
+        200,
+        "If an account uses that address, we've sent it a link to reset the password.",
+      ),
+    );
+});
+
+// Ends every session, this browser's included: the person signs in with the new password
+export const resetPassword = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = resetPasswordSchema.safeParse(req.body);
+  if (!parsed.success) throw parsed.error;
+
+  await resetPasswordService(parsed.data.token, parsed.data.password);
+  clearSessionCookies(res);
+  res.status(200).json(createApiResponse(200, "Password reset. Sign in with your new password."));
 });
 
 // ─── Google OAuth ─────────────────────────────────────────────────────────────

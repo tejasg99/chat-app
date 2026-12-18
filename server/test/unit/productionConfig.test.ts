@@ -11,6 +11,10 @@ const good: ProductionConfig = {
   webProxySecret: "Zx81-Qw3n_Lk7Rt5Vb2Ym9Pd4Hs6Jf0Gc1Ua",
   googleAuth: true,
   googleCallbackUrl: "https://chat.example.com/api/auth/google/callback",
+  mailDriver: "mailjet",
+  mailjetApiKey: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+  mailjetApiSecret: "f6e5d4c3b2a1f6e5d4c3b2a1f6e5d4c3",
+  mailFromEmail: "no-reply@chat.example.com",
 };
 
 describe("productionProblems", () => {
@@ -77,5 +81,17 @@ describe("productionProblems", () => {
       expect.stringContaining("GOOGLE_CALLBACK_URL"),
     ]);
     expect(productionProblems({ ...good, ...localCallback, googleAuth: false })).toEqual([]);
+  });
+
+  it("needs real email delivery", () => {
+    expect(productionProblems({ ...good, mailDriver: "console" })).toEqual([
+      expect.stringContaining("MAIL_DRIVER"),
+    ]);
+    expect(productionProblems({ ...good, mailjetApiSecret: "" })).toEqual([
+      expect.stringContaining("MAILJET_API_KEY"),
+    ]);
+    expect(productionProblems({ ...good, mailFromEmail: "no-reply@localhost" })).toEqual([
+      expect.stringContaining("MAIL_FROM_EMAIL"),
+    ]);
   });
 });

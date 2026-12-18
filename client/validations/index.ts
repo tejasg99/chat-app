@@ -30,6 +30,29 @@ export const loginSchema = z.object({
 
 export type LoginFormData = z.infer<typeof loginSchema>;
 
+// ─── Password reset ──────────────────────────────────────────────────────────
+
+export const forgotPasswordSchema = z.object({
+  email: z.email("Enter a valid email").toLowerCase().trim(),
+});
+
+export type ForgotPasswordFormData = z.infer<typeof forgotPasswordSchema>;
+
+export const resetPasswordSchema = z
+  .object({
+    password: z
+      .string({ error: "Password is required" })
+      .min(6, "Use at least 6 characters")
+      .max(100, "Password too long"),
+    confirm: z.string(),
+  })
+  .refine((v) => v.password === v.confirm, {
+    path: ["confirm"],
+    message: "Passwords don't match",
+  });
+
+export type ResetPasswordFormData = z.infer<typeof resetPasswordSchema>;
+
 // ─── Update Profile ──────────────────────────────────────────────────────────
 
 export const updateProfileSchema = z.object({

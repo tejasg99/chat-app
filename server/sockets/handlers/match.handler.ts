@@ -2,6 +2,8 @@ import type { Server, Socket } from "socket.io";
 import { cancelMatchService, findMatchService } from "../../services/match.service.ts";
 import { guardEvent, ackOf } from "../guard.ts";
 import { logger } from "../../utils/logger.ts";
+import { findUserById } from "../../repositories/auth.repository.ts";
+import { UNVERIFIED_EMAIL_MESSAGE } from "../../middlewares/verifiedEmail.middleware.ts";
 import type {
   ServerToClientEvents,
   ClientToServerEvents,
@@ -27,6 +29,9 @@ export const registerMatchHandlers = (_io: IoType, socket: SocketType): void => 
     const guard = await guardEvent(socket, "match:find", undefined);
     if (!guard.ok) return reply?.({ ok: false, error: guard.error });
     try {
+      // Read now, not from the handshake: the person may have verified since connecting
+      const me = await findUserById(userId);
+      if (!me?.emailVerified) return reply?.({ ok: false, error: UNVERIFIED_EMAIL_MESSAGE });
       const result = await findMatchService(userId, socket.data.name);
       socket.data.waitingForMatch = result.status === "waiting";
       reply?.({ ok: true, ...result });

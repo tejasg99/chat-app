@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { E2E_ACCESS_TOKEN_TTL_SECONDS } from "../playwright.config";
-import { PASSWORD, freshEmail } from "./support";
+import { PASSWORD, freshEmail, verifyEmail } from "./support";
 
 // Journey 1: sign up → session survives reload and token expiry → sign out → sign in
 test("sign up, stay signed in across reload and token expiry, sign out and back in", async ({ page }) => {
@@ -15,6 +15,10 @@ test("sign up, stay signed in across reload and token expiry, sign out and back 
   await page.getByRole("button", { name: "Create account" }).click();
 
   await expect(page).toHaveURL(/\/chats$/);
+  // Verified, so the "verify your email" note (which shows the address too) goes away
+  await verifyEmail(page.request, email);
+  await page.reload();
+  await expect(page.getByText("Verify your email to start chats")).toHaveCount(0);
   await expect(page.getByText(email)).toBeVisible();
 
   // The access token lives in memory only: a reload signs in again from the refresh cookie
