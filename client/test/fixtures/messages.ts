@@ -8,6 +8,7 @@ export const me: IUser = {
   role: "user",
   isOnline: true,
   lastSeen: "2026-01-01T00:00:00.000Z",
+  emailVerified: true,
   blockedUsers: [],
   createdAt: "2025-01-01T00:00:00.000Z",
   updatedAt: "2025-01-01T00:00:00.000Z",

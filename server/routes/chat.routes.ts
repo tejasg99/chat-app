@@ -19,6 +19,7 @@ import {
 } from "../controllers/message.controller.ts";
 import { canChangeGroupPhoto, canPostInChat } from "../middlewares/chatAccess.middleware.ts";
 import { protect } from "../middlewares/auth.middleware.ts";
+import { requireVerifiedEmail } from "../middlewares/verifiedEmail.middleware.ts";
 import { uploadChatImage } from "../middlewares/upload.middleware.ts";
 
 const router = Router();
@@ -29,9 +30,10 @@ router.use(protect);
 // ─── Chat Routes ──────────────────────────────────────────────────────────────
 router.get("/", getUserChats);
 router.get("/:chatId", getChatById);
-router.post("/direct", createDirectChat);
-router.post("/group", createGroupChat);
-router.post("/:chatId/members", addMembers);
+// Reaching new people needs a verified email (S11)
+router.post("/direct", requireVerifiedEmail, createDirectChat);
+router.post("/group", requireVerifiedEmail, createGroupChat);
+router.post("/:chatId/members", requireVerifiedEmail, addMembers);
 router.delete("/:chatId/members/:memberId", removeMember);
 router.patch("/:chatId", updateGroup);
 router.put("/:chatId/admins/:memberId", addAdmin);

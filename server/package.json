@@ -20,6 +20,7 @@
     "load:smoke": "tsx scripts/load-smoke.ts",
     "migrate:direct-keys": "tsx scripts/backfill-direct-keys.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",
+    "mail:test": "tsx scripts/send-test-mail.ts",
     "migrate:direct-keys:prod": "node dist/scripts/backfill-direct-keys.js",
     "migrate:indexes": "tsx scripts/sync-indexes.ts",
     "migrate:indexes:prod": "node dist/scripts/sync-indexes.js",

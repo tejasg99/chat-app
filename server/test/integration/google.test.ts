@@ -75,7 +75,11 @@ describe("account pre-hijacking (S11)", () => {
   const VICTIM = "victim@example.com";
 
   it("shuts out whoever signed up with the address before its owner did", async () => {
-    const attacker = await createTestUser({ email: VICTIM, password: "attacker-pass" });
+    const attacker = await createTestUser({
+      email: VICTIM,
+      password: "attacker-pass",
+      verified: false,
+    });
     const attackerSocket = await connect(attacker);
     const cut = new Promise((resolve) => attackerSocket.once("disconnect", resolve));
 
@@ -96,7 +100,11 @@ describe("account pre-hijacking (S11)", () => {
   });
 
   it("does the same for accounts that were linked before the fix", async () => {
-    const attacker = await createTestUser({ email: VICTIM, password: "attacker-pass" });
+    const attacker = await createTestUser({
+      email: VICTIM,
+      password: "attacker-pass",
+      verified: false,
+    });
     await User.updateOne({ _id: attacker._id }, { googleId: "g-123" });
 
     await googleAuthService(profile({ email: VICTIM }));
@@ -114,7 +122,7 @@ describe("account pre-hijacking (S11)", () => {
   });
 
   it("doesn't end a Google user's other sessions on every sign-in", async () => {
-    await createTestUser({ email: "mine@example.com" });
+    await createTestUser({ email: "mine@example.com", verified: false });
     const user = await googleAuthService(profile({ email: "mine@example.com" }));
     const session = await createSession(user, { platform: "web", userAgent: "", ip: "" });
 

@@ -316,7 +316,7 @@ See section 5. Fill in coverage gaps, add the E2E suite to CI, and make the chec
 ### Milestone 11: Account security (M)
 **Goal:** an account belongs to whoever controls its email, and stays theirs.
 
-- **Email sending.** Pick a provider (Resend, Postmark or SES) behind a small `mail.service.ts`, with a driver that logs to the console in dev and tests.
+- **Email sending.** Mailjet behind a small `mail.service.ts` (`MAIL_DRIVER=mailjet`), with a console driver that logs and keeps messages in memory for dev, tests and E2E. Production refuses to start without it.
 - **Email verification (S11).** New accounts verify by link: a single-use, hashed, 24-hour token. Unverified accounts can sign in, but can't start chats, be found in search or use random match. Existing accounts verify on next sign-in.
 - **Password reset** by the same kind of token (30 minutes). It ends every session. The reply is the same whether or not the address exists.
 - **Passwords (S26).** At least 10 characters, checked against the Have I Been Pwned range API (only the first 5 characters of the hash leave the server). Refuse more than 72 bytes instead of silently cutting. Existing passwords keep working until changed.

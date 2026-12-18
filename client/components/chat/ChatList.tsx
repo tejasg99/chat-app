@@ -30,6 +30,7 @@ import { RandomMatchModal } from "@/components/modals/RandomMatchModal";
 import { ChatListSkeleton } from "@/components/skeletons/ChatListSkeleton";
 import { EmptyChats } from "@/components/empty-states/EmptyChats";
 import { NotificationPrompt } from "./NotificationPrompt";
+import { VerifyEmailPrompt } from "./VerifyEmailPrompt";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -152,6 +153,7 @@ export function ChatList() {
           </div>
         </div>
 
+        <VerifyEmailPrompt />
         <NotificationPrompt />
 
         {/* List */}

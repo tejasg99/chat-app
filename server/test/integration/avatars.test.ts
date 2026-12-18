@@ -136,7 +136,6 @@ describe("avatars change only through the upload routes (S12, S13)", () => {
     await upload(user);
     const me = await request(app).get("/api/users/me").set(authHeader(user));
     expect(me.body.data).not.toHaveProperty("avatarPublicId");
-    expect(me.body.data).not.toHaveProperty("emailVerified");
   });
 });
 

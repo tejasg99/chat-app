@@ -13,6 +13,10 @@ export interface ProductionConfig {
   webProxySecret: string;
   googleAuth: boolean;
   googleCallbackUrl: string;
+  mailDriver: "mailjet" | "console";
+  mailjetApiKey: string;
+  mailjetApiSecret: string;
+  mailFromEmail: string;
 }
 
 const MIN_SECRET_LENGTH = 32;
@@ -84,6 +88,19 @@ export const productionProblems = (config: ProductionConfig): string[] => {
     if (!callback || callback.protocol !== "https:" || LOOPBACK.test(callback.hostname)) {
       problems.push("GOOGLE_CALLBACK_URL must be a public https:// URL");
     }
+  }
+
+  // Verification and reset links are how accounts are proven: they have to really go out
+  if (config.mailDriver !== "mailjet") {
+    problems.push("MAIL_DRIVER must be mailjet in production");
+  } else if (!config.mailjetApiKey || !config.mailjetApiSecret) {
+    problems.push("MAILJET_API_KEY and MAILJET_API_SECRET must be set");
+  }
+  const from = config.mailFromEmail.split("@")[1] ?? "";
+  if (!from.includes(".") || from === "localhost") {
+    problems.push(
+      "MAIL_FROM_EMAIL must be an address on your sending domain, validated in Mailjet",
+    );
   }
 
   return problems;

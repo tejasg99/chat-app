@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import request from "supertest";
 import type { Socket } from "socket.io-client";
 import app from "../../app.ts";
+import { User } from "../../models/user.model.ts";
 import { redisClient } from "../../config/redis.ts";
 import { MATCH_QUEUE_KEY, isWaitingForMatch } from "../../services/match.service.ts";
 import { useTestDb } from "../helpers/db.ts";
@@ -112,5 +113,15 @@ describe("random matching", () => {
     const acks = [];
     for (let i = 0; i < 7; i++) acks.push(await find(sa));
     expect(acks.some((a) => !a.ok)).toBe(true);
+  });
+
+  it("refuses someone whose email isn't verified, until they verify", async () => {
+    const user = await createTestUser({ verified: false });
+    const socket = await connect(user);
+    expect(await find(socket)).toEqual({ ok: false, error: "Verify your email address first" });
+    expect(await isWaitingForMatch(user._id)).toBe(false);
+
+    await User.updateOne({ _id: user._id }, { emailVerified: true });
+    expect(await find(socket)).toEqual({ ok: true, status: "waiting" });
   });
 });

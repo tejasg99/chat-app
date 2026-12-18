@@ -29,8 +29,10 @@ test("the app works when opened by LAN address: sign-in posts, and live messages
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(`${lanURL}/chats`);
 
-  // Credentials never travel in a URL
-  expect(urls.filter((u) => u.includes("password"))).toEqual([]);
+  // Credentials never travel in a URL. Look for the values themselves: page URLs such as
+  // the prefetched /forgot-password contain the word "password" and are fine.
+  const secrets = [phoneUser.password, phoneUser.email, encodeURIComponent(phoneUser.email)];
+  expect(urls.filter((u) => secrets.some((s) => u.includes(s)) || /[?&]password=/i.test(u))).toEqual([]);
 
   // The socket reaches the API by the LAN address too: a new message shows up live
   await page.getByRole("link", { name: /Desk Friend/ }).click();

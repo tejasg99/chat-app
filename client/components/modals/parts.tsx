@@ -4,6 +4,7 @@ import { Loader2, Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { UserAvatar } from "@/components/user/UserAvatar";
+import { useAuthStore } from "@/stores/authStore";
 import type { ISearchUser } from "@/types";
 
 /** Search box for finding people, with a spinner while results load. */
@@ -20,7 +21,16 @@ export function PeopleSearch({
   placeholder?: string;
   autoFocus?: boolean;
 }) {
+  const unverified = useAuthStore((s) => s.user?.emailVerified === false);
   const Icon = loading ? Loader2 : Search;
+  // The server refuses search until the email is verified: say so instead of "no matches"
+  if (unverified) {
+    return (
+      <p role="status" className="rounded-lg border border-border px-3 py-2 text-sm text-subtle">
+        Verify your email address first to find people. The link is in your inbox.
+      </p>
+    );
+  }
   return (
     <div className="relative">
       <Icon

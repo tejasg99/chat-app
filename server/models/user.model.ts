@@ -51,8 +51,8 @@ const userSchema = new Schema<IUser>(
     googleId: {
       type: String,
     },
-    // Someone proved they own this address. Only Google sign-in can today;
-    // verification by email comes in Milestone 11.
+    // Someone proved they own this address: by following a verification or
+    // reset link we emailed (services/accountEmail.service.ts), or through Google.
     emailVerified: {
       type: Boolean,
       default: false,

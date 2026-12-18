@@ -146,6 +146,8 @@ export const searchUsers = async (
       blockedUsers: { $ne: currentUserId },
       // Banned and deleted accounts (deleted ones are also isBlocked)
       isBlocked: false,
+      // Nobody can be found until they've proven they own their address (S11)
+      emailVerified: true,
     },
     // Project the text score so we can sort by relevance
     { score: { $meta: "textScore" } },

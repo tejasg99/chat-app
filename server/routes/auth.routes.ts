@@ -13,6 +13,10 @@ import {
   authenticateGoogle,
   googleCallback,
   googleExchange,
+  verifyEmail,
+  resendVerification,
+  forgotPassword,
+  resetPassword,
 } from "../controllers/auth.controller.ts";
 import { protect } from "../middlewares/auth.middleware.ts";
 import {
@@ -30,6 +34,11 @@ router.post("/refresh-token", refreshToken);
 router.post("/logout", logout);
 router.post("/logout-all", protect, logoutAll);
 router.post("/change-password", protect, sensitiveRateLimiter, changePassword);
+
+router.post("/verify-email", sensitiveRateLimiter, verifyEmail);
+router.post("/verify-email/resend", protect, sensitiveRateLimiter, resendVerification);
+router.post("/forgot-password", sensitiveRateLimiter, forgotPassword);
+router.post("/reset-password", sensitiveRateLimiter, resetPassword);
 
 router.get("/sessions", protect, getSessions);
 router.delete("/sessions/:sessionId", protect, deleteSession);

@@ -38,6 +38,8 @@ export interface IUserSummary {
 /** The signed-in user's own profile. */
 export interface IUser extends IPublicUser {
   email: string;
+  /** False until they follow the link we emailed (or sign in with Google) */
+  emailVerified: boolean;
   role: UserRole;
   blockedUsers: string[];
   /** False for Google-only accounts. Only present on GET /users/me. */
