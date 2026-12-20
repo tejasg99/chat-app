@@ -13,3 +13,10 @@ export function apiErrorMessage(error: unknown, fallback: string): string {
   if (!response || (response.status ?? 0) >= 500) return UNREACHABLE_MESSAGE;
   return fallback;
 }
+
+/** True when the API answered with this code in `data.errors` (e.g. "reauth_required") */
+export function hasErrorCode(error: unknown, code: string): boolean {
+  const errors = (error as { response?: { data?: { data?: { errors?: unknown } } } })?.response
+    ?.data?.data?.errors;
+  return Array.isArray(errors) && errors.includes(code);
+}

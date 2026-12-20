@@ -248,22 +248,26 @@ describe("small helpers", () => {
       validatePasswordChange({ current: "", next: "abc", confirm: "x" }),
     ).toEqual({
       current: "Enter your current password",
-      next: "Use at least 6 characters",
+      next: "Use at least 10 characters",
       confirm: "Passwords don't match",
     });
     expect(
       validatePasswordChange({
-        current: "secret1",
-        next: "secret1",
-        confirm: "secret1",
+        current: "secret1-long",
+        next: "secret1-long",
+        confirm: "secret1-long",
       }),
     ).toEqual({ next: "Choose a different password" });
     expect(
       validatePasswordChange({
         current: "old123",
-        next: "new456",
-        confirm: "new456",
+        next: "new456-long",
+        confirm: "new456-long",
       }),
     ).toEqual({});
+    // 72 bytes is the most bcrypt reads: 20 emoji are 40 characters but 80 bytes
+    expect(
+      validatePasswordChange({ current: "old123", next: "🔑".repeat(20), confirm: "🔑".repeat(20) }),
+    ).toEqual({ next: "That's too long. Use a shorter password" });
   });
 });

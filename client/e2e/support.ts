@@ -4,6 +4,7 @@
  * for the behaviour it checks.
  */
 import { execFileSync } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { resolve } from "node:path";
 import {
   expect,
@@ -20,6 +21,38 @@ export interface User {
   name: string;
   email: string;
   password: string;
+  /** Base32 TOTP secret, once two-step sign-in is on (enableTwoStep) */
+  totpSecret?: string;
+}
+
+// ─── Two-step codes (RFC 6238), as an authenticator app makes them ────────────
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+function base32Decode(text: string): Buffer {
+  let bits = 0;
+  let value = 0;
+  const out: number[] = [];
+  for (const char of text.replace(/=+$/, "").toUpperCase()) {
+    value = (value << 5) | BASE32.indexOf(char);
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
+/**
+ * The code for the next 30-second step. The server accepts one step of drift and
+ * refuses a step it has already seen, so "next" never collides with a code just used.
+ */
+export function totpCode(secret: string, stepOffset = 1): string {
+  const step = Math.floor(Date.now() / 30_000) + stepOffset;
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(step));
+  const hmac = createHmac("sha1", base32Decode(secret)).update(counter).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  return String((hmac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
 }
 
 export interface SignedIn {
@@ -45,7 +78,11 @@ export async function mailedLink(request: APIRequestContext, email: string, subj
   let link = "";
   await expect
     .poll(async () => {
-      const res = await request.get(`/api/test/mail?to=${encodeURIComponent(email)}`);
+      // The server narrows by a plain word from the pattern; other emails (sign-in alerts) don't get in the way
+      const word = subject.source.replace(/[^a-z ]/gi, "").trim();
+      const res = await request.get(
+        `/api/test/mail?to=${encodeURIComponent(email)}&subject=${encodeURIComponent(word)}`,
+      );
       if (!res.ok()) return "";
       const mail: { subject: string; text: string } = await res.json();
       link = subject.test(mail.subject) ? (mail.text.match(/https?:\/\/\S+#token=[\w-]+/)?.[0] ?? "") : "";
@@ -63,9 +100,25 @@ export async function verifyEmail(request: APIRequestContext, email: string): Pr
   expect(res.status(), await res.text()).toBe(200);
 }
 
+/** Runs a chore on the E2E database (server/scripts/e2e-db.ts) and returns what it printed */
+function e2eDb(command: string, email: string): string {
+  // Node with the server's tsx loader: no shell, so the same call works on every OS
+  return execFileSync(process.execPath, ["--import", "tsx", "scripts/e2e-db.ts", command, email], {
+    cwd: resolve(__dirname, "../../server"),
+    env: {
+      ...process.env,
+      MONGODB_URI: process.env.E2E_MONGODB_URI ?? "mongodb://localhost:27017/chatapp_e2e",
+    },
+    stdio: "pipe",
+    encoding: "utf8",
+  }).trim();
+}
+
 /**
- * Signs up a user through the API. Their email is verified too, unless
- * `verified: false`: unverified accounts can't start chats or find anyone.
+ * Signs up a user through the API and follows their verification link (new
+ * accounts can't sign in before that). With `verified: false` the account is
+ * left like one from before verification existed instead: it signs in, but
+ * can't start chats or find anyone.
  */
 export async function createUser(
   request: APIRequestContext,
@@ -74,23 +127,54 @@ export async function createUser(
 ): Promise<User> {
   const email = freshEmail(name);
   const res = await request.post("/api/auth/signup", { data: { name, email, password: PASSWORD } });
-  expect(res.status(), await res.text()).toBe(201);
-  const body = await res.json();
-  if (verified) await verifyEmail(request, email);
-  return { _id: body.data.user._id, name, email, password: PASSWORD };
+  expect(res.status(), await res.text()).toBe(202);
+  // Unverified: read the id from the database, since signing in would email another link
+  if (!verified) return { _id: e2eDb("legacy-unverified", email), name, email, password: PASSWORD };
+  await verifyEmail(request, email);
+
+  // Sign-up says nothing about the account (S25): sign in once for its id
+  const login = await request.post("/api/auth/login", { data: { email, password: PASSWORD } });
+  expect(login.status(), await login.text()).toBe(200);
+  return { _id: (await login.json()).data.user._id, name, email, password: PASSWORD };
 }
 
-/** A browser context signed in as `user`, opened on /chats. */
+/** A browser context signed in as `user` (with a code, if two-step is on), opened on /chats. */
 export async function signIn(browser: Browser, user: User): Promise<SignedIn> {
   const context = await browser.newContext();
-  const res = await context.request.post("/api/auth/login", {
+  let res = await context.request.post("/api/auth/login", {
     data: { email: user.email, password: user.password },
   });
   expect(res.status(), await res.text()).toBe(200);
+  const first = (await res.json()).data;
+  if (first.twoFactorRequired) {
+    expect(user.totpSecret, "two-step is on but the test has no secret").toBeTruthy();
+    res = await context.request.post("/api/auth/2fa/verify", {
+      data: { challengeToken: first.challengeToken, code: totpCode(user.totpSecret!) },
+    });
+    expect(res.status(), await res.text()).toBe(200);
+  }
   const page = await context.newPage();
   await page.goto("/chats");
   await expect(page.getByRole("button", { name: "New chat" })).toBeVisible();
   return { user, context, page, api: new Api(context.request, (await res.json()).data.accessToken) };
+}
+
+/** Turns two-step sign-in on through the API; `user.totpSecret` holds the secret after. */
+export async function enableTwoStep(request: APIRequestContext, user: User): Promise<User> {
+  const login = await request.post("/api/auth/login", {
+    data: { email: user.email, password: user.password },
+  });
+  const headers = { Authorization: `Bearer ${(await login.json()).data.accessToken}` };
+  const setup = await request.post("/api/auth/2fa/setup", { headers });
+  expect(setup.status(), await setup.text()).toBe(200);
+  const secret: string = (await setup.json()).data.secret;
+  const enable = await request.post("/api/auth/2fa/enable", {
+    headers,
+    data: { code: totpCode(secret, 0) },
+  });
+  expect(enable.status(), await enable.text()).toBe(200);
+  user.totpSecret = secret;
+  return user;
 }
 
 /** Signs up and signs in, in one go. */
@@ -163,15 +247,12 @@ export const bubble = (page: Page, text: string) =>
     .filter({ has: page.locator('[aria-label^="Message from "]', { hasText: text }) })
     .last();
 
-/** Promotes a user to admin, straight in the E2E database. */
-export function makeAdmin(email: string) {
-  // Node with the server's tsx loader: no shell, so the same call works on every OS
-  execFileSync(process.execPath, ["--import", "tsx", "scripts/e2e-db.ts", "make-admin", email], {
-    cwd: resolve(__dirname, "../../server"),
-    env: {
-      ...process.env,
-      MONGODB_URI: process.env.E2E_MONGODB_URI ?? "mongodb://localhost:27017/chatapp_e2e",
-    },
-    stdio: "pipe",
-  });
+/**
+ * Promotes a user to admin, straight in the E2E database, with the two-step
+ * sign-in that admin tools require turned on first.
+ */
+export async function makeAdmin(request: APIRequestContext, user: User): Promise<User> {
+  await enableTwoStep(request, user);
+  e2eDb("make-admin", user.email);
+  return user;
 }

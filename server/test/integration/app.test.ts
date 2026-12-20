@@ -3,6 +3,7 @@ import request from "supertest";
 import app from "../../app.ts";
 import { useTestDb } from "../helpers/db.ts";
 import { createTestUser } from "../helpers/auth.ts";
+import { User } from "../../models/user.model.ts";
 
 useTestDb();
 
@@ -49,13 +50,13 @@ describe("auth flow", () => {
     expect(me.body.data.email).toBe("flow@example.com");
   });
 
-  it("rejects a duplicate email", async () => {
+  it("doesn't create a second account for a taken email, or say so (S25)", async () => {
     await createTestUser({ email: "dup@example.com" });
     const res = await request(app)
       .post("/api/auth/signup")
       .send({ name: "Dup", email: "dup@example.com", password: "password123" });
-    expect(res.status).toBeGreaterThanOrEqual(400);
-    expect(res.status).toBeLessThan(500);
+    expect(res.status).toBe(202);
+    expect(await User.countDocuments({ email: "dup@example.com" })).toBe(1);
   });
 
   it("validates the signup body", async () => {

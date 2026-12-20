@@ -15,37 +15,72 @@ import {
 import { userHasPassword } from "../repositories/user.repository.ts";
 import { redisClient } from "../config/redis.ts";
 import { endAllSessions } from "./session.service.ts";
+import { assertPasswordNotBreached } from "./pwnedPassword.service.ts";
+import {
+  notifySignupWithExistingEmail,
+  sendVerificationEmailInBackground,
+} from "./accountEmail.service.ts";
 import { disconnectUser } from "../sockets/realtime.ts";
 import type { SignupInput, LoginInput, IUser } from "../types/index.ts";
 
 // Sessions and tokens are created by services/session.service.ts. These
 // functions only establish *who* the user is.
 
+// ─── Enumeration resistance (S25) ─────────────────────────────────────────────
+// Sign-up and sign-in do the same work and give the same answer whether or not
+// an address has an account, so neither the reply nor its timing tells.
+
+const BCRYPT_ROUNDS = 12;
+
+/** A real bcrypt hash of nothing anyone knows, compared against when there's no password */
+let dummyHash: Promise<string> | null = null;
+const getDummyHash = (): Promise<string> =>
+  (dummyHash ??= bcrypt.hash(crypto.randomBytes(32).toString("hex"), BCRYPT_ROUNDS));
+
+export const LOGIN_FAILED_MESSAGE =
+  "Incorrect email or password. New account? Open the link we emailed you first.";
+
 // ─── Signup ───────────────────────────────────────────────────────────────────
 
-export const signupService = async (data: SignupInput): Promise<IUser> => {
+/**
+ * Creates the account, or tells the owner of an existing one by email. The
+ * caller answers "check your email" either way and signs nobody in: the new
+ * account waits for its verification link before password sign-in works.
+ */
+export const signupService = async (data: SignupInput): Promise<void> => {
+  await assertPasswordNotBreached(data.password);
+
   const existing = await findUserByEmail(data.email);
-  if (existing) {
-    throw new ApiError(409, "Email already in use");
+  if (!existing) {
+    try {
+      const user = (await createUser({ ...data, pendingSignup: true })) as IUser;
+      sendVerificationEmailInBackground(user);
+      return;
+    } catch (err) {
+      // Two sign-ups for one address at once: the other one won, answer the same way
+      if ((err as { code?: number }).code !== 11000) throw err;
+      return;
+    }
   }
-  return (await createUser(data)) as IUser;
+
+  // The hash a new account would have cost, so the timing matches
+  await bcrypt.hash(data.password, BCRYPT_ROUNDS);
+  notifySignupWithExistingEmail(existing, await userHasPassword(existing._id.toString()));
 };
 
 // ─── Login ────────────────────────────────────────────────────────────────────
 
+/**
+ * Checks email and password. Every failure (no account, a Google-only account,
+ * a wrong password, a sign-up not verified yet) gets one answer after one
+ * bcrypt comparison. Only a right password learns that an account is banned.
+ */
 export const loginService = async (data: LoginInput): Promise<IUser> => {
   const user = await findUserByEmail(data.email, true);
-  if (!user) {
-    throw new ApiError(401, "Invalid credentials");
-  }
+  const matches = await bcrypt.compare(data.password, user?.password ?? (await getDummyHash()));
 
-  if (!user.password) {
-    throw new ApiError(401, "Please use Google login for this account");
-  }
-
-  const isMatch = await bcrypt.compare(data.password, user.password);
-  if (!isMatch) {
-    throw new ApiError(401, "Invalid credentials");
+  if (!user || !user.password || !matches || (user.pendingSignup && !user.emailVerified)) {
+    throw new ApiError(401, LOGIN_FAILED_MESSAGE);
   }
 
   if (user.isBlocked) {
@@ -53,6 +88,13 @@ export const loginService = async (data: LoginInput): Promise<IUser> => {
   }
 
   return user;
+};
+
+/** Re-checks the signed-in user's password before a sensitive change (S31) */
+export const verifyOwnPassword = async (userId: string, password: string): Promise<boolean> => {
+  const user = await findUserByIdWithPassword(userId);
+  const matches = await bcrypt.compare(password, user?.password ?? (await getDummyHash()));
+  return !!user?.password && matches;
 };
 
 // ─── Change password ──────────────────────────────────────────────────────────
@@ -73,6 +115,7 @@ export const changePasswordService = async (
   if (currentPassword === newPassword) {
     throw new ApiError(400, "New password must be different");
   }
+  await assertPasswordNotBreached(newPassword);
   await setUserPassword(userId, newPassword);
 };
 
@@ -149,16 +192,45 @@ export const googleAuthService = async (profile: GoogleProfileInput): Promise<IU
 const MOBILE_CODE_TTL_SECONDS = 60;
 const mobileCodeKey = (code: string) => `oauth:code:${hashSecret(code)}`;
 
-export const createMobileAuthCode = async (userId: string): Promise<string> => {
+// PKCE (RFC 7636, S31): the app sends a hash of a secret it keeps when it starts
+// sign-in, and the secret itself with the code. Another app that registered the
+// same link scheme and caught the code can't use it without that secret.
+
+/** A base64url SHA-256, 43 characters: the only challenge method accepted (S256) */
+export const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
+const pkceStateKey = (state: string) => `oauth:pkce:${hashSecret(state)}`;
+
+/** Remembers the app's PKCE challenge for the duration of the Google round trip */
+export const savePkceChallenge = async (state: string, challenge: string): Promise<void> => {
+  await redisClient.set(pkceStateKey(state), challenge, "EX", 10 * 60);
+};
+
+export const takePkceChallenge = async (state: string): Promise<string | null> =>
+  redisClient.getdel(pkceStateKey(state));
+
+export const createMobileAuthCode = async (userId: string, challenge: string): Promise<string> => {
   const code = crypto.randomBytes(32).toString("base64url");
-  await redisClient.set(mobileCodeKey(code), userId, "EX", MOBILE_CODE_TTL_SECONDS);
+  await redisClient.set(
+    mobileCodeKey(code),
+    JSON.stringify({ userId, challenge }),
+    "EX",
+    MOBILE_CODE_TTL_SECONDS,
+  );
   return code;
 };
 
-/** Returns the user for a code and burns it. Each code works once. */
-export const redeemMobileAuthCode = async (code: string): Promise<IUser> => {
-  const userId = await redisClient.getdel(mobileCodeKey(code));
-  if (!userId) throw new ApiError(401, "Invalid or expired code");
+/** Returns the user for a code and burns it. Each code works once, and only with its verifier. */
+export const redeemMobileAuthCode = async (code: string, verifier: string): Promise<IUser> => {
+  const raw = await redisClient.getdel(mobileCodeKey(code));
+  if (!raw) throw new ApiError(401, "Invalid or expired code");
+  const { userId, challenge } = JSON.parse(raw) as { userId: string; challenge: string };
+  const expected = crypto.createHash("sha256").update(verifier).digest("base64url");
+  if (
+    expected.length !== challenge.length ||
+    !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(challenge))
+  ) {
+    throw new ApiError(401, "Invalid or expired code");
+  }
   const user = await findUserById(userId);
   if (!user) throw new ApiError(401, "Invalid or expired code");
   if (user.isBlocked) throw new ApiError(403, "Your account has been blocked");

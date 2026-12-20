@@ -5,7 +5,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNowStrict } from "date-fns";
 import { toast } from "sonner";
 import api from "@/lib/axios";
-import { apiErrorMessage } from "@/lib/errors";
+import { apiErrorMessage, hasErrorCode } from "@/lib/errors";
+import Link from "next/link";
+import { ReasonDialog, type ReasonRequest } from "./ReasonDialog";
+import { moderationLogKey } from "./ModerationLog";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import type { ApiResponse, IAdminReport, ReportStatus } from "@/types";
@@ -39,8 +42,11 @@ export function ReportsAdmin() {
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<Filter>("pending");
   const [busy, setBusy] = useState<string | null>(null);
+  const [asking, setAsking] = useState<ReasonRequest | null>(null);
+  /** Reporter emails an admin opened, by report id */
+  const [revealed, setRevealed] = useState<Record<string, string>>({});
 
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: reportsKey(filter),
     queryFn: async () => {
       const { data } = await api.get<
@@ -64,7 +70,10 @@ export function ReportsAdmin() {
     setBusy(key);
     try {
       await action();
-      await queryClient.invalidateQueries({ queryKey: ["admin", "reports"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin", "reports"] }),
+        queryClient.invalidateQueries({ queryKey: moderationLogKey }),
+      ]);
     } catch (error) {
       toast.error(apiErrorMessage(error, failure));
     } finally {
@@ -82,26 +91,63 @@ export function ReportsAdmin() {
   const setBan = (report: IAdminReport, banned: boolean) => {
     const user = report.user;
     if (!user) return;
-    if (
-      banned &&
-      !window.confirm(`Ban ${user.name}? They'll be signed out everywhere.`)
-    )
-      return;
-    return act(
-      report._id,
-      async () => {
-        const url = `/admin/users/${user._id}/ban`;
-        await (banned ? api.post(url) : api.delete(url));
-        if (
-          banned &&
-          (report.status === "pending" || report.status === "reviewed")
-        ) {
-          await api.patch(`/reports/${report._id}`, { status: "resolved" });
+    setAsking({
+      title: banned ? `Ban ${user.name}?` : `Unban ${user.name}?`,
+      description: banned
+        ? "They'll be signed out everywhere and can't sign in again until unbanned."
+        : "They'll be able to sign in again.",
+      confirmLabel: banned ? "Ban" : "Unban",
+      required: banned,
+      destructive: banned,
+      onConfirm: (reason) =>
+        act(
+          report._id,
+          async () => {
+            const url = `/admin/users/${user._id}/ban`;
+            await (banned ? api.post(url, { reason }) : api.delete(url, { data: { reason } }));
+            if (banned && (report.status === "pending" || report.status === "reviewed")) {
+              await api.patch(`/reports/${report._id}`, {
+                status: "resolved",
+                note: `Banned ${user.name}`,
+              });
+            }
+          },
+          banned ? "Couldn't ban this user. Try again" : "Couldn't unban this user. Try again",
+        ),
+    });
+  };
+
+  const revealReporter = (report: IAdminReport) =>
+    setAsking({
+      title: "Open the reporter's email?",
+      description:
+        "Reporters' addresses stay hidden unless a moderator needs to contact them. Opening one is logged.",
+      confirmLabel: "Show email",
+      required: true,
+      onConfirm: async (reason) => {
+        try {
+          const { data } = await api.post<ApiResponse<{ email: string }>>(
+            `/admin/reports/${report._id}/reporter`,
+            { reason },
+          );
+          setRevealed((r) => ({ ...r, [report._id]: data.data!.email }));
+          void queryClient.invalidateQueries({ queryKey: moderationLogKey });
+        } catch (err) {
+          toast.error(apiErrorMessage(err, "Couldn't open the email. Try again"));
         }
       },
-      banned ? "Couldn't ban this user. Try again" : "Couldn't unban this user. Try again",
+    });
+
+  if (hasErrorCode(error, "two_factor_required")) {
+    return (
+      <p className="text-sm text-foreground">
+        {apiErrorMessage(error, "Moderation tools need two-step sign-in")}.{" "}
+        <Link href="/settings#two-step-title" className="underline underline-offset-4">
+          Go to Settings
+        </Link>
+      </p>
     );
-  };
+  }
 
   return (
     <div>
@@ -220,6 +266,18 @@ export function ReportsAdmin() {
                   <dt className="text-muted-foreground">By</dt>
                   <dd className="text-foreground">
                     {report.reportedBy?.name ?? "Unknown"}
+                    {report.reportedBy &&
+                      (revealed[report._id] ? (
+                        <span className="ml-2 text-muted-foreground">{revealed[report._id]}</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => revealReporter(report)}
+                          className="ml-2 rounded-sm text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                        >
+                          Show email
+                        </button>
+                      ))}
                   </dd>
                 </dl>
 
@@ -264,6 +322,7 @@ export function ReportsAdmin() {
       ) : (
         <p className="text-sm text-muted-foreground">Nothing here.</p>
       )}
+      <ReasonDialog request={asking} onClose={() => setAsking(null)} />
     </div>
   );
 }

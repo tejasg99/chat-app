@@ -138,6 +138,18 @@ export const env = {
   /** Must be a sender (or on a domain) validated in Mailjet */
   mailFromEmail: optional("MAIL_FROM_EMAIL") || "no-reply@localhost",
   mailFromName: optional("MAIL_FROM_NAME") || "Chat2Vent",
+
+  // ── Account security ──
+  /**
+   * New passwords are checked against Have I Been Pwned's range API (only the first 5
+   * characters of the SHA-1 leave the server). "off" skips it, for tests and offline work.
+   */
+  pwnedPasswordsCheck: (optional("PWNED_PASSWORDS_CHECK") || "on") !== "off",
+  /**
+   * Encrypts two-step sign-in secrets at rest. Required in production. Elsewhere a key is
+   * derived from JWT_ACCESS_SECRET, so changing that secret there turns two-step off.
+   */
+  twoFactorEncryptionKey: optional("TWO_FACTOR_ENCRYPTION_KEY"),
 } as const;
 
 export const features = {

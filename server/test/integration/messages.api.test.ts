@@ -17,20 +17,16 @@ const send = async (u: TestUser, chatId: string, body: Record<string, unknown>) 
 };
 
 describe("auth responses use _id (B15)", () => {
-  it("signup and login return the user with _id and no id or secrets", async () => {
-    const signup = await request(app)
-      .post("/api/auth/signup")
-      .send({ name: "Shape", email: "shape@example.com", password: "password123" });
-    expect(signup.status).toBe(201);
-    expect(signup.body.data.user._id).toEqual(expect.any(String));
-    expect(signup.body.data.user).not.toHaveProperty("id");
-    expect(signup.body.data.user).not.toHaveProperty("password");
-
+  it("login returns the user with _id and no id or secrets", async () => {
+    const user = await createTestUser({ email: "shape@example.com" });
     const login = await request(app)
       .post("/api/auth/login")
-      .send({ email: "shape@example.com", password: "password123" });
-    expect(login.body.data.user._id).toBe(signup.body.data.user._id);
-    expect(login.body.data.user).not.toHaveProperty("password");
+      .send({ email: "shape@example.com", password: user.password });
+    expect(login.body.data.user._id).toBe(user._id);
+    expect(login.body.data.user).not.toHaveProperty("id");
+    for (const key of ["password", "twoFactor", "knownDevices", "pendingSignup"]) {
+      expect(login.body.data.user).not.toHaveProperty(key);
+    }
     expect(login.body.data.user.email).toBe("shape@example.com");
   });
 

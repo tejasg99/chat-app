@@ -62,7 +62,8 @@ export const updateReportStatus = asyncHandler(async (req: Request, res: Respons
   const report = await updateReportStatusService(
     req.params.reportId as string,
     parsed.data.status,
-    req.user!._id.toString(),
+    req.user!,
+    parsed.data.note,
   );
 
   res.status(200).json(createApiResponse(200, "Report status updated", report));

@@ -7,10 +7,15 @@ import api from "@/lib/axios";
 import { apiErrorMessage } from "@/lib/errors";
 import { takeLinkToken } from "@/lib/linkToken";
 import { useAuthStore } from "@/stores/authStore";
+import { SESSION_HINT_COOKIE } from "@/lib/auth";
 import { buttonVariants } from "@/components/ui/button";
 import type { ApiResponse, IUser } from "@/types";
 
-type State = { status: "checking" } | { status: "verified" } | { status: "failed"; message: string };
+type State =
+  | { status: "checking" }
+  /** signedIn: this browser has a session (maybe another account's: /chats sorts that out) */
+  | { status: "verified"; signedIn: boolean }
+  | { status: "failed"; message: string };
 
 const INVALID = "This link is invalid or has expired";
 
@@ -30,6 +35,7 @@ const verify = (token: string): Promise<IUser> => {
 
 export function VerifyEmail() {
   const [state, setState] = useState<State>({ status: "checking" });
+  const signedIn = state.status === "verified" && state.signedIn;
 
   useEffect(() => {
     const token = takeLinkToken();
@@ -44,7 +50,11 @@ export function VerifyEmail() {
         // Signed in as this account in this tab: lift the limits straight away
         const me = useAuthStore.getState().user;
         if (me?._id === user._id) useAuthStore.getState().updateUser({ emailVerified: true });
-        setState({ status: "verified" });
+        // This page doesn't restore the session; the readable hint cookie says whether one exists
+        const signedIn = document.cookie
+          .split("; ")
+          .some((c) => c === `${SESSION_HINT_COOKIE}=1`);
+        setState({ status: "verified", signedIn });
       })
       .catch((err: unknown) =>
         setState({ status: "failed", message: apiErrorMessage(err, INVALID) }),
@@ -64,10 +74,15 @@ export function VerifyEmail() {
         <>
           <h1 className="font-heading text-2xl font-semibold text-foreground">Email verified</h1>
           <p className="mt-2 text-sm text-subtle">
-            You can now start chats, find people and use random match.
+            {signedIn
+              ? "You can now start chats, find people and use random match."
+              : "Your account is ready. Sign in with your email and password."}
           </p>
-          <Link href="/chats" className={buttonVariants({ className: "mt-8 w-full" })}>
-            Go to your chats
+          <Link
+            href={signedIn ? "/chats" : "/login"}
+            className={buttonVariants({ className: "mt-8 w-full" })}
+          >
+            {signedIn ? "Go to your chats" : "Sign in"}
           </Link>
         </>
       )}

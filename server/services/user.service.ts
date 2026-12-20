@@ -22,6 +22,7 @@ import { disconnectUser, toChat, toUsers } from "../sockets/realtime.ts";
 import { toChatDTO, toUserSummary } from "../utils/serializers.ts";
 import { logger } from "../utils/logger.ts";
 import { discardImage } from "./upload.service.ts";
+import { recordModeration } from "./moderationLog.service.ts";
 import type { AvatarImage, IUser, UpdateProfileInput, UserSummaryDTO } from "../types/index.ts";
 
 // The profile cache is cleared by the User model itself on every write
@@ -130,18 +131,28 @@ export const deleteAccountService = async (userId: string, password?: string): P
 
 // ─── Moderation ───────────────────────────────────────────────────────────────
 
+/** Bans or lifts a ban, and records who did it and why in the moderation log (S33). */
 export const setBanService = async (
-  adminId: string,
+  admin: IUser,
   targetId: string,
   banned: boolean,
+  reason: string,
 ): Promise<void> => {
   if (!Types.ObjectId.isValid(targetId)) throw new ApiError(404, "User not found");
-  if (adminId === targetId) throw new ApiError(400, "You can't ban yourself");
+  if (admin._id.toString() === targetId) throw new ApiError(400, "You can't ban yourself");
   const target = await findUserById(targetId);
   if (!target || target.deletedAt) throw new ApiError(404, "User not found");
   if (banned && target.role === "admin") throw new ApiError(400, "Admins can't be banned");
 
   await setUserBanned(targetId, banned);
+  await recordModeration({
+    actor: admin,
+    action: banned ? "user_banned" : "user_unbanned",
+    targetType: "user",
+    targetId,
+    targetLabel: target.name,
+    reason,
+  });
   if (banned) {
     await endAllSessions(targetId, "banned");
     disconnectUser(targetId);

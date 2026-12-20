@@ -107,7 +107,6 @@ export const initSocket = async (
 
       socket.data.userId = user._id.toString();
       socket.data.name = user.name;
-      socket.data.email = user.email;
       socket.data.sessionId = payload.sid;
       socket.data.tokenExpiresAt = payload.exp * 1000;
       socket.data.chatIds = chatIds;

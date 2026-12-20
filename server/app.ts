@@ -40,9 +40,10 @@ app.use("/api", requireWebProxy);
 
 // ─── Body & Cookie Parsing ────────────────────────────────────────────────────
 // JSON bodies are small (a message is at most 5000 characters); images go
-// through multipart uploads, which have their own limit
+// through multipart uploads, which have their own limit. No urlencoded parser:
+// nothing here takes HTML form posts, and accepting them is what let another
+// site sign a visitor into its own account (login CSRF, S29).
 app.use(express.json({ limit: "100kb" }));
-app.use(express.urlencoded({ extended: true, limit: "100kb" }));
 app.use(cookieParser());
 
 // ─── Passport ─────────────────────────────────────────────────────────────────

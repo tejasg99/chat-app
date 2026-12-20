@@ -28,10 +28,23 @@ import type { IUser, SessionDTO, SessionMeta } from "../types/index.ts";
  */
 export const ROTATION_GRACE_MS = 30_000;
 
-const sessionExpiry = (): Date => new Date(Date.now() + env.refreshTokenTtlSeconds * 1000);
+/** However active a session is, it ends this long after sign-in (S31) */
+export const SESSION_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+
+/** How long a password or Google check counts as fresh for sensitive changes */
+export const REAUTH_WINDOW_MS = 10 * 60 * 1000;
+
+/** The idle expiry, capped at the absolute one */
+const sessionExpiry = (signedInAt: Date = new Date()): Date =>
+  new Date(
+    Math.min(
+      Date.now() + env.refreshTokenTtlSeconds * 1000,
+      signedInAt.getTime() + SESSION_MAX_AGE_MS,
+    ),
+  );
 
 const accessTokenFor = (user: IUser, sessionId: string): string =>
-  generateAccessToken({ userId: user._id.toString(), email: user.email, sid: sessionId });
+  generateAccessToken({ userId: user._id.toString(), sid: sessionId });
 
 export interface IssuedSession {
   sessionId: string;
@@ -48,13 +61,18 @@ export interface RefreshedSession {
 }
 
 /** Signs a user in on a new device: creates a session and its first token pair. */
-export const createSession = async (user: IUser, meta: SessionMeta): Promise<IssuedSession> => {
+export const createSession = async (
+  user: IUser,
+  meta: SessionMeta,
+  opts: { twoFactor?: boolean } = {},
+): Promise<IssuedSession> => {
   const secret = randomSecret();
   const session = await createSessionDoc({
     userId: user._id.toString(),
     tokenHash: hashSecret(secret),
     expiresAt: sessionExpiry(),
     meta,
+    twoFactor: opts.twoFactor,
   });
   const sessionId = session._id.toString();
   return {
@@ -79,7 +97,12 @@ export const refreshSession = async (
   if (!parsed) throw new ApiError(401, "Invalid refresh token");
 
   const session = await findSessionById(parsed.sessionId);
-  if (!session || session.revokedAt || session.expiresAt.getTime() <= Date.now()) {
+  if (
+    !session ||
+    session.revokedAt ||
+    session.expiresAt.getTime() <= Date.now() ||
+    session.createdAt.getTime() + SESSION_MAX_AGE_MS <= Date.now()
+  ) {
     throw new ApiError(401, "Session has ended, please log in again");
   }
 
@@ -96,7 +119,7 @@ export const refreshSession = async (
     const secret = randomSecret();
     const rotated = await rotateSessionToken(parsed.sessionId, incomingHash, {
       tokenHash: hashSecret(secret),
-      expiresAt: sessionExpiry(),
+      expiresAt: sessionExpiry(session.createdAt),
       meta,
     });
     if (rotated) {
@@ -146,7 +169,8 @@ export const isSessionActive = async (sessionId: string, userId: string): Promis
     !!session &&
     !session.revokedAt &&
     session.user.toString() === userId &&
-    session.expiresAt.getTime() > Date.now()
+    session.expiresAt.getTime() > Date.now() &&
+    session.createdAt.getTime() + SESSION_MAX_AGE_MS > Date.now()
   );
 };
 
@@ -161,7 +185,8 @@ export const endAllSessions = async (
     | "banned"
     | "account_deleted"
     | "google_claim"
-    | "password_reset" = "logout_all",
+    | "password_reset"
+    | "two_factor_change" = "logout_all",
   exceptSessionId?: string,
 ): Promise<string[]> => revokeUserSessions(userId, reason, exceptSessionId);
 
@@ -203,4 +228,23 @@ export const verifiedSessionIdFromRefreshToken = async (
   if (!session) return null;
   const hash = hashSecret(parsed.secret);
   return hash === session.tokenHash || hash === session.prevTokenHash ? parsed.sessionId : null;
+};
+
+/**
+ * True when the person proved who they are in this session within the last
+ * REAUTH_WINDOW_MS: by signing in, or again with their password or Google (S31).
+ */
+export const isRecentlyAuthenticated = async (sessionId: string | undefined): Promise<boolean> => {
+  if (!sessionId) return false;
+  const session = await findSessionById(sessionId);
+  if (!session || session.revokedAt) return false;
+  const last = Math.max(session.createdAt.getTime(), session.reauthAt?.getTime() ?? 0);
+  return Date.now() - last < REAUTH_WINDOW_MS;
+};
+
+/** True when this session passed two-step sign-in (or turned it on) */
+export const sessionPassedTwoFactor = async (sessionId: string | undefined): Promise<boolean> => {
+  if (!sessionId) return false;
+  const session = await findSessionById(sessionId);
+  return !!session && !session.revokedAt && !!session.twoFactorAt;
 };

@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { describe, it, expect } from "vitest";
 import express from "express";
 import cookieParser from "cookie-parser";
@@ -9,7 +10,7 @@ import { authHeader } from "../helpers/chat.ts";
 import { useSocketServer } from "../helpers/sockets.ts";
 import { createSession } from "../../services/session.service.ts";
 import { googleAuthService, createMobileAuthCode } from "../../services/auth.service.ts";
-import { verifyGoogleState } from "../../controllers/auth.controller.ts";
+import { googleStart, verifyGoogleState } from "../../controllers/auth.controller.ts";
 import { User } from "../../models/user.model.ts";
 
 useTestDb();
@@ -181,25 +182,62 @@ describe("OAuth state check", () => {
   });
 });
 
-describe("POST /auth/google/exchange (mobile one-time code)", () => {
-  it("trades a code for tokens exactly once", async () => {
-    const user = await createTestUser();
-    const code = await createMobileAuthCode(user._id);
+describe("POST /auth/google/exchange (mobile one-time code with PKCE)", () => {
+  const verifier = "v".repeat(20) + "-verifier-kept-by-the-app-0123456789";
+  const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
 
-    const res = await request(app).post("/api/auth/google/exchange").send({ code });
+  it("trades a code and its verifier for tokens exactly once", async () => {
+    const user = await createTestUser();
+    const code = await createMobileAuthCode(user._id, challenge);
+    const exchange = () =>
+      request(app).post("/api/auth/google/exchange").send({ code, codeVerifier: verifier });
+
+    const res = await exchange();
     expect(res.status).toBe(200);
     expect(res.body.data.accessToken).toEqual(expect.any(String));
     expect(res.body.data.refreshToken).toEqual(expect.any(String));
     expect(res.body.data.user._id).toBe(user._id);
 
-    const again = await request(app).post("/api/auth/google/exchange").send({ code });
-    expect(again.status).toBe(401);
+    expect((await exchange()).status).toBe(401);
+  });
+
+  it("refuses a caught code without the app's verifier (S31)", async () => {
+    const user = await createTestUser();
+    const code = await createMobileAuthCode(user._id, challenge);
+    const res = await request(app)
+      .post("/api/auth/google/exchange")
+      .send({ code, codeVerifier: "w".repeat(43) });
+    expect(res.status).toBe(401);
+    // The code is burnt: the real app can't be raced into a second try either
+    expect(
+      (await request(app).post("/api/auth/google/exchange").send({ code, codeVerifier: verifier }))
+        .status,
+    ).toBe(401);
+  });
+
+  it("requires a verifier", async () => {
+    const res = await request(app)
+      .post("/api/auth/google/exchange")
+      .send({ code: "x".repeat(43) });
+    expect(res.status).toBe(422);
   });
 
   it("rejects unknown codes", async () => {
     const res = await request(app)
       .post("/api/auth/google/exchange")
-      .send({ code: "x".repeat(43) });
+      .send({ code: "x".repeat(43), codeVerifier: verifier });
     expect(res.status).toBe(401);
   });
+
+  it("won't start a mobile sign-in without a PKCE challenge", async () => {
+    // Google is off in tests, so check the controller directly
+    const res = await request(googleStartApp()).get("/start?platform=mobile");
+    expect(res.headers.location).toBe("chat2vent://auth/success?error=google_pkce");
+  });
 });
+
+function googleStartApp() {
+  const a = express();
+  a.get("/start", googleStart);
+  return a;
+}

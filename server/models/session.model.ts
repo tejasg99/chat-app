@@ -17,8 +17,15 @@ export interface ISession {
   userAgent: string;
   ip: string;
   lastUsedAt: Date;
-  /** Sliding expiry: pushed forward on every refresh. A TTL index deletes the doc afterwards. */
+  /**
+   * Sliding expiry: pushed forward on every refresh, but never past 90 days after
+   * sign-in (S31). A TTL index deletes the doc afterwards.
+   */
   expiresAt: Date;
+  /** Last time the person proved who they are again in this session (password or Google) */
+  reauthAt?: Date;
+  /** The session passed two-step sign-in, or turned it on (needed for admin tools) */
+  twoFactorAt?: Date;
   revokedAt?: Date;
   revokedReason?:
     | "logout"
@@ -29,7 +36,8 @@ export interface ISession {
     | "banned"
     | "account_deleted"
     | "google_claim"
-    | "password_reset";
+    | "password_reset"
+    | "two_factor_change";
   createdAt: Date;
   updatedAt: Date;
 }
@@ -46,6 +54,8 @@ const sessionSchema = new Schema<ISession>(
     lastUsedAt: { type: Date, default: Date.now },
     expiresAt: { type: Date, required: true },
     revokedAt: { type: Date },
+    reauthAt: { type: Date },
+    twoFactorAt: { type: Date },
     revokedReason: { type: String },
   },
   { timestamps: true, versionKey: false },

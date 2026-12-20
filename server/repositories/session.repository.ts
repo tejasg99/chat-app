@@ -8,9 +8,11 @@ export const createSessionDoc = async (data: {
   tokenHash: string;
   expiresAt: Date;
   meta: SessionMeta;
+  twoFactor?: boolean;
 }): Promise<ISession> => {
   const doc = await Session.create({
     user: data.userId,
+    ...(data.twoFactor && { twoFactorAt: new Date() }),
     tokenHash: data.tokenHash,
     expiresAt: data.expiresAt,
     platform: data.meta.platform,
@@ -86,3 +88,27 @@ export const findActiveSessionsByUser = async (userId: string): Promise<ISession
     .sort({ lastUsedAt: -1 })
     .lean<ISession[]>()
     .exec();
+
+/** Records a fresh password or Google check (and optionally a two-step one) on a live session */
+export const markSessionVerified = async (
+  id: string,
+  fields: { reauth?: boolean; twoFactor?: boolean },
+): Promise<void> => {
+  const now = new Date();
+  await Session.updateOne(
+    { _id: id, revokedAt: null },
+    {
+      $set: {
+        ...(fields.reauth && { reauthAt: now }),
+        ...(fields.twoFactor && { twoFactorAt: now }),
+      },
+    },
+  ).exec();
+};
+
+/** Did this user ever sign in with this user agent? (any session still on record) */
+export const hasSessionWithUserAgent = async (
+  userId: string,
+  userAgent: string,
+): Promise<boolean> =>
+  !!(await Session.exists({ user: userId, userAgent: userAgent.slice(0, 300) }).exec());

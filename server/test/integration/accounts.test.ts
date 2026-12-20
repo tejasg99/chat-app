@@ -5,7 +5,7 @@ import { User } from "../../models/user.model.ts";
 import { Session } from "../../models/session.model.ts";
 import { Report } from "../../models/report.model.ts";
 import { useTestDb } from "../helpers/db.ts";
-import { createTestUser, type TestUser } from "../helpers/auth.ts";
+import { createTestUser, makeAdmin } from "../helpers/auth.ts";
 import { authHeader, createDirectChat, createGroupChat, listMessages } from "../helpers/chat.ts";
 import { useSocketServer } from "../helpers/sockets.ts";
 
@@ -14,10 +14,6 @@ import { useSocketServer } from "../helpers/sockets.ts";
 
 useTestDb();
 const { connect, waitFor } = useSocketServer();
-
-const makeAdmin = async (user: TestUser) => {
-  await User.updateOne({ _id: user._id }, { role: "admin" });
-};
 
 describe("public profiles (S1)", () => {
   it("never include email, role or block list", async () => {
@@ -109,7 +105,8 @@ describe("deleting your account", () => {
     await request(app)
       .post("/api/auth/signup")
       .send({ name: "Again", email: a.email, password: "password123" })
-      .expect(201);
+      .expect(202);
+    expect(await User.countDocuments({ email: a.email })).toBe(1);
   });
 });
 
@@ -170,7 +167,11 @@ describe("moderation", () => {
     const sb = await connect(b);
     const dropped = waitFor(sb, "disconnect");
 
-    await request(app).post(`/api/admin/users/${b._id}/ban`).set(authHeader(admin)).expect(200);
+    await request(app)
+      .post(`/api/admin/users/${b._id}/ban`)
+      .set(authHeader(admin))
+      .send({ reason: "Spam links in every group" })
+      .expect(200);
     await dropped;
     // The session is revoked, so the token is refused outright
     await request(app).get("/api/users/me").set(authHeader(b)).expect(401);
@@ -190,7 +191,12 @@ describe("moderation", () => {
     const [admin, other] = await Promise.all([createTestUser(), createTestUser()]);
     await makeAdmin(admin);
     await makeAdmin(other);
-    await request(app).post(`/api/admin/users/${admin._id}/ban`).set(authHeader(admin)).expect(400);
-    await request(app).post(`/api/admin/users/${other._id}/ban`).set(authHeader(admin)).expect(400);
+    const ban = (id: string) =>
+      request(app)
+        .post(`/api/admin/users/${id}/ban`)
+        .set(authHeader(admin))
+        .send({ reason: "Testing" });
+    await ban(admin._id).expect(400);
+    await ban(other._id).expect(400);
   });
 });

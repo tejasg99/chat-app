@@ -17,6 +17,14 @@ import {
   resendVerification,
   forgotPassword,
   resetPassword,
+  verifyTwoFactor,
+  getTwoFactorStatus,
+  startTwoFactorSetup,
+  confirmTwoFactorSetup,
+  turnOffTwoFactor,
+  newRecoveryCodes,
+  reauthenticate,
+  requireRecentAuth,
 } from "../controllers/auth.controller.ts";
 import { protect } from "../middlewares/auth.middleware.ts";
 import {
@@ -39,6 +47,17 @@ router.post("/verify-email", sensitiveRateLimiter, verifyEmail);
 router.post("/verify-email/resend", protect, sensitiveRateLimiter, resendVerification);
 router.post("/forgot-password", sensitiveRateLimiter, forgotPassword);
 router.post("/reset-password", sensitiveRateLimiter, resetPassword);
+
+// Two-step sign-in. /2fa/verify finishes a sign-in, so it has no session yet.
+router.post("/2fa/verify", loginRateLimiter, verifyTwoFactor);
+router.get("/2fa", protect, getTwoFactorStatus);
+router.post("/2fa/setup", protect, sensitiveRateLimiter, startTwoFactorSetup);
+router.post("/2fa/enable", protect, sensitiveRateLimiter, confirmTwoFactorSetup);
+router.post("/2fa/disable", protect, requireRecentAuth, turnOffTwoFactor);
+router.post("/2fa/recovery-codes", protect, requireRecentAuth, newRecoveryCodes);
+
+// Confirm it's you before a sensitive change (Google-only accounts: GET /google?intent=reauth)
+router.post("/reauth", protect, sensitiveRateLimiter, reauthenticate);
 
 router.get("/sessions", protect, getSessions);
 router.delete("/sessions/:sessionId", protect, deleteSession);

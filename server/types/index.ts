@@ -19,6 +19,21 @@ export interface IUser extends Document {
   googleId?: string;
   /** Someone proved they own the email address: by an emailed link or Google sign-in */
   emailVerified?: boolean;
+  /** Two-step sign-in is on */
+  twoFactorEnabled?: boolean;
+  /** Two-step secrets (select: false; see services/twoFactor.service.ts) */
+  twoFactor?: {
+    secret?: string;
+    pendingSecret?: string;
+    pendingAt?: Date;
+    lastUsedStep?: number;
+    recoveryCodes?: string[];
+    enabledAt?: Date;
+  };
+  /** Hashes of recent sign-in devices (select: false) */
+  knownDevices?: string[];
+  /** Created by sign-up and not verified yet: can't sign in with the password until it is */
+  pendingSignup?: boolean;
   /** Banned by a moderator, or the account was deleted: can't sign in */
   isBlocked: boolean;
   blockedUsers: Types.ObjectId[];
@@ -45,9 +60,9 @@ declare global {
 
 // ─── JWT ─────────────────────────────────────────────────────────────────────
 
+/** No email or other personal data: anything with the token can read its payload (S31) */
 export interface JwtAccessPayload {
   userId: string;
-  email: string;
   /** Session id: access tokens die with their session */
   sid: string;
 }
@@ -256,6 +271,8 @@ export interface SelfUserDTO extends PublicUserDTO {
   /** False until the owner follows the link we email them (or signs in with Google) */
   emailVerified: boolean;
   role: UserRole;
+  /** Two-step sign-in is on */
+  twoFactorEnabled: boolean;
   blockedUsers: string[];
   /** False for accounts that only sign in with Google. Only on GET /users/me. */
   hasPassword?: boolean;
@@ -479,7 +496,6 @@ export interface SocketData {
   /** Chats the user belonged to at handshake; their rooms are joined on connect */
   chatIds: string[];
   name: string;
-  email: string;
   sessionId: string;
   /** Access-token expiry, ms since epoch */
   tokenExpiresAt: number;
