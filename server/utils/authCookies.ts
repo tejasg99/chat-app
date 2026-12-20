@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import type { Request, Response, CookieOptions } from "express";
 import { env } from "../config/env.ts";
 
@@ -12,6 +13,9 @@ export const SESSION_HINT_COOKIE = "hasSession";
 /** CSRF nonce for the Google OAuth round trip */
 export const OAUTH_STATE_COOKIE = "oauth_state";
 export const OAUTH_STATE_PATH = "/api/auth/google";
+/** Random id for this browser, so a sign-in from a new one can be told apart (S31) */
+export const DEVICE_COOKIE = "deviceId";
+const DEVICE_COOKIE_MAX_AGE_MS = 400 * 24 * 60 * 60 * 1000;
 
 const base: CookieOptions = {
   secure: env.cookieSecure,
@@ -59,4 +63,18 @@ export const setOAuthStateCookie = (res: Response, state: string): void => {
 
 export const clearOAuthStateCookie = (res: Response): void => {
   res.clearCookie(OAUTH_STATE_COOKIE, { ...base, httpOnly: true, path: OAUTH_STATE_PATH });
+};
+
+/** Sets the device cookie when the browser has none; returns the id in use */
+export const ensureDeviceCookie = (req: Request, res: Response): string => {
+  const existing: unknown = req.cookies?.[DEVICE_COOKIE];
+  if (typeof existing === "string" && /^[A-Za-z0-9_-]{20,64}$/.test(existing)) return existing;
+  const id = crypto.randomBytes(24).toString("base64url");
+  res.cookie(DEVICE_COOKIE, id, {
+    ...base,
+    httpOnly: true,
+    path: REFRESH_COOKIE_PATH,
+    maxAge: DEVICE_COOKIE_MAX_AGE_MS,
+  });
+  return id;
 };

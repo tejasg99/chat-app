@@ -64,6 +64,8 @@ export default defineConfig({
             MOBILE_ORIGINS: LAN_ADDRESS ? `http://${LAN_ADDRESS}:${WEB_PORT}` : "",
             UPLOAD_DRIVER: "memory",
             PRESENCE_GRACE_MS: "500",
+            // Journeys never reach Have I Been Pwned
+            PWNED_PASSWORDS_CHECK: "off",
             LOG_LEVEL: "warn",
           },
         },

@@ -21,11 +21,12 @@ afterEach(() => {
 
 describe("signup / login cookies", () => {
   it("sets a path-scoped httpOnly refresh cookie and a session hint, but no access-token cookie", async () => {
+    const user = await createTestUser();
     const res = await request(app)
-      .post("/api/auth/signup")
-      .send({ name: "Cookie", email: "cookie@example.com", password: "password123" });
+      .post("/api/auth/login")
+      .send({ email: user.email, password: user.password });
 
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(200);
     const refreshCookie = getSetCookie(res, "refreshToken")!;
     expect(refreshCookie.raw).toMatch(/HttpOnly/i);
     expect(refreshCookie.raw).toMatch(/Path=\/api\/auth/);

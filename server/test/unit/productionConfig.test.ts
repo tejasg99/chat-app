@@ -15,6 +15,8 @@ const good: ProductionConfig = {
   mailjetApiKey: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
   mailjetApiSecret: "f6e5d4c3b2a1f6e5d4c3b2a1f6e5d4c3",
   mailFromEmail: "no-reply@chat.example.com",
+  pwnedPasswordsCheck: true,
+  twoFactorEncryptionKey: "Rk4-Tq9Lm2Wx7Pz1Vb8Nc3Hd6Fj0Gs5Ya_Ue",
 };
 
 describe("productionProblems", () => {

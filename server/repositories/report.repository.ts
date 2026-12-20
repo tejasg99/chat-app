@@ -8,8 +8,8 @@ export const createReport = async (data: Partial<IReport>): Promise<IReport> => 
 
 export const findReportById = async (reportId: string): Promise<IReport | null> =>
   Report.findById(reportId)
-    .populate("reportedBy", "name email")
-    .populate("reviewedBy", "name email")
+    .populate("reportedBy", "name")
+    .populate("reviewedBy", "name")
     .lean<IReport>()
     .exec();
 
@@ -30,7 +30,7 @@ export const findAllReports = async (
 
   const [reports, total] = await Promise.all([
     Report.find(filter)
-      .populate("reportedBy", "name email")
+      .populate("reportedBy", "name")
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)

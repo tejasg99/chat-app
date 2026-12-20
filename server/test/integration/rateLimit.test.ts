@@ -54,7 +54,7 @@ describe("login rate limiter", () => {
 
 describe("general rate limiter", () => {
   it("keys signed-in requests by user and others by IP", () => {
-    const token = generateAccessToken({ userId: "u1", email: "u@x.com", sid: "s1" });
+    const token = generateAccessToken({ userId: "u1", sid: "s1" });
     const signedIn = { ip: "1.2.3.4", get: () => `Bearer ${token}` };
     const anon = { ip: "1.2.3.4", get: () => undefined };
     expect(userOrIpKey(signedIn as never)).toBe("user:u1");
@@ -69,7 +69,7 @@ describe("general rate limiter", () => {
     const anon = await request(app).get("/");
     expect(anon.headers["ratelimit-policy"]).toMatch(/^120;/);
 
-    const token = generateAccessToken({ userId: "u2", email: "u@x.com", sid: "s2" });
+    const token = generateAccessToken({ userId: "u2", sid: "s2" });
     const user = await request(app).get("/").set("Authorization", `Bearer ${token}`);
     expect(user.headers["ratelimit-policy"]).toMatch(/^600;/);
   });

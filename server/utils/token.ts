@@ -5,12 +5,20 @@ import type { JwtAccessPayload } from "../types/index.ts";
 
 // ─── Access token (short-lived JWT, sent as a Bearer header) ─────────────────
 
+/** The only algorithm tokens are signed or accepted with (S31): never "none" or an asymmetric one */
+export const JWT_ALGORITHM = "HS256" as const;
+
 export const generateAccessToken = (payload: JwtAccessPayload): string =>
-  jwt.sign(payload, env.jwtAccessSecret, { expiresIn: env.accessTokenTtlSeconds });
+  jwt.sign(payload, env.jwtAccessSecret, {
+    algorithm: JWT_ALGORITHM,
+    expiresIn: env.accessTokenTtlSeconds,
+  });
 
 /** Verifies signature and expiry. Throws on failure. */
 export const verifyAccessToken = (token: string): JwtAccessPayload & { exp: number } =>
-  jwt.verify(token, env.jwtAccessSecret) as JwtAccessPayload & { exp: number };
+  jwt.verify(token, env.jwtAccessSecret, { algorithms: [JWT_ALGORITHM] }) as JwtAccessPayload & {
+    exp: number;
+  };
 
 // ─── Refresh token (opaque, "<sessionId>.<secret>") ──────────────────────────
 

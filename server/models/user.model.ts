@@ -57,9 +57,45 @@ const userSchema = new Schema<IUser>(
       type: Boolean,
       default: false,
     },
+    // Made by sign-up and not verified yet: password sign-in waits for the link,
+    // so sign-up + sign-in can't be used to find out whether an address had an
+    // account (S25). Cleared whenever emailVerified is set.
+    pendingSignup: {
+      type: Boolean,
+    },
     isBlocked: {
       type: Boolean,
       default: false,
+    },
+    // Two-step sign-in (services/twoFactor.service.ts). The flag is public to its
+    // owner; the secrets never leave the server and are encrypted (utils/secretBox.ts).
+    twoFactorEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    twoFactor: {
+      type: new Schema(
+        {
+          /** Sealed base32 TOTP secret, once turned on */
+          secret: { type: String },
+          /** Sealed secret being set up, until a first code confirms it */
+          pendingSecret: { type: String },
+          pendingAt: { type: Date },
+          /** Last time step a code was accepted for: each code works once */
+          lastUsedStep: { type: Number },
+          /** SHA-256 hashes of the unused recovery codes */
+          recoveryCodes: { type: [String], default: undefined },
+          enabledAt: { type: Date },
+        },
+        { _id: false },
+      ),
+      select: false,
+    },
+    // Hashes of the devices this account signed in from lately (services/device.service.ts)
+    knownDevices: {
+      type: [String],
+      select: false,
+      default: undefined,
     },
     blockedUsers: [
       {

@@ -37,11 +37,19 @@ export const claimAccountWithGoogle = async (
 ): Promise<IUser | null> =>
   User.findByIdAndUpdate(
     userId,
-    { $set: { googleId, emailVerified: true }, $unset: { password: 1 } },
+    { $set: { googleId, emailVerified: true }, $unset: { password: 1, pendingSignup: 1 } },
     { returnDocument: "after" },
   )
     .lean<IUser>()
     .exec();
+
+/** Someone proved they own the address (a link we emailed, or a password reset) */
+export const markEmailVerified = async (userId: string): Promise<void> => {
+  await User.updateOne(
+    { _id: userId },
+    { $set: { emailVerified: true }, $unset: { pendingSignup: 1 } },
+  ).exec();
+};
 
 /** Sets a new password through save() so the pre-save hook hashes it. */
 export const setUserPassword = async (userId: string, password: string): Promise<void> => {

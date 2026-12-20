@@ -71,7 +71,7 @@ describe("ChangePasswordForm", () => {
     );
 
     expect(screen.getByText("Enter your current password")).toBeInTheDocument();
-    expect(screen.getByText("Use at least 6 characters")).toBeInTheDocument();
+    expect(screen.getByText("Use at least 10 characters")).toBeInTheDocument();
     expect(called).toBe(false);
   });
 
@@ -85,10 +85,10 @@ describe("ChangePasswordForm", () => {
     );
     render(<ChangePasswordForm />);
     await userEvent.type(screen.getByLabelText("Current password"), "old-pass");
-    await userEvent.type(screen.getByLabelText("New password"), "new-pass");
+    await userEvent.type(screen.getByLabelText("New password"), "new-pass-2026");
     await userEvent.type(
       screen.getByLabelText("Confirm new password"),
-      "new-pass",
+      "new-pass-2026",
     );
     await userEvent.click(
       screen.getByRole("button", { name: "Change password" }),
@@ -97,7 +97,7 @@ describe("ChangePasswordForm", () => {
     await waitFor(() =>
       expect(body).toEqual({
         currentPassword: "old-pass",
-        newPassword: "new-pass",
+        newPassword: "new-pass-2026",
       }),
     );
     await waitFor(() =>

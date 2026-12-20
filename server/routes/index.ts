@@ -6,12 +6,14 @@ import messageRoutes from "./message.routes.ts";
 import reportRoutes from "./report.routes.ts";
 import adminRoutes from "./admin.routes.ts";
 import { env } from "../config/env.ts";
+import { requireAllowedOrigin } from "../middlewares/origin.middleware.ts";
 import { readFromMemory } from "../services/memoryUpload.service.ts";
 import { lastMailTo } from "../services/mail.service.ts";
 
 const router = Router();
 
-router.use("/auth", authRoutes);
+// Auth writes must come from one of our origins, or from a client with none (S29)
+router.use("/auth", requireAllowedOrigin, authRoutes);
 router.use("/users", userRoutes);
 router.use("/chats", chatRoutes);
 router.use("/messages", messageRoutes);
@@ -34,7 +36,8 @@ if (env.uploadDriver === "memory") {
 // can follow a verification or reset link. Never mounted outside NODE_ENV=test.
 if (env.nodeEnv === "test" && env.mailDriver === "console") {
   router.get("/test/mail", (req, res) => {
-    const mail = lastMailTo(String(req.query.to ?? ""));
+    const subject = String(req.query.subject ?? "").toLowerCase();
+    const mail = lastMailTo(String(req.query.to ?? ""), subject);
     if (!mail) {
       res.status(404).end();
       return;

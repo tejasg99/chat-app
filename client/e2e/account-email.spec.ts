@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { PASSWORD, createUser, mailedLink, signIn } from "./support";
+import { PASSWORD, createUser, mailedLink, signIn, totpCode } from "./support";
 
 // Milestone 11: an account belongs to whoever controls its email. Links come from
 // the API's console mail driver (see mailedLink in support.ts).
@@ -71,4 +71,34 @@ test("forgot password: reset from the emailed link signs out everywhere", async 
   await page.getByLabel("Password", { exact: true }).fill(newPassword);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/chats$/);
+});
+
+test("two-step sign-in: turn it on in Settings, then sign in with a code", async ({ browser, request }) => {
+  const user = await createUser(request, "Tess Twostep");
+  const { page, context } = await signIn(browser, user);
+
+  await page.goto("/settings");
+  const section = page.getByRole("region", { name: "Two-step sign-in" });
+  await section.getByRole("button", { name: "Set up two-step sign-in" }).click();
+  await expect(section.getByRole("img", { name: "QR code for your authenticator app" })).toBeVisible();
+  const secret = (await section.getByLabel("Setup key").textContent())!.trim();
+  await section.getByLabel("Code from the app").fill(totpCode(secret, 0));
+  await section.getByRole("button", { name: "Turn on" }).click();
+  await expect(section.getByRole("list", { name: "Recovery codes" }).getByRole("listitem")).toHaveCount(10);
+  await section.getByRole("button", { name: "I've saved them" }).click();
+  await expect(section.getByText(/^On\./)).toBeVisible();
+  await context.close();
+
+  // A new browser: the password alone isn't enough any more
+  const fresh = await browser.newContext();
+  const login = await fresh.newPage();
+  await login.goto("/login");
+  await login.getByLabel("Email").fill(user.email);
+  await login.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await login.getByRole("button", { name: "Sign in" }).click();
+  await expect(login.getByRole("heading", { name: "Two-step sign-in" })).toBeVisible();
+  await login.getByLabel("Code").fill(totpCode(secret, 1));
+  await login.getByRole("button", { name: "Sign in" }).click();
+  await expect(login).toHaveURL(/\/chats$/);
+  await fresh.close();
 });

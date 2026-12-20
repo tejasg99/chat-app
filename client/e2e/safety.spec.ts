@@ -52,7 +52,7 @@ test("a reported message reaches the moderation queue and an admin resolves it",
   const tia = await createUser(request, "Tia Spam");
   const sam = await newSignedInUser(browser, request, "Sam Report");
   const admin = await createUser(request, "Uma Admin");
-  makeAdmin(admin.email);
+  await makeAdmin(request, admin);
 
   const chat = await sam.api.directChat(tia);
   const tiaIn = await signIn(browser, tia);

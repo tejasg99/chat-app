@@ -4,7 +4,8 @@ import { useState } from "react";
 import { toast } from "sonner";
 import api from "@/lib/axios";
 import { endSession } from "@/lib/auth";
-import { apiErrorMessage } from "@/lib/errors";
+import { apiErrorMessage, hasErrorCode } from "@/lib/errors";
+import { ConfirmItsYouDialog } from "./ConfirmItsYouDialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -32,6 +33,8 @@ export function DeleteAccountSection({
   const [password, setPassword] = useState("");
   const [typed, setTyped] = useState("");
   const [deleting, setDeleting] = useState(false);
+  // Google-only accounts confirm through Google first (S31)
+  const [confirmWithGoogle, setConfirmWithGoogle] = useState(false);
 
   // Password accounts confirm with their password; Google accounts type a word
   const ready = hasPassword
@@ -47,7 +50,12 @@ export function DeleteAccountSection({
       endSession();
       window.location.href = "/login";
     } catch (error) {
-      toast.error(apiErrorMessage(error, "Couldn't delete your account. Try again"));
+      if (hasErrorCode(error, "reauth_required")) {
+        setOpen(false);
+        setConfirmWithGoogle(true);
+      } else {
+        toast.error(apiErrorMessage(error, "Couldn't delete your account. Try again"));
+      }
       setDeleting(false);
     }
   }
@@ -129,6 +137,14 @@ export function DeleteAccountSection({
           </form>
         </DialogContent>
       </Dialog>
+
+      <ConfirmItsYouDialog
+        open={confirmWithGoogle}
+        onOpenChange={setConfirmWithGoogle}
+        hasPassword={false}
+        action="delete your account"
+        onConfirmed={() => {}}
+      />
     </SettingsSection>
   );
 }

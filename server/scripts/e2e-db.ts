@@ -5,6 +5,10 @@
  * Journeys sign up fresh users, so the database never needs wiping.
  *
  *   MONGODB_URI=mongodb://localhost:27017/chatapp_e2e tsx scripts/e2e-db.ts make-admin someone@example.com
+ *   ... e2e-db.ts legacy-unverified someone@example.com
+ *
+ * legacy-unverified turns a fresh sign-up into an account like those from before
+ * email verification: it can sign in, but can't start chats until verified.
  */
 import mongoose from "mongoose";
 
@@ -24,8 +28,15 @@ try {
       .updateOne({ email: arg.toLowerCase() }, { $set: { role: "admin" } });
     if (result.matchedCount !== 1) throw new Error(`No user ${arg}`);
     console.log(`${arg} is now an admin`);
+  } else if (command === "legacy-unverified" && arg) {
+    const user = await db
+      .collection("users")
+      .findOneAndUpdate({ email: arg.toLowerCase() }, { $unset: { pendingSignup: 1 } });
+    if (!user) throw new Error(`No user ${arg}`);
+    // Printed alone, for the caller to read
+    console.log(String(user._id));
   } else {
-    throw new Error("Usage: e2e-db.ts make-admin <email>");
+    throw new Error("Usage: e2e-db.ts make-admin|legacy-unverified <email>");
   }
 } finally {
   await mongoose.disconnect();

@@ -61,3 +61,6 @@ services:
         sync: false
       - key: MAIL_FROM_NAME
         value: Chat2Vent
+      # Seals two-step secrets. Never change it: saved secrets would stop opening
+      - key: TWO_FACTOR_ENCRYPTION_KEY
+        generateValue: true

@@ -5,7 +5,8 @@ import { env, features } from "./env.ts";
 import { logger } from "../utils/logger.ts";
 import { googleAuthService } from "../services/auth.service.ts";
 import { isSessionActive } from "../services/session.service.ts";
-import { findUserById } from "../repositories/auth.repository.ts";
+import { findUserByGoogleId, findUserById } from "../repositories/auth.repository.ts";
+import { JWT_ALGORITHM } from "../utils/token.ts";
 import type { JwtAccessPayload } from "../types/index.ts";
 
 // ─── JWT Strategy ─────────────────────────────────────────────────────────────
@@ -17,6 +18,7 @@ passport.use(
     {
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       secretOrKey: env.jwtAccessSecret,
+      algorithms: [JWT_ALGORITHM],
     },
     async (payload: JwtAccessPayload, done) => {
       try {
@@ -44,9 +46,18 @@ if (features.googleAuth) {
         clientID: env.googleClientId,
         clientSecret: env.googleClientSecret,
         callbackURL: env.googleCallbackUrl,
+        passReqToCallback: true,
       },
-      async (_accessToken, _refreshToken, profile, done) => {
+      async (req, _accessToken, _refreshToken, profile, done) => {
         try {
+          // Confirming who's signed in (S31): only an already linked Google login
+          // answers, and nothing is created or linked
+          const state = typeof req.query.state === "string" ? req.query.state : "";
+          if (state.split(".")[1] === "reauth") {
+            const linked = await findUserByGoogleId(profile.id);
+            return linked ? done(null, linked) : done(null, false);
+          }
+
           const primary = profile.emails?.[0];
           if (!primary?.value) return done(new Error("No email from Google"), false);
 

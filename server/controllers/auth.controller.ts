@@ -5,8 +5,12 @@ import {
   signupService,
   loginService,
   changePasswordService,
+  verifyOwnPassword,
   createMobileAuthCode,
   redeemMobileAuthCode,
+  savePkceChallenge,
+  takePkceChallenge,
+  PKCE_CHALLENGE,
 } from "../services/auth.service.ts";
 import {
   createSession,
@@ -16,13 +20,26 @@ import {
   listSessions,
   revokeOwnSession,
   verifiedSessionIdFromRefreshToken,
+  isRecentlyAuthenticated,
 } from "../services/session.service.ts";
+import { findSessionById, markSessionVerified } from "../repositories/session.repository.ts";
+import {
+  beginTwoFactorSetup,
+  enableTwoFactor,
+  disableTwoFactor,
+  regenerateRecoveryCodes,
+  recoveryCodesLeft,
+  createTwoFactorChallenge,
+  completeTwoFactorChallenge,
+} from "../services/twoFactor.service.ts";
+import { deviceKey, noteSignInDevice } from "../services/device.service.ts";
 import {
   sendVerificationEmail,
   sendVerificationEmailInBackground,
   verifyEmailService,
   requestPasswordReset,
   resetPasswordService,
+  notifyTwoFactorChange,
 } from "../services/accountEmail.service.ts";
 import {
   signupSchema,
@@ -32,6 +49,9 @@ import {
   verifyEmailSchema,
   forgotPasswordSchema,
   resetPasswordSchema,
+  twoFactorVerifySchema,
+  twoFactorCodeSchema,
+  reauthSchema,
 } from "../validations/auth.validation.ts";
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { beginLoginAttempt } from "../services/loginThrottle.service.ts";
@@ -46,6 +66,7 @@ import {
   clearSessionCookies,
   setOAuthStateCookie,
   clearOAuthStateCookie,
+  ensureDeviceCookie,
 } from "../utils/authCookies.ts";
 import { verifyAccessToken } from "../utils/token.ts";
 import { logger } from "../utils/logger.ts";
@@ -105,22 +126,55 @@ const refreshTokenFrom = (req: Request): { token?: string; fromBody: boolean } =
   return { token: req.cookies?.[REFRESH_COOKIE], fromBody: false };
 };
 
+/**
+ * Signs a user in once every factor checked out: creates the session, sets the
+ * cookies (web) and notes the device, emailing the owner if it's a new one (S31).
+ */
+const startSignedInSession = async (
+  req: Request,
+  res: Response,
+  user: IUser,
+  opts: { twoFactor: boolean; platform?: SessionMeta["platform"]; deviceId?: string },
+) => {
+  const meta = { ...sessionMeta(req), ...(opts.platform && { platform: opts.platform }) };
+  const session = await createSession(user, meta, { twoFactor: opts.twoFactor });
+  const device = meta.platform === "web" ? ensureDeviceCookie(req, res) : opts.deviceId;
+  noteSignInDevice(user, deviceKey(device, meta.userAgent), meta);
+  return session;
+};
+
+/** Password (or Google) checked out, two-step is on: a token for the second request */
+const twoFactorChallengeBody = async (user: IUser, platform: SessionMeta["platform"]) => ({
+  twoFactorRequired: true,
+  challengeToken: await createTwoFactorChallenge(user._id.toString(), platform),
+});
+
+/** Refuses until the person proved who they are in this session lately (S31) */
+const REAUTH_REQUIRED = "reauth_required";
+export const requireRecentAuth = asyncHandler(
+  async (req: Request, _res: Response, next: NextFunction) => {
+    if (!(await isRecentlyAuthenticated(req.sessionId))) {
+      throw new ApiError(403, "Confirm it's you first", [REAUTH_REQUIRED]);
+    }
+    next();
+  },
+);
+
 // ─── Signup ───────────────────────────────────────────────────────────────────
+// The same answer whether or not the address has an account (S25). Nobody is
+// signed in: the new account's verification link comes first.
 export const signup = asyncHandler(async (req: Request, res: Response) => {
   const parsed = signupSchema.safeParse(req.body);
   if (!parsed.success) throw parsed.error;
 
-  const user = await signupService(parsed.data);
-  const session = await createSession(user, sessionMeta(req));
-  sendVerificationEmailInBackground(user);
+  await signupService(parsed.data);
 
   res
-    .status(201)
+    .status(202)
     .json(
       createApiResponse(
-        201,
-        "Account created successfully",
-        sessionResponse(res, user, session.accessToken, session.refreshToken, isMobileClient(req)),
+        202,
+        "Check your email. We've sent a link to finish creating your account.",
       ),
     );
 });
@@ -149,7 +203,23 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
   // Accounts from before verification existed (or whose link expired) get one now
   sendVerificationEmailInBackground(user);
 
-  const session = await createSession(user, sessionMeta(req));
+  if (user.twoFactorEnabled) {
+    res
+      .status(200)
+      .json(
+        createApiResponse(
+          200,
+          "Enter the code from your authenticator app",
+          await twoFactorChallengeBody(user, sessionMeta(req).platform),
+        ),
+      );
+    return;
+  }
+
+  const session = await startSignedInSession(req, res, user, {
+    twoFactor: false,
+    deviceId: parsed.data.deviceId,
+  });
 
   res
     .status(200)
@@ -311,22 +381,145 @@ export const resetPassword = asyncHandler(async (req: Request, res: Response) =>
   res.status(200).json(createApiResponse(200, "Password reset. Sign in with your new password."));
 });
 
+// ─── Two-step sign-in ─────────────────────────────────────────────────────────
+
+/** Second half of a sign-in with two-step on: the challenge token and a code */
+export const verifyTwoFactor = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = twoFactorVerifySchema.safeParse(req.body);
+  if (!parsed.success) throw parsed.error;
+
+  const { user, platform } = await completeTwoFactorChallenge(parsed.data.challengeToken, {
+    code: parsed.data.code,
+    recoveryCode: parsed.data.recoveryCode,
+  });
+  const session = await startSignedInSession(req, res, user, {
+    twoFactor: true,
+    platform,
+    deviceId: parsed.data.deviceId,
+  });
+
+  res
+    .status(200)
+    .json(
+      createApiResponse(
+        200,
+        "Login successful",
+        sessionResponse(
+          res,
+          user,
+          session.accessToken,
+          session.refreshToken,
+          platform === "mobile",
+        ),
+      ),
+    );
+});
+
+export const getTwoFactorStatus = asyncHandler(async (req: Request, res: Response) => {
+  const userId = req.user!._id.toString();
+  res.status(200).json(
+    createApiResponse(200, "Two-step sign-in", {
+      enabled: !!req.user!.twoFactorEnabled,
+      recoveryCodesLeft: req.user!.twoFactorEnabled ? await recoveryCodesLeft(userId) : 0,
+    }),
+  );
+});
+
+export const startTwoFactorSetup = asyncHandler(async (req: Request, res: Response) => {
+  const setup = await beginTwoFactorSetup(req.user!);
+  res.status(200).json(createApiResponse(200, "Scan the code with your authenticator app", setup));
+});
+
+/** Confirms setup with a first code. This session counts as having passed two-step. */
+export const confirmTwoFactorSetup = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = twoFactorCodeSchema.safeParse(req.body);
+  if (!parsed.success) throw parsed.error;
+
+  const recoveryCodes = await enableTwoFactor(req.user!._id.toString(), parsed.data.code);
+  if (req.sessionId) await markSessionVerified(req.sessionId, { twoFactor: true });
+  notifyTwoFactorChange(req.user!, true);
+
+  res.status(200).json(createApiResponse(200, "Two-step sign-in is on", { recoveryCodes }));
+});
+
+/** Needs a fresh sign-in (requireRecentAuth). Admins can't: their tools need it. */
+export const turnOffTwoFactor = asyncHandler(async (req: Request, res: Response) => {
+  if (req.user!.role === "admin") {
+    throw new ApiError(400, "Admins have to keep two-step sign-in on");
+  }
+  await disableTwoFactor(req.user!._id.toString());
+  notifyTwoFactorChange(req.user!, false);
+  res.status(200).json(createApiResponse(200, "Two-step sign-in is off"));
+});
+
+export const newRecoveryCodes = asyncHandler(async (req: Request, res: Response) => {
+  const recoveryCodes = await regenerateRecoveryCodes(req.user!._id.toString());
+  res
+    .status(200)
+    .json(
+      createApiResponse(200, "New recovery codes. The old ones no longer work.", { recoveryCodes }),
+    );
+});
+
+// ─── Confirm it's you (S31) ───────────────────────────────────────────────────
+// Before deleting the account or turning two-step off. Google-only accounts go
+// through Google again instead (GET /auth/google?intent=reauth).
+export const reauthenticate = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = reauthSchema.safeParse(req.body);
+  if (!parsed.success) throw parsed.error;
+
+  const attempt = await beginLoginAttempt(req.user!.email, req.ip ?? "");
+  if (attempt.retryAfterMs > 0) {
+    res.set("Retry-After", String(Math.ceil(attempt.retryAfterMs / 1000)));
+    throw new ApiError(429, "Too many wrong passwords. Wait a moment and try again.");
+  }
+  if (!(await verifyOwnPassword(req.user!._id.toString(), parsed.data.password))) {
+    throw new ApiError(401, "Password is incorrect", ["wrong_password"]);
+  }
+  await attempt.succeed();
+  await markSessionVerified(req.sessionId!, { reauth: true });
+  res.status(200).json(createApiResponse(200, "Confirmed"));
+});
+
 // ─── Google OAuth ─────────────────────────────────────────────────────────────
-// state = "<platform>.<random nonce>", mirrored in a short-lived httpOnly cookie.
-// The callback only proceeds when the two match (CSRF / login-fixation guard).
+// state = "<platform>.<intent>.<random nonce>", mirrored in a short-lived httpOnly
+// cookie. The callback only proceeds when the two match (CSRF / login-fixation guard).
+// intent "reauth" re-checks the signed-in person instead of signing anyone in.
 
 type Platform = "web" | "mobile";
+type Intent = "signin" | "reauth";
 
-export const googleStart = (req: Request, res: Response, next: NextFunction): void => {
+const parseState = (state: string): { platform: Platform; intent: Intent } => {
+  const [platform, intent] = state.split(".");
+  return {
+    platform: platform === "mobile" ? "mobile" : "web",
+    intent: intent === "reauth" ? "reauth" : "signin",
+  };
+};
+
+export const googleStart = asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
   const platform: Platform = req.query.platform === "mobile" ? "mobile" : "web";
-  const state = `${platform}.${crypto.randomBytes(24).toString("base64url")}`;
+  const intent: Intent = req.query.intent === "reauth" && platform === "web" ? "reauth" : "signin";
+  const state = `${platform}.${intent}.${crypto.randomBytes(24).toString("base64url")}`;
+
+  if (platform === "mobile") {
+    // The app must start with a PKCE challenge, or its code could be used by another app (S31)
+    const challenge = typeof req.query.code_challenge === "string" ? req.query.code_challenge : "";
+    if (!PKCE_CHALLENGE.test(challenge) || req.query.code_challenge_method !== "S256") {
+      return googleFailure(res, platform, "google_pkce");
+    }
+    await savePkceChallenge(state, challenge);
+  }
+
   setOAuthStateCookie(res, state);
   passport.authenticate("google", {
     scope: ["profile", "email"],
     session: false,
     state,
+    // Reauth asks Google to show the account picker rather than pass straight through
+    ...(intent === "reauth" && { prompt: "select_account" }),
   })(req, res, next);
-};
+});
 
 const googleFailure = (res: Response, platform: Platform, reason: string): void => {
   const target =
@@ -342,7 +535,7 @@ export const verifyGoogleState = (req: Request, res: Response, next: NextFunctio
   const expected: string | undefined = req.cookies?.[OAUTH_STATE_COOKIE];
   clearOAuthStateCookie(res);
 
-  const platform: Platform = state.startsWith("mobile.") ? "mobile" : "web";
+  const { platform, intent } = parseState(state);
   const valid =
     !!expected &&
     state.length === expected.length &&
@@ -354,6 +547,8 @@ export const verifyGoogleState = (req: Request, res: Response, next: NextFunctio
   }
 
   res.locals.platform = platform;
+  res.locals.intent = intent;
+  res.locals.state = state;
   next();
 };
 
@@ -380,29 +575,59 @@ export const googleCallback = asyncHandler(async (req: Request, res: Response) =
   const user = req.user!;
   const platform: Platform = res.locals.platform ?? "web";
 
+  if (res.locals.intent === "reauth") {
+    // Only counts for the session this browser is signed in with, and only if
+    // Google answered for the same person
+    const sessionId = await verifiedSessionIdFromRefreshToken(req.cookies?.[REFRESH_COOKIE]);
+    const session = sessionId ? await findSessionById(sessionId) : null;
+    const ok = !!session && session.user.toString() === user._id.toString();
+    if (ok) await markSessionVerified(sessionId!, { reauth: true });
+    return res.redirect(`${env.clientUrl}/settings?reauth=${ok ? "done" : "failed"}`);
+  }
+
   if (platform === "mobile") {
-    // Tokens never travel in a URL: the app swaps this one-time code for them
-    const code = await createMobileAuthCode(user._id.toString());
+    const challenge = await takePkceChallenge(res.locals.state);
+    if (!challenge) return googleFailure(res, platform, "google_pkce");
+    // Tokens never travel in a URL: the app swaps this one-time code (and its PKCE verifier) for them
+    const code = await createMobileAuthCode(user._id.toString(), challenge);
     return res.redirect(`${env.mobileAuthRedirect}?code=${encodeURIComponent(code)}`);
   }
 
-  const session = await createSession(user, {
-    platform: "web",
-    userAgent: req.get("user-agent") ?? "",
-    ip: req.ip ?? "",
-  });
+  if (user.twoFactorEnabled) {
+    // The code is entered on the sign-in page; the token rides in the fragment, never sent to a server
+    const { challengeToken } = await twoFactorChallengeBody(user, "web");
+    return res.redirect(`${env.clientUrl}/login#twoStep=${challengeToken}`);
+  }
+
+  const session = await startSignedInSession(req, res, user, { twoFactor: false, platform: "web" });
   setSessionCookies(res, session.refreshToken);
   // The web app picks up its access token with a silent refresh on /auth/success
   res.redirect(`${env.clientUrl}/auth/success`);
 });
 
-/** Native app: trade the one-time code from the deep link for a session. */
+/** Native app: trade the one-time code from the deep link (and its PKCE verifier) for a session. */
 export const googleExchange = asyncHandler(async (req: Request, res: Response) => {
   const parsed = mobileCodeSchema.safeParse(req.body);
   if (!parsed.success) throw parsed.error;
 
-  const user = await redeemMobileAuthCode(parsed.data.code);
-  const session = await createSession(user, { ...sessionMeta(req), platform: "mobile" });
+  const user = await redeemMobileAuthCode(parsed.data.code, parsed.data.codeVerifier);
+  if (user.twoFactorEnabled) {
+    res
+      .status(200)
+      .json(
+        createApiResponse(
+          200,
+          "Enter the code from your authenticator app",
+          await twoFactorChallengeBody(user, "mobile"),
+        ),
+      );
+    return;
+  }
+  const session = await startSignedInSession(req, res, user, {
+    twoFactor: false,
+    platform: "mobile",
+    deviceId: parsed.data.deviceId,
+  });
 
   res.status(200).json(
     createApiResponse(200, "Login successful", {

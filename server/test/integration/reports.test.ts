@@ -1,14 +1,11 @@
 import { describe, it, expect } from "vitest";
 import request from "supertest";
 import app from "../../app.ts";
-import { User } from "../../models/user.model.ts";
 import { useTestDb } from "../helpers/db.ts";
-import { createTestUser, type TestUser } from "../helpers/auth.ts";
+import { createTestUser, makeAdmin, type TestUser } from "../helpers/auth.ts";
 import { authHeader, createDirectChat } from "../helpers/chat.ts";
 
 useTestDb();
-
-const makeAdmin = (user: TestUser) => User.updateOne({ _id: user._id }, { role: "admin" });
 
 const report = (by: TestUser, body: Record<string, unknown>) =>
   request(app).post("/api/reports").set(authHeader(by)).send(body);

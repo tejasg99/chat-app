@@ -3,9 +3,8 @@ import request from "supertest";
 import app from "../../app.ts";
 import { useTestDb } from "../helpers/db.ts";
 import { useSocketServer } from "../helpers/sockets.ts";
-import { createTestUser, type TestUser } from "../helpers/auth.ts";
+import { createTestUser, makeAdmin, type TestUser } from "../helpers/auth.ts";
 import { authHeader, createDirectChat, createGroupChat } from "../helpers/chat.ts";
-import { User } from "../../models/user.model.ts";
 
 /*
  * Mongoose's sanitizeFilter is off because it breaks the app's own queries (see
@@ -28,7 +27,7 @@ let paths: Record<string, string>;
 beforeEach(async () => {
   const third = await createTestUser();
   [me, other] = await Promise.all([createTestUser(), createTestUser()]);
-  await User.updateOne({ _id: me._id }, { role: "admin" });
+  await makeAdmin(me);
   const direct = await createDirectChat(me, other);
   const group = await createGroupChat(me, [other, third]);
   const message = await request(app)
@@ -45,6 +44,7 @@ beforeEach(async () => {
     ":group": group._id,
     ":message": message.body.data._id,
     ":report": report.body.data._id,
+    ":third": third._id,
   };
 });
 
@@ -79,12 +79,30 @@ const BODIES: [Method, string, Record<string, unknown>, string, number][] = [
   ["post", "/reports", { targetId: "x", reason: "spam" }, "targetType", 422],
   ["post", "/reports", { targetId: "x", targetType: "user" }, "reason", 422],
   ["patch", "/reports/:report", {}, "status", 422],
+  ["patch", "/reports/:report", { status: "reviewed" }, "note", 422],
+  ["post", "/auth/google/exchange", { code: "x".repeat(43) }, "codeVerifier", 422],
+  ["post", "/auth/2fa/verify", { code: "123456" }, "challengeToken", 422],
+  ["post", "/auth/2fa/verify", { challengeToken: "t".repeat(43) }, "code", 422],
+  ["post", "/auth/2fa/verify", { challengeToken: "t".repeat(43) }, "recoveryCode", 422],
+  ["post", "/auth/2fa/enable", {}, "code", 422],
+  ["post", "/auth/reauth", {}, "password", 422],
+  ["post", "/admin/users/:third/ban", {}, "reason", 422],
+  ["post", "/admin/reports/:report/reporter", {}, "reason", 422],
 ];
+
+/** Auth routes that work without a session */
+const SIGNED_OUT = new Set([
+  "/auth/signup",
+  "/auth/login",
+  "/auth/refresh-token",
+  "/auth/google/exchange",
+  "/auth/2fa/verify",
+]);
 
 describe("query operators in request bodies (S24)", () => {
   it.each(BODIES)("%s %s with %j refuses an object in `%s`", async (...row) => {
     const [method, path, body, field, status] = row;
-    const signedOut = path.startsWith("/auth/") && path !== "/auth/change-password";
+    const signedOut = SIGNED_OUT.has(path);
     for (const operator of OPERATORS) {
       const req = request(app)[method](`/api${fill(path)}`);
       if (!signedOut) req.set(authHeader(me));

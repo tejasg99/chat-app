@@ -100,6 +100,8 @@ export const updateReportStatusSchema = z.object({
   status: z.enum(["reviewed", "resolved", "dismissed"], {
     error: "Status is required",
   }),
+  /** Kept in the moderation log */
+  note: z.string().trim().max(500, "Keep the note under 500 characters").optional(),
 });
 
 export type CreateDirectChatSchema = z.infer<typeof createDirectChatSchema>;

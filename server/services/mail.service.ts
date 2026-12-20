@@ -26,9 +26,15 @@ const outbox: MailMessage[] = [];
 /** Messages the console driver has "sent", oldest first. For tests and E2E only. */
 export const sentMail = (): readonly MailMessage[] => outbox;
 
-/** The newest console-driver message to this address, if any */
-export const lastMailTo = (address: string): MailMessage | undefined =>
-  [...outbox].reverse().find((m) => m.to.toLowerCase() === address.toLowerCase());
+/** The newest console-driver message to this address (whose subject contains `subject`), if any */
+export const lastMailTo = (address: string, subject = ""): MailMessage | undefined =>
+  [...outbox]
+    .reverse()
+    .find(
+      (m) =>
+        m.to.toLowerCase() === address.toLowerCase() &&
+        m.subject.toLowerCase().includes(subject.toLowerCase()),
+    );
 
 export const clearSentMail = (): void => {
   outbox.length = 0;

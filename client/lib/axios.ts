@@ -15,7 +15,14 @@ const axiosInstance = axios.create({
 });
 
 // A 401 from these means "wrong credentials" or "no session", not "token expired"
-const NO_REFRESH_PATHS = ["/auth/login", "/auth/signup", "/auth/refresh-token", "/auth/logout"];
+const NO_REFRESH_PATHS = [
+  "/auth/login",
+  "/auth/signup",
+  "/auth/refresh-token",
+  "/auth/logout",
+  "/auth/2fa/verify",
+  "/auth/reauth",
+];
 
 // ─── Request Interceptor ──────────────────────────────────────────────────────
 

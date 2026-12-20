@@ -15,9 +15,12 @@ import {
   updateProfileSchema,
   searchUsersSchema,
   deleteAccountSchema,
+  banSchema,
+  unbanSchema,
 } from "../validations/user.validation.ts";
 import { userHasPassword } from "../repositories/user.repository.ts";
 import { clearSessionCookies } from "../utils/authCookies.ts";
+import { isRecentlyAuthenticated } from "../services/session.service.ts";
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
 import { ApiError } from "../utils/ApiError.ts";
@@ -90,7 +93,14 @@ export const deleteAccount = asyncHandler(async (req: Request, res: Response) =>
   const parsed = deleteAccountSchema.safeParse(req.body ?? {});
   if (!parsed.success) throw parsed.error;
 
-  await deleteAccountService(req.user!._id.toString(), parsed.data.password);
+  const userId = req.user!._id.toString();
+  // A password account confirms with its password (checked by the service). A
+  // Google-only one, which has nothing to type, must have gone through Google
+  // again in this session lately (S31).
+  if (!(await userHasPassword(userId)) && !(await isRecentlyAuthenticated(req.sessionId))) {
+    throw new ApiError(403, "Confirm it's you with Google first", ["reauth_required"]);
+  }
+  await deleteAccountService(userId, parsed.data.password);
   clearSessionCookies(res);
   res.status(200).json(createApiResponse(200, "Account deleted"));
 });
@@ -98,7 +108,9 @@ export const deleteAccount = asyncHandler(async (req: Request, res: Response) =>
 // ─── POST / DELETE /api/admin/users/:userId/ban — Moderation ─────────────────
 const setBan = (banned: boolean) =>
   asyncHandler(async (req: Request, res: Response) => {
-    await setBanService(req.user!._id.toString(), req.params.userId as string, banned);
+    const parsed = (banned ? banSchema : unbanSchema).safeParse(req.body ?? {});
+    if (!parsed.success) throw parsed.error;
+    await setBanService(req.user!, req.params.userId as string, banned, parsed.data.reason ?? "");
     res.status(200).json(createApiResponse(200, banned ? "User banned" : "User unbanned"));
   });
 

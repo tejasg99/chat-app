@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import api from "@/lib/axios";
 import { apiErrorMessage } from "@/lib/errors";
 import type { ApiResponse } from "@/types";
+import { newPasswordProblem } from "@/validations";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -18,7 +19,8 @@ export function validatePasswordChange(values: {
 }): Partial<Record<"current" | "next" | "confirm", string>> {
   const errors: Partial<Record<"current" | "next" | "confirm", string>> = {};
   if (!values.current) errors.current = "Enter your current password";
-  if (values.next.length < 6) errors.next = "Use at least 6 characters";
+  const problem = newPasswordProblem(values.next);
+  if (problem) errors.next = problem;
   else if (values.next === values.current)
     errors.next = "Choose a different password";
   if (values.confirm !== values.next) errors.confirm = "Passwords don't match";

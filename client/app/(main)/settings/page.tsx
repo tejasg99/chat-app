@@ -1,6 +1,8 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
+import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,6 +13,7 @@ import { PreferencesSection } from "@/components/settings/PreferencesSection";
 import { BlockedUsersSection } from "@/components/settings/BlockedUsersSection";
 import { SecuritySection } from "@/components/settings/SecuritySection";
 import { DeleteAccountSection } from "@/components/settings/DeleteAccountSection";
+import { TwoFactorSection } from "@/components/settings/TwoFactorSection";
 
 export default function SettingsPage() {
   // Only GET /users/me says whether the account has a password
@@ -21,6 +24,16 @@ export default function SettingsPage() {
       return data.data;
     },
   });
+
+  // Back from confirming with Google (GET /auth/google?intent=reauth)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const result = params.get("reauth");
+    if (!result) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    if (result === "done") toast.success("Confirmed. You have 10 minutes to make the change");
+    else toast.error("That Google account isn't the one you're signed in with");
+  }, []);
 
   return (
     <div className="h-full w-full overflow-y-auto bg-background">
@@ -40,6 +53,7 @@ export default function SettingsPage() {
         <PreferencesSection />
         <BlockedUsersSection />
         <SecuritySection hasPassword={me?.hasPassword} />
+        <TwoFactorSection me={me ?? undefined} />
         <DeleteAccountSection hasPassword={me?.hasPassword} />
       </div>
     </div>

@@ -97,6 +97,8 @@ Merges to `main` deploy both apps automatically (Vercel and Render auto-deploy).
 
 - [ ] **Milestone 10 only:** set `WEB_PROXY_SECRET` on Vercel and let the web app deploy *before* the API gets it. The new API refuses every call from a web app that doesn't send it. The other way round is harmless.
 
+- [ ] **Milestone 11 only:** `TWO_FACTOR_ENCRYPTION_KEY` is set (Render generates it; never change it afterwards, or saved two-step secrets stop opening). After the deploy, each admin turns on two-step in Settings: admin routes refuse admins without it.
+
 **Migrations.** Run them in a Render shell (or `docker run` of the image) against the environment's database. Every script is a dry run unless given `--apply`, and is safe to re-run.
 
 | Order | Command | When it's needed |

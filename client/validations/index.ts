@@ -1,7 +1,28 @@
 import { z } from "zod";
 
+// ─── Passwords ───────────────────────────────────────────────────────────────
+// Matches backend: validations/auth.validation.ts (S26). The server also refuses
+// passwords known from data breaches, which only it can check.
+
+export const PASSWORD_MIN_LENGTH = 10;
+export const PASSWORD_MAX_BYTES = 72;
+
+/** UTF-8 length: an emoji or accented letter takes more than one byte */
+export const byteLength = (value: string): number => new TextEncoder().encode(value).length;
+
+/** Problem with a new password, or null when it's fine */
+export function newPasswordProblem(value: string): string | null {
+  if (value.length < PASSWORD_MIN_LENGTH) return `Use at least ${PASSWORD_MIN_LENGTH} characters`;
+  if (byteLength(value) > PASSWORD_MAX_BYTES) return "That's too long. Use a shorter password";
+  return null;
+}
+
+export const newPassword = z
+  .string({ error: "Password is required" })
+  .min(PASSWORD_MIN_LENGTH, `Use at least ${PASSWORD_MIN_LENGTH} characters`)
+  .refine((v) => byteLength(v) <= PASSWORD_MAX_BYTES, "That's too long. Use a shorter password");
+
 // ─── Signup ──────────────────────────────────────────────────────────────────
-// Matches backend: validations/auth.validation.ts
 
 export const signupSchema = z.object({
   name: z
@@ -13,10 +34,7 @@ export const signupSchema = z.object({
     .email("Invalid email format")
     .toLowerCase()
     .trim(),
-  password: z
-    .string({ error: "Password is required" })
-    .min(6, "Password must be at least 6 characters")
-    .max(100, "Password too long"),
+  password: newPassword,
 });
 
 export type SignupFormData = z.infer<typeof signupSchema>;
@@ -40,10 +58,7 @@ export type ForgotPasswordFormData = z.infer<typeof forgotPasswordSchema>;
 
 export const resetPasswordSchema = z
   .object({
-    password: z
-      .string({ error: "Password is required" })
-      .min(6, "Use at least 6 characters")
-      .max(100, "Password too long"),
+    password: newPassword,
     confirm: z.string(),
   })
   .refine((v) => v.password === v.confirm, {
@@ -52,6 +67,14 @@ export const resetPasswordSchema = z
   });
 
 export type ResetPasswordFormData = z.infer<typeof resetPasswordSchema>;
+
+// ─── Two-step sign-in ────────────────────────────────────────────────────────
+
+/** A code from an authenticator app: 6 digits (spaces allowed while typing) */
+export const totpCodeSchema = z
+  .string()
+  .transform((v) => v.replace(/\s/g, ""))
+  .pipe(z.string().regex(/^\d{6}$/, "Enter the 6-digit code"));
 
 // ─── Update Profile ──────────────────────────────────────────────────────────
 

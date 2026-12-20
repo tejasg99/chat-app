@@ -93,16 +93,19 @@ describe("email verification", () => {
       .post("/api/auth/login")
       .send({ email: verified.email, password: verified.password });
     await new Promise((r) => setTimeout(r, 100));
-    expect(sentMail()).toHaveLength(0);
+    // (A new-device alert may go out: supertest has no cookie jar, so each sign-in is a new browser)
+    expect(sentMail().filter((m) => /verify/i.test(m.subject))).toHaveLength(0);
   });
 
   it("resends on request, at most 3 links an hour", async () => {
-    const user = await createTestUser({ verified: false }); // sign-up sent the first
-    await verificationToken(user.email);
+    // Sign-up sent the first, the helper's sign-in (as an unverified account) the second
+    const user = await createTestUser({ verified: false });
+    await vi.waitFor(async () =>
+      expect(await AuthToken.countDocuments({ user: user._id })).toBe(2),
+    );
     const resend = () =>
       request(app).post("/api/auth/verify-email/resend").set(authHeader(user)).send();
 
-    expect((await resend()).status).toBe(200);
     expect((await resend()).status).toBe(200);
     expect((await resend()).status).toBe(429);
     expect(await AuthToken.countDocuments({ user: user._id })).toBe(3);

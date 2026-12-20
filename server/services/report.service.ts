@@ -12,7 +12,14 @@ import { findMessageById } from "../repositories/message.repository.ts";
 import { findUserById } from "../repositories/auth.repository.ts";
 import { User } from "../models/user.model.ts";
 import { Message } from "../models/message.model.ts";
-import type { IReport, ReportStatus, ReportTargetType, ReportReason } from "../types/index.ts";
+import { recordModeration } from "./moderationLog.service.ts";
+import type {
+  IReport,
+  IUser,
+  ReportStatus,
+  ReportTargetType,
+  ReportReason,
+} from "../types/index.ts";
 
 /** What the moderation page shows about one report */
 export interface AdminReportDTO {
@@ -21,7 +28,8 @@ export interface AdminReportDTO {
   description: string;
   status: ReportStatus;
   createdAt: string;
-  reportedBy: { _id: string; name: string; email: string } | null;
+  /** No email: an admin opens it on purpose (revealReporterEmailService), which is logged (S33) */
+  reportedBy: { _id: string; name: string } | null;
   targetType: ReportTargetType;
   /** The reported user, or the sender of the reported message */
   user: { _id: string; name: string; email: string; isBanned: boolean; isDeleted: boolean } | null;
@@ -80,7 +88,7 @@ const toAdminReports = async (reports: IReport[]): Promise<AdminReportDTO[]> => 
       description: r.description ?? "",
       status: r.status,
       createdAt: r.createdAt.toISOString(),
-      reportedBy: reporter ? { _id: reporterId, name: reporter.name, email: reporter.email } : null,
+      reportedBy: reporter ? { _id: reporterId, name: reporter.name } : null,
       targetType: r.targetType,
       user: userSummary(userById.get(targetUserId)),
       message: message
@@ -155,10 +163,22 @@ export const getAllReportsService = async (
 
 // ─── Update report status (admin only) ───────────────────────────────────────
 
+const REASON_LABEL: Record<ReportReason, string> = {
+  spam: "Spam",
+  harassment: "Harassment",
+  hate_speech: "Hate speech",
+  inappropriate_content: "Inappropriate content",
+  other: "Other",
+};
+
+const reportLabel = (report: IReport): string =>
+  `${REASON_LABEL[report.reason] ?? report.reason} report on a ${report.targetType}`;
+
 export const updateReportStatusService = async (
   reportId: string,
   status: ReportStatus,
-  adminId: string,
+  admin: IUser,
+  note = "",
 ): Promise<IReport> => {
   if (!Types.ObjectId.isValid(reportId)) throw new ApiError(404, "Report not found");
   const report = await findReportById(reportId);
@@ -168,8 +188,44 @@ export const updateReportStatusService = async (
     throw new ApiError(400, "This report has already been closed");
   }
 
-  const updated = await updateReportStatus(reportId, status, adminId);
+  const updated = await updateReportStatus(reportId, status, admin._id.toString());
+  await recordModeration({
+    actor: admin,
+    action: "report_status_changed",
+    targetType: "report",
+    targetId: reportId,
+    targetLabel: reportLabel(report),
+    reason: note,
+    detail: `${report.status} → ${status}`,
+  });
   return updated!;
+};
+
+/** The reporter's email, for an admin who needs to contact them. Every look is logged (S33). */
+export const revealReporterEmailService = async (
+  reportId: string,
+  admin: IUser,
+  reason: string,
+): Promise<{ email: string }> => {
+  if (!Types.ObjectId.isValid(reportId)) throw new ApiError(404, "Report not found");
+  const report = await findReportById(reportId);
+  if (!report) throw new ApiError(404, "Report not found");
+  const reporterId = String(
+    (report.reportedBy as unknown as { _id?: unknown })?._id ?? report.reportedBy,
+  );
+  const reporter = await findUserById(reporterId);
+  if (!reporter || reporter.deletedAt) throw new ApiError(404, "The reporter's account is gone");
+
+  await recordModeration({
+    actor: admin,
+    action: "reporter_revealed",
+    targetType: "report",
+    targetId: reportId,
+    targetLabel: reportLabel(report),
+    reason,
+    detail: `Reporter: ${reporter.name}`,
+  });
+  return { email: reporter.email };
 };
 
 // ─── Get reports submitted by a user ─────────────────────────────────────────

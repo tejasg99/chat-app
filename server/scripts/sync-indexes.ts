@@ -19,11 +19,12 @@ import { AuthToken } from "../models/authToken.model.ts";
 import { Chat } from "../models/chat.model.ts";
 import { ChatMemberState } from "../models/chatMemberState.model.ts";
 import { Message } from "../models/message.model.ts";
+import { ModerationLog } from "../models/moderationLog.model.ts";
 import { Report } from "../models/report.model.ts";
 import { Session } from "../models/session.model.ts";
 import { User } from "../models/user.model.ts";
 
-const MODELS = [User, Session, AuthToken, Chat, ChatMemberState, Message, Report];
+const MODELS = [User, Session, AuthToken, Chat, ChatMemberState, Message, Report, ModerationLog];
 
 const apply = process.argv.includes("--apply");
 

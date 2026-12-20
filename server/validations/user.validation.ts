@@ -24,5 +24,18 @@ export const deleteAccountSchema = z.object({
   password: z.string().max(100).optional(),
 });
 
+/** A ban says why, for the moderation log (S33) */
+export const banSchema = z.object({
+  reason: z
+    .string({ error: "Say why, for the moderation log" })
+    .trim()
+    .min(3, "Say why, for the moderation log")
+    .max(500, "Keep the reason under 500 characters"),
+});
+
+export const unbanSchema = z.object({
+  reason: z.string().trim().max(500, "Keep the reason under 500 characters").optional(),
+});
+
 export type UpdateProfileSchema = z.infer<typeof updateProfileSchema>;
 export type SearchUsersSchema = z.infer<typeof searchUsersSchema>;

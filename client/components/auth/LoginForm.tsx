@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
@@ -12,7 +12,8 @@ import { Loader2 } from "lucide-react";
 import { loginSchema, LoginFormData } from "@/validations";
 import api from "@/lib/axios";
 import { startSession } from "@/lib/auth";
-import { ApiResponse, IUser } from "@/types";
+import { ApiResponse, IUser, TwoFactorChallenge } from "@/types";
+import { TwoStepForm } from "./TwoStepForm";
 
 import { Button } from "@/components/ui/button";
 import { GoogleButton, OrDivider, PasswordInput } from "./parts";
@@ -26,8 +27,12 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 
+type LoginResult = { user: IUser; accessToken: string } | TwoFactorChallenge;
+
 export function LoginForm() {
   const router = useRouter();
+  // Set when the password (or Google) checked out and two-step is on
+  const [challenge, setChallenge] = useState<string | null>(null);
 
   const form = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
@@ -35,6 +40,21 @@ export function LoginForm() {
   });
 
   const { isSubmitting } = form.formState;
+
+  // Google sign-in with two-step on comes back as /login#twoStep=<token>
+  useEffect(() => {
+    const match = window.location.hash.match(/^#twoStep=([\w-]+)$/);
+    if (!match) return;
+    // Keep the token out of history and bookmarks
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the fragment is only readable after mount
+    setChallenge(match[1]);
+  }, []);
+
+  function signedIn(session: { user: IUser; accessToken: string }) {
+    startSession(session.accessToken, session.user);
+    router.push("/chats");
+  }
 
   // Google sign-in failures come back as /login?error=...
   useEffect(() => {
@@ -49,17 +69,30 @@ export function LoginForm() {
 
   async function onSubmit(values: LoginFormData) {
     try {
-      const { data } = await api.post<
-        ApiResponse<{ user: IUser; accessToken: string }>
-      >("/auth/login", values);
+      const { data } = await api.post<ApiResponse<LoginResult>>("/auth/login", values);
 
       if (!data.data) throw new Error(data.message);
-
-      startSession(data.data.accessToken, data.data.user);
-      router.push("/chats");
+      if ("twoFactorRequired" in data.data) {
+        setChallenge(data.data.challengeToken);
+        return;
+      }
+      signedIn(data.data);
     } catch (err: unknown) {
       toast.error(apiErrorMessage(err, "Couldn't sign in. Try again"));
     }
+  }
+
+  if (challenge) {
+    return (
+      <TwoStepForm
+        challengeToken={challenge}
+        onSignedIn={signedIn}
+        onRestart={() => {
+          setChallenge(null);
+          form.resetField("password");
+        }}
+      />
+    );
   }
 
   return (

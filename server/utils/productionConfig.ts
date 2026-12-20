@@ -17,6 +17,8 @@ export interface ProductionConfig {
   mailjetApiKey: string;
   mailjetApiSecret: string;
   mailFromEmail: string;
+  pwnedPasswordsCheck: boolean;
+  twoFactorEncryptionKey: string;
 }
 
 const MIN_SECRET_LENGTH = 32;
@@ -100,6 +102,22 @@ export const productionProblems = (config: ProductionConfig): string[] => {
   if (!from.includes(".") || from === "localhost") {
     problems.push(
       "MAIL_FROM_EMAIL must be an address on your sending domain, validated in Mailjet",
+    );
+  }
+
+  if (!config.pwnedPasswordsCheck) {
+    problems.push("PWNED_PASSWORDS_CHECK must not be off in production");
+  }
+
+  // Two-step secrets are encrypted with it: a weak or shared key makes that pointless
+  if (
+    config.twoFactorEncryptionKey.length < MIN_SECRET_LENGTH ||
+    PLACEHOLDER.test(config.twoFactorEncryptionKey) ||
+    config.twoFactorEncryptionKey === config.jwtAccessSecret ||
+    config.twoFactorEncryptionKey === config.webProxySecret
+  ) {
+    problems.push(
+      `TWO_FACTOR_ENCRYPTION_KEY must be a random value of at least ${MIN_SECRET_LENGTH} characters, not used for anything else`,
     );
   }
 

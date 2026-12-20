@@ -5,6 +5,7 @@ import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuthStore } from "@/stores/authStore";
 import { ReportsAdmin } from "@/components/admin/ReportsAdmin";
+import { ModerationLog } from "@/components/admin/ModerationLog";
 
 export default function AdminReportsPage() {
   const role = useAuthStore((s) => s.user?.role);
@@ -23,7 +24,15 @@ export default function AdminReportsPage() {
           </h1>
         </div>
         {role === "admin" ? (
-          <ReportsAdmin />
+          <>
+            <ReportsAdmin />
+            <section aria-labelledby="log-title" className="mt-10">
+              <h2 id="log-title" className="mb-3 text-base font-semibold text-foreground">
+                Moderation log
+              </h2>
+              <ModerationLog />
+            </section>
+          </>
         ) : (
           <p className="text-sm text-muted-foreground">
             This page is for moderators.

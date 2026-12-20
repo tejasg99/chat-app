@@ -1,9 +1,12 @@
 import { test, expect } from "@playwright/test";
 import { E2E_ACCESS_TOKEN_TTL_SECONDS } from "../playwright.config";
-import { PASSWORD, freshEmail, verifyEmail } from "./support";
+import { PASSWORD, freshEmail, mailedLink } from "./support";
 
-// Journey 1: sign up → session survives reload and token expiry → sign out → sign in
-test("sign up, stay signed in across reload and token expiry, sign out and back in", async ({ page }) => {
+// Journey 1: sign up → verify by email → sign in → session survives reload and token
+// expiry → sign out → sign in
+test("sign up, verify, stay signed in across reload and token expiry, sign out and back in", async ({
+  page,
+}) => {
   test.slow(); // waits out one access-token lifetime
   const email = freshEmail("Journey One");
 
@@ -14,10 +17,19 @@ test("sign up, stay signed in across reload and token expiry, sign out and back 
   await page.getByLabel("Confirm password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create account" }).click();
 
+  // Sign-up signs nobody in, and says the same whether or not the address was taken (S25)
+  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+  await expect(page).toHaveURL(/\/signup$/);
+
+  await page.goto(await mailedLink(page.request, email, /verify/i));
+  await expect(page.getByRole("heading", { name: "Email verified" })).toBeVisible();
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/login/);
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+
   await expect(page).toHaveURL(/\/chats$/);
-  // Verified, so the "verify your email" note (which shows the address too) goes away
-  await verifyEmail(page.request, email);
-  await page.reload();
   await expect(page.getByText("Verify your email to start chats")).toHaveCount(0);
   await expect(page.getByText(email)).toBeVisible();
 

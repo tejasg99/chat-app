@@ -41,6 +41,8 @@ export interface IUser extends IPublicUser {
   /** False until they follow the link we emailed (or sign in with Google) */
   emailVerified: boolean;
   role: UserRole;
+  /** Two-step sign-in is on */
+  twoFactorEnabled?: boolean;
   blockedUsers: string[];
   /** False for Google-only accounts. Only present on GET /users/me. */
   hasPassword?: boolean;
@@ -316,9 +318,29 @@ export interface IAdminReport {
   description: string;
   status: ReportStatus;
   createdAt: string;
-  reportedBy: { _id: string; name: string; email: string } | null;
+  /** No email: an admin opens it on purpose, which is logged */
+  reportedBy: { _id: string; name: string } | null;
   targetType: ReportTargetType;
   /** The reported user, or the sender of the reported message */
   user: { _id: string; name: string; email: string; isBanned: boolean; isDeleted: boolean } | null;
   message: { _id: string; content: string; type: string; isDeleted: boolean } | null;
+}
+
+/** One entry of the append-only moderation log (GET /admin/log) */
+export interface IModerationLogEntry {
+  _id: string;
+  action: "user_banned" | "user_unbanned" | "report_status_changed" | "reporter_revealed";
+  actor: { _id: string; name: string };
+  targetType: "user" | "report";
+  targetId: string;
+  targetLabel: string;
+  reason: string;
+  detail?: string;
+  createdAt: string;
+}
+
+/** What sign-in answers when two-step is on: no session yet, a token for the code step */
+export interface TwoFactorChallenge {
+  twoFactorRequired: true;
+  challengeToken: string;
 }
