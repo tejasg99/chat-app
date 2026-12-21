@@ -6,8 +6,8 @@ import { Chat } from "../../models/chat.model.ts";
 import { Message } from "../../models/message.model.ts";
 import { User } from "../../models/user.model.ts";
 import { redisClient, userProfileCacheKey } from "../../config/redis.ts";
-import { SOCKET_LIMITS } from "../../services/socketRateLimit.service.ts";
-import { RATE_LIMITED } from "../../sockets/guard.ts";
+import { USER_LIMITS } from "../../services/rateLimit.service.ts";
+import { RATE_LIMITED } from "../../middlewares/userLimit.middleware.ts";
 import { useTestDb } from "../helpers/db.ts";
 import { useSocketServer, sleep } from "../helpers/sockets.ts";
 import { createTestUser, type TestUser } from "../helpers/auth.ts";
@@ -131,7 +131,7 @@ describe("socket rate limits (S3)", () => {
     const [a, b] = await Promise.all([createTestUser(), createTestUser()]);
     const chat = await createDirectChat(a, b);
     const socket = await connect(a);
-    const burst = SOCKET_LIMITS["message:send"].capacity;
+    const burst = USER_LIMITS["message:send"].capacity;
 
     const results = await Promise.all(
       Array.from({ length: burst + 5 }, (_, i) =>
@@ -149,7 +149,7 @@ describe("socket rate limits (S3)", () => {
     const [a, b] = await Promise.all([createTestUser(), createTestUser()]);
     const chat = await createDirectChat(a, b);
     const [s1, s2] = await Promise.all([connect(a), connect(a)]);
-    const burst = SOCKET_LIMITS["message:send"].capacity;
+    const burst = USER_LIMITS["message:send"].capacity;
 
     const results = await Promise.all(
       Array.from({ length: burst + 4 }, (_, i) =>
@@ -163,7 +163,7 @@ describe("socket rate limits (S3)", () => {
     const [a, b] = await Promise.all([createTestUser(), createTestUser()]);
     const chat = await createDirectChat(a, b);
     const socket = await connect(a);
-    const { capacity, perSecond } = SOCKET_LIMITS["message:send"];
+    const { capacity, perSecond } = USER_LIMITS["message:send"];
 
     await Promise.all(
       Array.from({ length: capacity }, (_, i) =>
@@ -195,7 +195,7 @@ describe("socket rate limits (S3)", () => {
     // Wait for delivery rather than a fixed time (slow under load), then let stragglers land
     await vi.waitFor(() => expect(seen.length).toBeGreaterThan(0), { timeout: 5000 });
     await sleep(300);
-    const { capacity } = SOCKET_LIMITS["typing:start"];
+    const { capacity } = USER_LIMITS["typing:start"];
     expect(seen.length).toBeLessThanOrEqual(capacity + 2); // + refill during the run
   });
 });

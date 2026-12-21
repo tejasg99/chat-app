@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { detectImageType } from "../../utils/imageType.ts";
-import { takeToken } from "../../services/socketRateLimit.service.ts";
+import { spend } from "../../services/rateLimit.service.ts";
 import { parseSocketPayload } from "../../validations/socket.validation.ts";
 import { directKeyFor } from "../../models/chat.model.ts";
 
@@ -24,6 +24,14 @@ describe("detectImageType", () => {
     expect(detectImageType(Buffer.from(bytes))).toBeNull();
   });
 });
+
+/** True when the token was granted */
+const takeToken = async (
+  action: string,
+  id: string,
+  config: { capacity: number; perSecond: number },
+  now: number,
+) => (await spend(action, id, config, { now })) === 0;
 
 describe("token bucket", () => {
   const config = { capacity: 3, perSecond: 1 };

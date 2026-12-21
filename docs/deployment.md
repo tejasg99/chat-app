@@ -35,8 +35,8 @@ Staging and production share nothing: separate databases, Redis, JWT secret and 
 
 ### Guards
 
-- In production the API refuses to start, and lists what to fix, when the JWT secret is short or a placeholder, `CLIENT_URL` or an allowed web origin isn't public `https://`, cookies aren't secure, `TRUST_PROXY=true`, `WEB_PROXY_SECRET` is missing, short or the same as the JWT secret, or the Google callback isn't public `https://` (`server/utils/productionConfig.ts`). It also refuses `UPLOAD_DRIVER=memory`.
-- A Vercel production or preview build fails when `API_PROXY_TARGET` or `NEXT_PUBLIC_SOCKET_URL` is missing, isn't `https://`, or points at localhost, or when `WEB_PROXY_SECRET` is missing or short (`client/next.config.ts`).
+- In production the API refuses to start, and lists what to fix, when the JWT secret is short or a placeholder, `CLIENT_URL` or an allowed web origin isn't public `https://`, cookies aren't secure, `TRUST_PROXY=true`, `SOCKET_TRUST_PROXY=true`, the socket handshake limit is off, `WEB_PROXY_SECRET` is missing, short or the same as the JWT secret, or the Google callback isn't public `https://` (`server/utils/productionConfig.ts`). It also refuses `UPLOAD_DRIVER=memory`.
+- A Vercel production or preview build fails when `API_PROXY_TARGET` or `NEXT_PUBLIC_SOCKET_URL` is missing, isn't `https://`, or points at localhost, when `WEB_PROXY_SECRET` is missing or short, or when `CLOUDINARY_CLOUD_NAME` is missing (`client/next.config.ts`).
 - The API answers `/api/*` only when the request carries `WEB_PROXY_SECRET`, which the web app's `proxy.ts` adds. Calling the API host directly returns 403, so nobody can make up the IP address the rate limits see. `/health` and the socket stay open. A native app has to use the web app's `/api` address too.
 
 ## First deploy
@@ -64,6 +64,7 @@ For staging, apply the Blueprint a second time and rename the service, or duplic
    - `API_PROXY_TARGET` = `https://<service>.onrender.com` (no `/api`, no trailing slash)
    - `NEXT_PUBLIC_SOCKET_URL` = the same origin
    - `WEB_PROXY_SECRET` = the same value as on the API. Never give it a `NEXT_PUBLIC_` name
+   - `CLOUDINARY_CLOUD_NAME` = the same value as on the API, or `none` if photo uploads are off. The web app loads photos from this cloud only
    - leave `NEXT_PUBLIC_API_URL` unset, so the browser uses the same-origin `/api` rewrite
 3. Deploy, then make sure the API's `CLIENT_URL` is exactly this origin (scheme and host, no path).
 
@@ -76,7 +77,8 @@ Rate limits key on the client IP, which Express reads from `X-Forwarded-For` acc
 1. Set `LOG_CLIENT_IP=true` on the API and redeploy.
 2. Load the app and sign in. The API's request log lines now carry `ip` and `forwardedFor`.
 3. `ip` must be your own public address. If it's a Vercel or Render address, lower or raise `TRUST_PROXY` by one and check again.
-4. Remove `LOG_CLIENT_IP`: an IP is personal data and doesn't belong in routine logs.
+4. Sockets connect to Render directly, so they pass one proxy fewer: `SOCKET_TRUST_PROXY`, normally `1`. Look for the `Socket handshake` log lines and check their `ip` the same way. If it's too low, everyone shares one handshake limit; if it's too high, a client can make up its address.
+5. Remove `LOG_CLIENT_IP`: an IP is personal data and doesn't belong in routine logs.
 
 ### 7. Demo data (optional)
 `npm run seed:demo` creates four users, a group and two DMs through the API. Against a hosted deploy it needs its own password:
@@ -92,12 +94,18 @@ Seed staging only. The script refuses a non-localhost API without `SEED_DEMO_PAS
 Merges to `main` deploy both apps automatically (Vercel and Render auto-deploy). For a release that changes the data model, deploy to staging first.
 
 **Before**
-- [ ] CI is green on the merge commit (Server, Client, E2E).
+- [ ] CI is green on the merge commit (Server, Client, Secret scan, E2E).
 - [ ] New settings are in the host secret stores for both environments (compare with `.env.production.example`).
 
 - [ ] **Milestone 10 only:** set `WEB_PROXY_SECRET` on Vercel and let the web app deploy *before* the API gets it. The new API refuses every call from a web app that doesn't send it. The other way round is harmless.
 
 - [ ] **Milestone 11 only:** `TWO_FACTOR_ENCRYPTION_KEY` is set (Render generates it; never change it afterwards, or saved two-step secrets stop opening). After the deploy, each admin turns on two-step in Settings: admin routes refuse admins without it.
+
+- [ ] **Milestone 12 only:**
+  - Set `CLOUDINARY_CLOUD_NAME` on Vercel (Production and Preview) *before* merging, or the build fails.
+  - Set `SOCKET_TRUST_PROXY=1` on the API (`render.yaml` has it), then check it as in step 6 above.
+  - The Content Security Policy is enforced from the first build. To watch it first, set `CSP_REPORT_ONLY=true` on Vercel and redeploy: browsers then log violations to their console and block nothing. Go through sign-in (Google too), a chat with photos, and Settings, then remove the variable and redeploy.
+  - Deploy the web app before the API, or together. An open tab from before this release keeps working only if its WebSocket connects, since long-polling is gone; reloading the page fixes one that can't.
 
 **Migrations.** Run them in a Render shell (or `docker run` of the image) against the environment's database. Every script is a dry run unless given `--apply`, and is safe to re-run.
 
@@ -130,13 +138,15 @@ Nothing needs a migration for unread counts: chat-member read state (`lastReadAt
 
 ## Scaling past one API instance
 
-One instance handles the baseline from Milestone 5 (200 sockets, about 16 msg/s, p95 under 50 ms). Before adding a second:
+One instance handles the baseline from Milestone 5 (200 sockets, about 16 msg/s, p95 under 50 ms). Nothing in the app stands in the way of a second one:
 
-- **Sticky sessions.** Render has no sticky sessions, and Socket.io's HTTP long-polling needs every request of a session to reach the same instance. Switch the client to WebSocket only (`transports: ["websocket"]` in `client/lib/socket.ts`) first. The Redis adapter already carries events between instances.
-- **HTTP rate limits** (`express-rate-limit`) count in process memory, so each instance has its own budget. Move them to a shared store such as `rate-limit-redis`. Socket rate limits and the sign-in failure limits (`loginThrottle.service.ts`) already live in Redis.
+- **Sockets** use WebSocket only, so no sticky sessions are needed. The Redis adapter carries events between instances.
+- **Every limit is counted in Redis**: HTTP limits, per-user action limits, upload quotas, sockets per user, and sign-in failures. While Redis is unreachable each instance falls back to its own small in-memory limits.
 - In-memory uploads (`UPLOAD_DRIVER=memory`) are refused in production, so uploads are fine on several instances.
 
 ## Known gaps
 
-- **Vercel previews.** A preview build has its own `*.vercel.app` origin. REST calls work through the rewrite, but Google sign-in returns to `CLIENT_URL`, and the socket's polling fallback is refused by CORS unless the preview origin is in the staging API's `CORS_ORIGINS`. WebSocket connections work.
+- **Vercel previews.** A preview build has its own `*.vercel.app` origin. REST calls work through the rewrite, but Google sign-in returns to `CLIENT_URL`. WebSocket connections work.
 - Making the CI checks required for merge is a branch-protection setting on `main` (see Milestone 7).
+- **Styles in the CSP.** `style-src` still allows inline styles, because React style attributes and two UI libraries need them. Injected CSS isn't contained the way scripts are.
+- **Secret scanning runs after the push.** The *Secret scan* job reads the whole history, but this repository is public: a secret that reaches GitHub is already out and must be replaced. Turn on GitHub's push protection (Settings → Code security) to stop it earlier.

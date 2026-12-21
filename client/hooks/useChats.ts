@@ -7,8 +7,8 @@ import type { ApiResponse, IChat } from "@/types";
 
 /**
  * The signed-in user's chats, newest activity first. Fetched once and then
- * kept current by socket events (hooks/useRealtime.ts); refetched after a
- * reconnect.
+ * kept current by socket events (hooks/useRealtime.ts); refetched
+ * whenever the socket connects.
  */
 export function useChats() {
   return useQuery({
@@ -18,7 +18,7 @@ export function useChats() {
       if (!data.data) throw new Error(data.message);
       return data.data;
     },
-    // Socket events keep it fresh; reconnects invalidate it
+    // Socket events keep it fresh; every connect invalidates it
     staleTime: Infinity,
   });
 }

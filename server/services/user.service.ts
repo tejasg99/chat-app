@@ -1,6 +1,6 @@
 import bcrypt from "bcrypt";
-import { Types } from "mongoose";
 import { ApiError } from "../utils/ApiError.ts";
+import { isObjectId } from "../utils/objectId.ts";
 import {
   findUserByIdFull,
   replaceUserAvatar,
@@ -77,7 +77,7 @@ const announceBlockChange = async (userId: string, targetId: string): Promise<st
 export const blockUserService = async (userId: string, targetId: string): Promise<string[]> => {
   if (userId === targetId) throw new ApiError(400, "Cannot block yourself");
 
-  if (!Types.ObjectId.isValid(targetId)) throw new ApiError(404, "User to block not found");
+  if (!isObjectId(targetId)) throw new ApiError(404, "User to block not found");
   const target = await findUserById(targetId);
   if (!target) throw new ApiError(404, "User to block not found");
 
@@ -86,7 +86,7 @@ export const blockUserService = async (userId: string, targetId: string): Promis
 };
 
 export const unblockUserService = async (userId: string, targetId: string): Promise<string[]> => {
-  if (!Types.ObjectId.isValid(targetId)) throw new ApiError(404, "User not found");
+  if (!isObjectId(targetId)) throw new ApiError(404, "User not found");
   await unblockUser(userId, targetId);
   return announceBlockChange(userId, targetId);
 };
@@ -138,7 +138,7 @@ export const setBanService = async (
   banned: boolean,
   reason: string,
 ): Promise<void> => {
-  if (!Types.ObjectId.isValid(targetId)) throw new ApiError(404, "User not found");
+  if (!isObjectId(targetId)) throw new ApiError(404, "User not found");
   if (admin._id.toString() === targetId) throw new ApiError(400, "You can't ban yourself");
   const target = await findUserById(targetId);
   if (!target || target.deletedAt) throw new ApiError(404, "User not found");

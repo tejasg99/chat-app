@@ -5,6 +5,7 @@ import {
   userSocketDisconnected,
 } from "../../services/presence.service.ts";
 import { markDeliveredOnConnectService } from "../../services/message.service.ts";
+import { recheckAccess } from "../access.ts";
 import { logger } from "../../utils/logger.ts";
 import type {
   ServerToClientEvents,
@@ -20,6 +21,13 @@ export const registerPresenceHandlers = (_io: IoType, socket: SocketType): void 
   const { userId } = socket.data;
 
   const connected = (async () => {
+    try {
+      if (!(await recheckAccess(socket))) return void socket.disconnect(true);
+    } catch (error) {
+      // Can't tell what they may see: drop the socket, and the client connects again
+      logger.error({ error }, `Checking chat access failed for ${userId}`);
+      return void socket.disconnect(true);
+    }
     try {
       const firstSocket = await userSocketConnected(userId, socket.id);
       socket.emit("presence:snapshot", { online: await onlineContacts(userId) });

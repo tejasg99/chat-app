@@ -33,8 +33,11 @@ import {
   sensitiveRateLimiter,
 } from "../middlewares/rateLimiter.middleware.ts";
 import { requireFeature } from "../middlewares/feature.middleware.ts";
+import { checkIdParams } from "../utils/objectId.ts";
 
 const router = Router();
+
+checkIdParams(router, { sessionId: "Session not found" });
 
 router.post("/signup", signupRateLimiter, signup);
 router.post("/login", loginRateLimiter, login);

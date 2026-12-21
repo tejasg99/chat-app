@@ -14,6 +14,7 @@ import {
   markDeleted,
   setReactions,
 } from "@/lib/chatCache";
+import { refetchLatest } from "@/lib/liveQuery";
 import { confirmMessage, isViewingChat, markChatRead, retryFailed } from "@/lib/messaging";
 import { showMessageNotification, setUnreadTitle } from "@/lib/notifications";
 import { useAuthStore } from "@/stores/authStore";
@@ -49,7 +50,6 @@ export function useRealtime(): void {
     const me = () => useAuthStore.getState().user?._id ?? "";
     const presence = usePresenceStore.getState;
     const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
-    let connectedBefore = false;
 
     // Registers a listener and remembers how to remove it. (removeAllListeners
     // would also drop the auth listeners lib/socket.ts keeps on the socket.)
@@ -72,16 +72,14 @@ export function useRealtime(): void {
 
     // ── Connection lifecycle ────────────────────────────────────────────────
     const onConnect = () => {
-      if (connectedBefore) {
-        // Back from a disconnect: catch up on whatever happened meanwhile.
-        // The open conversation refetches now; others refetch when opened.
-        void queryClient.invalidateQueries({ queryKey: chatKeys.list });
-        void queryClient.invalidateQueries({ queryKey: chatKeys.allMessages });
-        retryFailed();
-        const active = useChatStore.getState().activeChatId;
-        if (active && isViewingChat(active)) markChatRead(active);
-      }
-      connectedBefore = true;
+      // Catch up on whatever happened while there was no connection. That includes
+      // the first connect: the chat list usually loads before it.
+      // The open conversation refetches now; others refetch when opened.
+      refetchLatest(queryClient, chatKeys.list);
+      refetchLatest(queryClient, chatKeys.allMessages);
+      retryFailed();
+      const active = useChatStore.getState().activeChatId;
+      if (active && isViewingChat(active)) markChatRead(active);
     };
 
     // ── Messages ────────────────────────────────────────────────────────────
@@ -96,7 +94,7 @@ export function useRealtime(): void {
 
       stopTyping(message.chat, message.sender._id);
       const { knownChat } = cache.addMessage(message, { currentUserId: me(), viewing });
-      if (!knownChat) void queryClient.invalidateQueries({ queryKey: chatKeys.list });
+      if (!knownChat) refetchLatest(queryClient, chatKeys.list);
 
       if (viewing) {
         markChatRead(message.chat);

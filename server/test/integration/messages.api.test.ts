@@ -87,14 +87,14 @@ describe("chat responses", () => {
 });
 
 describe("messages", () => {
-  it("rejects a malformed reply target with 400, not 500", async () => {
+  it("rejects a malformed reply target with 422, not 500", async () => {
     const [a, b] = await Promise.all([createTestUser(), createTestUser()]);
     const chat = await createDirectChat(a, b);
     const res = await request(app)
       .post(`/api/chats/${chat._id}/messages`)
       .set(auth(a))
       .send({ content: "hi", replyTo: "not-an-id" });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
   });
 
   it("DELETE keeps a tombstone in history with the content cleared (B12)", async () => {

@@ -33,11 +33,37 @@ if (process.env.VERCEL_ENV === "production" || process.env.VERCEL_ENV === "previ
   // proxy.ts sends it with every API call, and the API refuses calls without it
   if ((process.env.WEB_PROXY_SECRET ?? "").length < 32)
     problems.push("WEB_PROXY_SECRET must be the same 32+ character secret the API has");
+  // Photos load only from our own cloud (images below, and img-src in lib/csp.ts)
+  if (!process.env.CLOUDINARY_CLOUD_NAME)
+    problems.push('CLOUDINARY_CLOUD_NAME must be the API\'s cloud name, or "none" if uploads are off');
   if (problems.length) throw new Error(`Deployment config:\n  - ${problems.join("\n  - ")}`);
 }
 
-// Sent with every page. HSTS comes from the host (Vercel adds it on its domains).
+/*
+ * Which remote photos /_next/image may fetch and resize: message photos from our own
+ * Cloudinary cloud. Any wider and strangers can run their images through it at our
+ * cost (S36). Avatars use a plain <img>, so Google's photos needn't be here.
+ * `next dev` without the setting takes any cloud, so local setups keep working.
+ */
+const cloudName =
+  process.env.CLOUDINARY_CLOUD_NAME || (process.env.NODE_ENV === "development" ? "*" : "none");
+const imageSources =
+  cloudName === "none"
+    ? []
+    : [
+        {
+          protocol: "https" as const,
+          hostname: "res.cloudinary.com",
+          port: "",
+          pathname: `/${cloudName}/image/upload/v*/chat-app/messages/**`,
+          search: "",
+        },
+      ];
+
+// Sent with every page, next to the Content Security Policy from proxy.ts. Browsers
+// ignore HSTS over plain http, so it does nothing in development.
 const securityHeaders = [
+  { key: "Strict-Transport-Security", value: "max-age=63072000" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
@@ -49,16 +75,7 @@ const nextConfig: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR || ".next",
   allowedDevOrigins: [...lanAddresses, ...extraDevOrigins],
   images: {
-    remotePatterns: [
-      {
-        protocol: "https",
-        hostname: "res.cloudinary.com", // Cloudinary for avatars & image messages
-      },
-      {
-        protocol: "https",
-        hostname: "lh3.googleusercontent.com", // Google OAuth profile pictures
-      },
-    ],
+    remotePatterns: imageSources,
   },
 
   // Serve the API same-origin: the browser calls /api/* here and Next proxies it

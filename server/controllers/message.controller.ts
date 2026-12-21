@@ -11,6 +11,7 @@ import {
   sendMessageSchema,
   messagePaginationSchema,
   clientIdSchema,
+  imageMessageSchema,
   editMessageSchema,
 } from "../validations/chat.validation.ts";
 import { asyncHandler } from "../utils/asyncHandler.ts";
@@ -72,19 +73,21 @@ export const sendMessage = asyncHandler(async (req: Request, res: Response) => {
 export const sendImageMessage = asyncHandler(async (req: Request, res: Response) => {
   if (!req.file) throw new ApiError(400, "No image file provided");
 
+  // Checked before anything is stored
+  const parsed = imageMessageSchema.safeParse(req.body ?? {});
+  if (!parsed.success) throw parsed.error;
+
   // Upload to Cloudinary first
   const uploadResult = await uploadImageService(req.file.buffer, "chat-app/messages");
 
   // Then create the message with the CDN URL as content
-  const replyTo =
-    typeof req.body?.replyTo === "string" && req.body.replyTo ? req.body.replyTo : undefined;
   const clientId = clientIdSchema.safeParse(req.body?.clientId).data;
   const dto = await sendMessageService({
     chatId: req.params.chatId as string,
     senderId: req.user!._id.toString(),
     content: uploadResult.url,
     type: "image",
-    replyTo,
+    replyTo: parsed.data.replyTo,
     clientId,
     ...(uploadResult.width &&
       uploadResult.height && { image: { width: uploadResult.width, height: uploadResult.height } }),

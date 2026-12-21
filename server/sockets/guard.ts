@@ -4,7 +4,9 @@ import {
   type SocketEvent,
   type SocketPayload,
 } from "../validations/socket.validation.ts";
-import { allowSocketEvent, type LimitedEvent } from "../services/socketRateLimit.service.ts";
+import { spendFor, type LimitedAction } from "../services/rateLimit.service.ts";
+import { RATE_LIMITED } from "../middlewares/userLimit.middleware.ts";
+import { ApiError } from "../utils/ApiError.ts";
 import { logger } from "../utils/logger.ts";
 import type {
   ClientToServerEvents,
@@ -14,8 +16,6 @@ import type {
 } from "../types/index.ts";
 
 type SocketType = Socket<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
-
-export const RATE_LIMITED = "You're doing that too fast. Wait a moment and try again.";
 
 export type GuardResult<E extends SocketEvent> =
   | { ok: true; data: SocketPayload<E> }
@@ -27,12 +27,12 @@ export type GuardResult<E extends SocketEvent> =
  * reaches handler logic. Rejections are logged at debug level so a flood
  * doesn't flood the logs too.
  */
-export const guardEvent = async <E extends SocketEvent & LimitedEvent>(
+export const guardEvent = async <E extends SocketEvent & LimitedAction>(
   socket: SocketType,
   event: E,
   payload: unknown,
 ): Promise<GuardResult<E>> => {
-  if (!(await allowSocketEvent(event, socket.data.userId))) {
+  if ((await spendFor(event, socket.data.userId)) > 0) {
     logger.debug({ event, userId: socket.data.userId }, "socket event rate limited");
     return { ok: false, error: RATE_LIMITED };
   }
@@ -46,3 +46,19 @@ export const guardEvent = async <E extends SocketEvent & LimitedEvent>(
 /** The ack callback if the client sent one (it's the last argument). */
 export const ackOf = <T>(ack: unknown): ((res: T) => void) | undefined =>
   typeof ack === "function" ? (ack as (res: T) => void) : undefined;
+
+export const UNEXPECTED_ERROR = "Something went wrong";
+
+/**
+ * What to tell the client about a failed event. Only ApiError messages are
+ * written for people; anything else (a database error, say) is logged here and
+ * reaches them as a plain "Something went wrong" (S30).
+ */
+export const clientError = (event: string, error: unknown): string => {
+  if (error instanceof ApiError) {
+    logger.debug({ event, error }, "socket event refused");
+    return error.message;
+  }
+  logger.error({ event, err: error }, "socket event failed");
+  return UNEXPECTED_ERROR;
+};

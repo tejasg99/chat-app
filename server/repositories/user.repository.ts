@@ -1,12 +1,13 @@
 import { Types } from "mongoose";
 import { User } from "../models/user.model.ts";
+import { isObjectId } from "../utils/objectId.ts";
 import type { AvatarImage, IUser, UpdateProfileInput } from "../types/index.ts";
 
 /** The fields block and membership checks need */
 export type UserGate = Pick<IUser, "_id" | "name" | "isBlocked" | "blockedUsers" | "deletedAt">;
 
 export const findUserGates = async (ids: string[]): Promise<UserGate[]> =>
-  User.find({ _id: { $in: ids.filter((i) => Types.ObjectId.isValid(i)) } })
+  User.find({ _id: { $in: ids.filter(isObjectId) } })
     .select("name isBlocked blockedUsers deletedAt")
     .lean<UserGate[]>()
     .exec();

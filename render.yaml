@@ -13,8 +13,8 @@ services:
     plan: starter
     region: oregon
     healthCheckPath: /health
-    # One instance. Scaling out needs a shared rate-limit store and websocket-only
-    # clients, because Render has no sticky sessions (docs/deployment.md, "Scaling").
+    # Can be raised: limits live in Redis and clients are websocket-only, so no sticky
+    # sessions are needed (docs/deployment.md, "Scaling").
     numInstances: 1
     autoDeploy: true
     envVars:
@@ -41,6 +41,9 @@ services:
       # Vercel's rewrite plus Render's proxy: two hops in front of the app
       - key: TRUST_PROXY
         value: "2"
+      # Sockets connect here directly, so only Render's proxy is in front
+      - key: SOCKET_TRUST_PROXY
+        value: "1"
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET

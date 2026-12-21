@@ -7,7 +7,7 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { apiErrorMessage } from "@/lib/errors";
 import { Loader2 } from "lucide-react";
-import { z } from "zod";
+import { z } from "@/lib/zod";
 
 import { PASSWORD_MIN_LENGTH, signupSchema } from "@/validations";
 import api from "@/lib/axios";

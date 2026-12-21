@@ -216,6 +216,8 @@ export interface IChatMemberState extends Document {
 export interface CreateDirectChatInput {
   currentUserId: string;
   targetUserId: string;
+  /** Runs only when a new chat is about to be created; throwing stops it (rate limits) */
+  beforeCreate?: () => Promise<void>;
 }
 
 export interface CreateGroupChatInput {

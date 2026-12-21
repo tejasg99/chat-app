@@ -192,7 +192,7 @@ describe("who may upload is checked before the file is read (S19)", () => {
     expect((await sendPhoto(stranger, chat._id)).status).toBe(403);
     expect((await sendPhoto(stranger, chat._id, notAnImage)).status).toBe(403);
     expect((await sendPhoto(stranger, chat._id, tooBig)).status).toBe(403);
-    expect((await sendPhoto(stranger, "not-an-id")).status).toBe(403);
+    expect((await sendPhoto(stranger, "not-an-id")).status).toBe(404);
     expect(uploadImageService).not.toHaveBeenCalled();
   });
 

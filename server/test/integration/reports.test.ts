@@ -40,12 +40,12 @@ describe("submitting a report", () => {
     await report(a, { targetType: "user", targetId: a._id, reason: "spam" }).expect(400);
   });
 
-  it("returns 404 for a target that doesn't exist or isn't an id", async () => {
+  it("returns 404 for a target that doesn't exist, 422 for one that isn't an id", async () => {
     const a = await createTestUser();
     const missing = "0123456789abcdef01234567";
     await report(a, { targetType: "user", targetId: missing, reason: "spam" }).expect(404);
     await report(a, { targetType: "message", targetId: missing, reason: "spam" }).expect(404);
-    await report(a, { targetType: "message", targetId: "not-an-id", reason: "spam" }).expect(404);
+    await report(a, { targetType: "message", targetId: "not-an-id", reason: "spam" }).expect(422);
   });
 
   it("refuses a second report of the same thing by the same person", async () => {

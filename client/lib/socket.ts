@@ -8,9 +8,15 @@ type AppSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
 let socket: AppSocket | null = null;
 let unsubscribeToken: (() => void) | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
 // Handshake errors a fresh access token can fix
 const RECOVERABLE_AUTH_ERRORS = ["Token expired", "Invalid token", "Authentication token missing"];
+
+// The account has too many tabs and devices connected, or reconnected too often.
+// socket.io doesn't retry a handshake the server answered, so this tab tries again itself.
+const TOO_MANY_SOCKETS = "Too many connections";
+export const TOO_MANY_SOCKETS_RETRY_MS = 30_000;
 
 /**
  * Returns the singleton socket instance, creating it if it doesn't exist yet.
@@ -26,7 +32,8 @@ export function getSocket(): AppSocket {
 
   const s: AppSocket = io(SOCKET_URL, {
     autoConnect: false,
-    transports: ["websocket", "polling"],
+    // The server takes nothing else: long-polling would need sticky sessions
+    transports: ["websocket"],
     auth: (cb) => cb({ token: useAuthStore.getState().accessToken ?? "" }),
   });
   socket = s;
@@ -38,6 +45,13 @@ export function getSocket(): AppSocket {
   });
 
   s.on("connect_error", (err) => {
+    if (err.message === TOO_MANY_SOCKETS) {
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        if (socket === s) s.connect();
+      }, TOO_MANY_SOCKETS_RETRY_MS);
+      return;
+    }
     if (retriedAuth || !RECOVERABLE_AUTH_ERRORS.includes(err.message)) {
       // "Session ended": confirm with a refresh, which signs out if it's really over
       if (err.message === "Session ended") refreshSession().catch(() => {});
@@ -95,6 +109,7 @@ export function connectSocket(): void {
 export function disconnectSocket(): void {
   unsubscribeToken?.();
   unsubscribeToken = null;
+  clearTimeout(retryTimer);
   if (socket) {
     const s = socket;
     socket = null;

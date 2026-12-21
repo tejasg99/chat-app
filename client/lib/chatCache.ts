@@ -1,4 +1,5 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+import { updateLive } from "@/lib/liveQuery";
 import type {
   IChat,
   IMessage,
@@ -93,11 +94,18 @@ function advanceState(
  * and the unread count goes up unless it's yours, a system notice, or you're
  * looking at it.
  * Returns undefined for a chat we don't have, so the caller can refetch.
+ *
+ * `reapplying`: the list was just fetched and may include this message already.
+ * If its preview is as new as the message, so is its unread count.
  */
 export function applyNewMessage(
   list: IChat[] | undefined,
   message: INewMessage,
-  { currentUserId, viewing }: { currentUserId: string; viewing: boolean },
+  {
+    currentUserId,
+    viewing,
+    reapplying = false,
+  }: { currentUserId: string; viewing: boolean; reapplying?: boolean },
 ): IChat[] | undefined {
   const chat = list?.find((c) => c._id === message.chat);
   if (!list || !chat) return undefined;
@@ -113,11 +121,12 @@ export function applyNewMessage(
   }
 
   const isNewer = time(message.createdAt) >= time(chat.lastMessage?.createdAt);
+  const alreadyCounted = reapplying && !isNewer;
   const updated: IChat = {
     ...chat,
     lastMessage: isNewer ? message : chat.lastMessage,
     readStates,
-    unreadCount: (chat.unreadCount ?? 0) + (counts && !viewing ? 1 : 0),
+    unreadCount: (chat.unreadCount ?? 0) + (counts && !viewing && !alreadyCounted ? 1 : 0),
   };
   return [...list.filter((c) => c._id !== chat._id), updated].sort(byActivity);
 }
@@ -251,12 +260,16 @@ export function markDeleted(
 // ─── Bound to a QueryClient ───────────────────────────────────────────────────
 
 export function chatCache(queryClient: QueryClient) {
-  const setList = (fn: (list: IChat[] | undefined) => IChat[] | undefined) =>
-    queryClient.setQueryData<IChat[]>(chatKeys.list, fn);
+  // Not setQueryData: a request in flight would overwrite the change (lib/liveQuery.ts).
+  // `reapply` is for updates that would count twice if the response has them already.
+  const setList = (
+    fn: (list: IChat[] | undefined) => IChat[] | undefined,
+    reapply: (list: IChat[] | undefined) => IChat[] | undefined = fn,
+  ) => updateLive<IChat[]>(queryClient, chatKeys.list, fn, reapply);
   const setMessages = (
     chatId: string,
     fn: (data: MessagePages | undefined) => MessagePages | undefined,
-  ) => queryClient.setQueryData<MessagePages>(chatKeys.messages(chatId), fn);
+  ) => updateLive<MessagePages>(queryClient, chatKeys.messages(chatId), fn);
 
   return {
     getChats: () => queryClient.getQueryData<IChat[]>(chatKeys.list),
@@ -281,14 +294,17 @@ export function chatCache(queryClient: QueryClient) {
     ): { knownChat: boolean } => {
       setMessages(message.chat, (data) => addMessage(data, message));
       let knownChat = true;
-      setList((list) => {
-        const next = applyNewMessage(list, message, opts);
-        if (next === undefined) {
-          knownChat = false;
-          return list;
-        }
-        return next;
-      });
+      setList(
+        (list) => {
+          const next = applyNewMessage(list, message, opts);
+          if (next === undefined) {
+            knownChat = false;
+            return list;
+          }
+          return next;
+        },
+        (list) => applyNewMessage(list, message, { ...opts, reapplying: true }) ?? list,
+      );
       return { knownChat };
     },
   };

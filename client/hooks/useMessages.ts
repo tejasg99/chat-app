@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import api from "@/lib/axios";
 import { chatKeys, flattenPages, type MessagePages } from "@/lib/chatCache";
@@ -19,9 +19,10 @@ interface UseMessagesReturn {
 /**
  * A conversation's history, newest page first, with older pages loaded on
  * scroll. New messages, deletions and reactions are written into this cache
- * by socket events; it refetches after a reconnect or when reopened stale.
+ * by socket events; it refetches when the socket connects or when reopened stale.
  */
 export function useMessages(chatId: string): UseMessagesReturn {
+  const queryClient = useQueryClient();
   const query = useInfiniteQuery({
     queryKey: chatKeys.messages(chatId),
     queryFn: async ({ pageParam }) => {
@@ -41,7 +42,7 @@ export function useMessages(chatId: string): UseMessagesReturn {
   }, [query.error]);
 
   const messages = useMemo(() => flattenPages(query.data as MessagePages | undefined), [query.data]);
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = query;
+  const { hasNextPage, isFetchingNextPage, fetchNextPage, refetch } = query;
 
   return {
     messages,
@@ -49,7 +50,12 @@ export function useMessages(chatId: string): UseMessagesReturn {
     isFetchingOlder: isFetchingNextPage,
     hasMore: hasNextPage,
     loadOlder: async () => {
-      if (hasNextPage && !isFetchingNextPage) await fetchNextPage();
+      if (!hasNextPage || isFetchingNextPage) return;
+      // Loading a page would cancel a refetch, and what it was catching up on.
+      // Asks the cache: a refetch that just started hasn't rendered yet
+      const state = queryClient.getQueryState(chatKeys.messages(chatId));
+      if (state?.fetchStatus === "fetching") await refetch({ cancelRefetch: false });
+      await fetchNextPage({ cancelRefetch: false });
     },
   };
 }

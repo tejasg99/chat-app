@@ -65,7 +65,7 @@ import { useRealtime } from "./useRealtime";
 import { useTyping } from "./useTyping";
 import { useReactions } from "./useReactions";
 import { useMessages } from "./useMessages";
-import { useChat } from "./useChats";
+import { useChat, useChats } from "./useChats";
 import { useLastSeen, useOnlinePresence } from "./useOnlinePresence";
 import { setUnreadTitle } from "@/lib/notifications";
 
@@ -244,14 +244,69 @@ describe("useRealtime", () => {
     expect(list()[0].unreadCount).toBe(0);
   });
 
-  it("catches up after a reconnect but not on the first connect", () => {
+  it("catches up on every connect, the first one included", () => {
+    fake.socket.connected = false;
     const spy = vi.spyOn(queryClient, "invalidateQueries");
     mount();
     expect(spy).not.toHaveBeenCalled();
 
-    act(() => fake.socket.serverSends("connect"));
-    expect(spy).toHaveBeenCalledWith({ queryKey: chatKeys.list });
-    expect(spy).toHaveBeenCalledWith({ queryKey: chatKeys.allMessages });
+    for (let connects = 1; connects <= 2; connects++) {
+      act(() => fake.socket.serverSends("connect"));
+      expect(spy).toHaveBeenCalledTimes(connects * 2);
+      expect(spy).toHaveBeenCalledWith({ queryKey: chatKeys.list });
+      expect(spy).toHaveBeenCalledWith({ queryKey: chatKeys.allMessages });
+    }
+  });
+
+  describe("a chat created before the socket first connects", () => {
+    /** GET /chats answers with what `chats` holds when the request arrives, once `gate` opens */
+    const serveChats = (gate: Promise<void> = Promise.resolve()) => {
+      const state = { chats: [makeChat()], requests: 0 };
+      server.use(
+        http.get("http://api.test/api/chats", async () => {
+          state.requests++;
+          const data = [...state.chats];
+          await gate;
+          return HttpResponse.json({ success: true, data });
+        }),
+      );
+      return state;
+    };
+    const mountWithList = () =>
+      renderHook(
+        () => {
+          useRealtime();
+          return useChats();
+        },
+        { wrapper },
+      );
+    const ids = () => list().map((c) => c._id).sort();
+
+    it("appears when the list had already loaded", async () => {
+      fake.socket.connected = false;
+      const api = serveChats();
+      mountWithList();
+      await waitFor(() => expect(ids()).toEqual(["c-1"]));
+
+      api.chats.push(makeChat({ _id: "c-2" }));
+      act(() => fake.socket.serverSends("connect"));
+      await waitFor(() => expect(ids()).toEqual(["c-1", "c-2"]));
+      expect(api.requests).toBe(2);
+    });
+
+    it("appears when the list was still loading", async () => {
+      fake.socket.connected = false;
+      let open = () => {};
+      const api = serveChats(new Promise((resolve) => (open = resolve)));
+      mountWithList();
+      await waitFor(() => expect(api.requests).toBe(1));
+
+      api.chats.push(makeChat({ _id: "c-2" }));
+      act(() => fake.socket.serverSends("connect"));
+      open();
+      await waitFor(() => expect(ids()).toEqual(["c-1", "c-2"]));
+      expect(api.requests).toBe(2);
+    });
   });
 
   it("shows server errors as toasts", () => {
@@ -361,6 +416,43 @@ describe("useMessages and useChat", () => {
     await act(() => result.current.loadOlder());
     await waitFor(() => expect(result.current.messages.map((m) => m.content)).toEqual(["older", "newer"]));
     expect(result.current.hasMore).toBe(false);
+  });
+
+  it("lets a refetch finish before it loads an older page", async () => {
+    const [older, newer, missed] = [makeMessage(), makeMessage(), makeMessage()];
+    let newest = [newer];
+    let gate = Promise.resolve();
+    server.use(
+      http.get("http://api.test/api/chats/c-1/messages", async ({ request }) => {
+        if (new URL(request.url).searchParams.get("cursor")) {
+          return HttpResponse.json({
+            success: true,
+            data: { messages: [older], nextCursor: null, hasMore: false, total: 3 },
+          });
+        }
+        await gate;
+        return HttpResponse.json({
+          success: true,
+          data: { messages: newest, nextCursor: newer._id, hasMore: true, total: 3 },
+        });
+      }),
+    );
+    const { result } = renderHook(() => useMessages("c-1"), { wrapper });
+    await waitFor(() => expect(result.current.hasMore).toBe(true));
+
+    // Catching up after a connect when the user scrolls to the top
+    let open = () => {};
+    gate = new Promise((resolve) => (open = resolve));
+    newest = [missed, newer];
+    act(() => void queryClient.invalidateQueries({ queryKey: chatKeys.messages("c-1") }));
+    await act(async () => {
+      const loading = result.current.loadOlder();
+      open();
+      await loading;
+    });
+    await waitFor(() =>
+      expect(result.current.messages.map((m) => m._id)).toEqual([older._id, newer._id, missed._id]),
+    );
   });
 
   it("finds one chat in the list", async () => {
