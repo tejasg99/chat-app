@@ -2,7 +2,8 @@ import api from "@/lib/axios";
 import { UPLOAD_TIMEOUT_MS } from "@/lib/config";
 import { getSocket } from "@/lib/socket";
 import { queryClient } from "@/lib/queryClient";
-import { chatCache, clearUnread } from "@/lib/chatCache";
+import { chatCache, chatKeys, clearUnread } from "@/lib/chatCache";
+import { refetchLatest } from "@/lib/liveQuery";
 import { useAuthStore } from "@/stores/authStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useOutboxStore } from "@/stores/outboxStore";
@@ -53,7 +54,7 @@ export function confirmMessage(message: IMessage): void {
     currentUserId: userId,
     viewing: true, // your own message never counts as unread
   });
-  if (!knownChat) void queryClient.invalidateQueries({ queryKey: ["chats"] });
+  if (!knownChat) refetchLatest(queryClient, chatKeys.list);
   const { clientId } = message;
   if (clientId && useOutboxStore.getState().find(clientId)) {
     // Mark it done now (so a late timeout can't flag it failed), and remove it

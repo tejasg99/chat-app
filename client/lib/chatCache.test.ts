@@ -1,14 +1,18 @@
-import { describe, it, expect } from "vitest";
+import { beforeEach, describe, it, expect } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
 import {
   addMessage,
   applyDeletedPreview,
   applyNewMessage,
   applyReceipt,
+  chatCache,
+  chatKeys,
   flattenPages,
   markDeleted,
   upsertChat,
   type MessagePages,
 } from "./chatCache";
+import type { IChat, IMessage, PaginatedMessages } from "@/types";
 import { grace, makeChat, makeMessage, me } from "@/test/fixtures/messages";
 
 const T = (minute: number) => `2026-01-01T10:${String(minute).padStart(2, "0")}:00.000Z`;
@@ -142,5 +146,137 @@ describe("message pages", () => {
       isDeleted: true,
       content: "",
     });
+  });
+});
+
+describe("updates while a request is in flight", () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const cache = chatCache(queryClient);
+  const page = (messages: IMessage[], nextCursor: string | null = null): PaginatedMessages => ({
+    messages,
+    nextCursor,
+    hasMore: nextCursor !== null,
+    total: messages.length,
+  });
+
+  /** A request the test answers when it wants to */
+  const deferred = <T>() => {
+    let resolve!: (value: T) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+
+  /** Loads the conversation: its newest page, or `pages` of them */
+  const loadMessages = (queryFn: () => Promise<PaginatedMessages>, pageCount = 1) =>
+    queryClient.fetchInfiniteQuery({
+      queryKey: chatKeys.messages("c-1"),
+      queryFn,
+      initialPageParam: undefined as string | undefined,
+      getNextPageParam: (last: PaginatedMessages) => last.nextCursor ?? undefined,
+      pages: pageCount,
+    });
+  const loadList = (queryFn: () => Promise<IChat[]>) =>
+    queryClient.fetchQuery({ queryKey: chatKeys.list, queryFn });
+
+  const shown = () =>
+    flattenPages(queryClient.getQueryData<MessagePages>(chatKeys.messages("c-1")));
+  const chats = () => queryClient.getQueryData<IChat[]>(chatKeys.list) ?? [];
+
+  beforeEach(() => queryClient.clear());
+
+  it("keeps a message that arrives during the conversation's first load", async () => {
+    const response = deferred<PaginatedMessages>();
+    const loading = loadMessages(() => response.promise);
+    const message = makeMessage({ createdAt: T(1) });
+    cache.addMessage(message, opts);
+
+    response.resolve(page([]));
+    await loading;
+    expect(shown().map((m) => m._id)).toEqual([message._id]);
+  });
+
+  it("shows it once when the response has it too", async () => {
+    const response = deferred<PaginatedMessages>();
+    const loading = loadMessages(() => response.promise);
+    const message = makeMessage({ createdAt: T(1) });
+    cache.addMessage(message, opts);
+
+    response.resolve(page([message]));
+    await loading;
+    expect(shown()).toHaveLength(1);
+  });
+
+  it("keeps messages and deletions that arrive while an older page loads", async () => {
+    const [first, second, incoming] = [1, 2, 3].map((n) => makeMessage({ createdAt: T(n) }));
+    await loadMessages(async () => page([second], second._id));
+
+    const response = deferred<PaginatedMessages>();
+    const query = queryClient.getQueryCache().find({ queryKey: chatKeys.messages("c-1") })!;
+    query.setOptions({ ...query.options, queryFn: () => response.promise });
+    // What fetchNextPage does under the hood
+    const loading = query.fetch(undefined, {
+      cancelRefetch: true,
+      meta: { fetchMore: { direction: "forward" } },
+    });
+    cache.addMessage(incoming, opts);
+    cache.setMessages("c-1", (data) => markDeleted(data, first._id));
+
+    response.resolve(page([first]));
+    await loading;
+    expect(shown().map((m) => m._id)).toEqual([first._id, second._id, incoming._id]);
+    expect(shown()[0].isDeleted).toBe(true);
+  });
+
+  it("doesn't bring back what was written before a newer request", async () => {
+    const message = makeMessage({ createdAt: T(1), content: "old" });
+    await loadMessages(async () => page([message]));
+
+    const abandoned = deferred<PaginatedMessages>();
+    const first = loadMessages(() => abandoned.promise);
+    cache.setMessages("c-1", (data) => markDeleted(data, message._id));
+    first.catch(() => {});
+    await queryClient.cancelQueries({ queryKey: chatKeys.messages("c-1") });
+
+    await loadMessages(async () => page([message]));
+    expect(shown()[0].isDeleted).toBe(false);
+  });
+
+  it("applies updates once: a later load isn't touched by them", async () => {
+    const response = deferred<PaginatedMessages>();
+    const loading = loadMessages(() => response.promise);
+    cache.addMessage(makeMessage({ createdAt: T(1) }), opts);
+    response.resolve(page([]));
+    await loading;
+
+    await loadMessages(async () => page([]));
+    expect(shown()).toEqual([]);
+  });
+
+  it("keeps a chat that arrives while the list loads", async () => {
+    const response = deferred<IChat[]>();
+    const loading = loadList(() => response.promise);
+    cache.upsertChat(makeChat({ _id: "c-new" }));
+
+    response.resolve([makeChat()]);
+    await loading;
+    expect(chats().map((c) => c._id).sort()).toEqual(["c-1", "c-new"]);
+  });
+
+  it("counts a message unread once, whether or not the list response has it", async () => {
+    const [m1, m2, m3] = [1, 2, 3].map((n) => makeMessage({ createdAt: T(n) }));
+    queryClient.setQueryData(chatKeys.list, [makeChat()]);
+    const response = deferred<IChat[]>();
+    const loading = loadList(() => response.promise);
+    for (const m of [m1, m2, m3]) cache.addMessage(m, opts);
+    expect(chats()[0].unreadCount).toBe(3);
+
+    // The server answered after saving m1 and m2, before m3
+    response.resolve([makeChat({ lastMessage: m2, unreadCount: 2 })]);
+    await loading;
+    expect(chats()[0]).toMatchObject({ unreadCount: 3, lastMessage: { _id: m3._id } });
   });
 });
