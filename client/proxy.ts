@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { buildCsp } from "@/lib/csp";
 
 // Auth route prefixes
 const AUTH_ROUTES = ["/login", "/signup"];
@@ -30,6 +31,37 @@ function forwardToApi(request: NextRequest) {
   if (secret) headers.set(API_SECRET_HEADER, secret);
   // next.config.ts rewrites the request to the API with these headers
   return NextResponse.next({ request: { headers } });
+}
+
+/**
+ * Lets a page through with its Content Security Policy (lib/csp.ts). Next reads the
+ * nonce from the request header to put it on its own scripts, and app/layout.tsx
+ * reads x-nonce; the response header is what the browser enforces. With
+ * CSP_REPORT_ONLY=true browsers only log violations, to try a policy on a deploy.
+ */
+function pageWithCsp(request: NextRequest) {
+  const nonce = btoa(crypto.randomUUID());
+  // The Host header, not nextUrl: in development nextUrl says localhost even on a phone
+  const host = request.headers.get("host") ?? request.nextUrl.host;
+  const csp = buildCsp({
+    nonce,
+    hostname: host.replace(/:\d+$/, ""),
+    socketUrl: process.env.NEXT_PUBLIC_SOCKET_URL || "http://localhost:5000",
+    apiUrl: process.env.NEXT_PUBLIC_API_URL,
+    cloudName: process.env.CLOUDINARY_CLOUD_NAME,
+    development: process.env.NODE_ENV === "development",
+  });
+
+  const headers = new Headers(request.headers);
+  headers.set("x-nonce", nonce);
+  headers.set("content-security-policy", csp);
+  const response = NextResponse.next({ request: { headers } });
+  const reportOnly = process.env.CSP_REPORT_ONLY === "true";
+  response.headers.set(
+    reportOnly ? "content-security-policy-report-only" : "content-security-policy",
+    csp,
+  );
+  return response;
 }
 
 export function proxy(request: NextRequest) {
@@ -65,7 +97,7 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  return NextResponse.next();
+  return pageWithCsp(request);
 }
 
 export const config = {
@@ -77,9 +109,8 @@ export const config = {
      * - _next/image (image optimization)
      * - favicon.ico
      * - public folder
-     * - auth/success (Google OAuth callback landing)
      */
     "/api/:path*",
-    "/((?!api|_next/static|_next/image|favicon.ico|public|auth/success).*)",
+    "/((?!api|_next/static|_next/image|favicon.ico|public).*)",
   ],
 };

@@ -1,5 +1,5 @@
-import { Types } from "mongoose";
 import { ApiError } from "../utils/ApiError.ts";
+import { isObjectId } from "../utils/objectId.ts";
 import {
   createReport,
   findReportById,
@@ -120,7 +120,7 @@ export const createReportService = async (input: {
   }
 
   // Verify the reported target actually exists
-  if (!Types.ObjectId.isValid(targetId)) {
+  if (!isObjectId(targetId)) {
     throw new ApiError(
       404,
       targetType === "user" ? "Reported user not found" : "Reported message not found",
@@ -180,7 +180,7 @@ export const updateReportStatusService = async (
   admin: IUser,
   note = "",
 ): Promise<IReport> => {
-  if (!Types.ObjectId.isValid(reportId)) throw new ApiError(404, "Report not found");
+  if (!isObjectId(reportId)) throw new ApiError(404, "Report not found");
   const report = await findReportById(reportId);
   if (!report) throw new ApiError(404, "Report not found");
 
@@ -207,7 +207,7 @@ export const revealReporterEmailService = async (
   admin: IUser,
   reason: string,
 ): Promise<{ email: string }> => {
-  if (!Types.ObjectId.isValid(reportId)) throw new ApiError(404, "Report not found");
+  if (!isObjectId(reportId)) throw new ApiError(404, "Report not found");
   const report = await findReportById(reportId);
   if (!report) throw new ApiError(404, "Report not found");
   const reporterId = String(

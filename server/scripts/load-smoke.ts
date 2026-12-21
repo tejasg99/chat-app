@@ -17,6 +17,9 @@
  * message; we time the ack (sender → saved) and the arrival of
  * message:new at the other person (sender → recipient).
  *
+ * Every socket comes from one address, so start the API with
+ * SOCKET_HANDSHAKES_PER_MINUTE=0 or its handshake limit refuses most of them.
+ *
  * Never point this at production.
  */
 import mongoose from "mongoose";

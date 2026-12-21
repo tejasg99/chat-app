@@ -21,32 +21,53 @@ import { canChangeGroupPhoto, canPostInChat } from "../middlewares/chatAccess.mi
 import { protect } from "../middlewares/auth.middleware.ts";
 import { requireVerifiedEmail } from "../middlewares/verifiedEmail.middleware.ts";
 import { uploadChatImage } from "../middlewares/upload.middleware.ts";
+import { checkUploadQuota, countUpload, limitUser } from "../middlewares/userLimit.middleware.ts";
+import { checkIdParams } from "../utils/objectId.ts";
 
 const router = Router();
 
 // All chat routes are protected
 router.use(protect);
+checkIdParams(router, { chatId: "Chat not found", memberId: "That person isn't in this group" });
 
 // ─── Chat Routes ──────────────────────────────────────────────────────────────
 router.get("/", getUserChats);
 router.get("/:chatId", getChatById);
-// Reaching new people needs a verified email (S11)
+// Reaching new people needs a verified email (S11). The controllers limit how many
+// chats someone starts and people they add, once they know the number (S19)
 router.post("/direct", requireVerifiedEmail, createDirectChat);
 router.post("/group", requireVerifiedEmail, createGroupChat);
 router.post("/:chatId/members", requireVerifiedEmail, addMembers);
-router.delete("/:chatId/members/:memberId", removeMember);
-router.patch("/:chatId", updateGroup);
-router.put("/:chatId/admins/:memberId", addAdmin);
-router.delete("/:chatId/admins/:memberId", removeAdmin);
+router.delete("/:chatId/members/:memberId", limitUser("chat:manage"), removeMember);
+router.patch("/:chatId", limitUser("chat:manage"), updateGroup);
+router.put("/:chatId/admins/:memberId", limitUser("chat:manage"), addAdmin);
+router.delete("/:chatId/admins/:memberId", limitUser("chat:manage"), removeAdmin);
 
 // Who may upload is settled before uploadChatImage reads the multipart body, so a
 // stranger's file is never buffered or sent to Cloudinary (S19)
-router.patch("/:chatId/avatar", canChangeGroupPhoto, uploadChatImage, updateGroupAvatarHandler);
+router.patch(
+  "/:chatId/avatar",
+  canChangeGroupPhoto,
+  limitUser("chat:manage", "upload:image"),
+  checkUploadQuota,
+  uploadChatImage,
+  countUpload,
+  updateGroupAvatarHandler,
+);
 
 // ─── Message Routes (scoped under chat) ──────────────────────────────────────
 router.get("/:chatId/messages", getMessages);
-router.post("/:chatId/messages", sendMessage);
-router.post("/:chatId/messages/image", canPostInChat, uploadChatImage, sendImageMessage);
-router.patch("/:chatId/messages/read", markAsRead);
+// These spend from the same buckets as the socket events (services/rateLimit.service.ts)
+router.post("/:chatId/messages", limitUser("message:send"), sendMessage);
+router.post(
+  "/:chatId/messages/image",
+  canPostInChat,
+  limitUser("message:send", "upload:image"),
+  checkUploadQuota,
+  uploadChatImage,
+  countUpload,
+  sendImageMessage,
+);
+router.patch("/:chatId/messages/read", limitUser("message:read"), markAsRead);
 
 export default router;

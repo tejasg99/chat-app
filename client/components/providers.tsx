@@ -7,7 +7,13 @@ import { Toaster } from "@/components/ui/sonner";
 import { queryClient } from "@/lib/queryClient";
 import { THEME_STORAGE_KEY } from "@/hooks/useTheme";
 
-export function Providers({ children }: { children: React.ReactNode }) {
+interface ProvidersProps {
+  children: React.ReactNode;
+  /** Lets the inline script that sets the theme before first paint past the CSP */
+  nonce?: string;
+}
+
+export function Providers({ children, nonce }: ProvidersProps) {
   return (
     <ThemeProvider
       attribute="class"
@@ -15,6 +21,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       enableSystem
       storageKey={THEME_STORAGE_KEY}
       disableTransitionOnChange
+      nonce={nonce}
     >
       <QueryClientProvider client={queryClient}>
         <TooltipProvider delayDuration={400}>

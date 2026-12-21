@@ -1,5 +1,5 @@
-import { Types } from "mongoose";
 import { ApiError } from "../utils/ApiError.ts";
+import { isObjectId } from "../utils/objectId.ts";
 import {
   createMessage,
   findMessageById,
@@ -42,7 +42,7 @@ const requireAccess = async (
   chatId: string,
   userId: string,
 ): Promise<{ type: "direct" | "group"; members: string[] }> => {
-  const access = Types.ObjectId.isValid(chatId) ? await findChatAccess(chatId) : null;
+  const access = isObjectId(chatId) ? await findChatAccess(chatId) : null;
   if (!access || !access.members.includes(userId)) {
     throw new ApiError(403, "You are not a member of this chat");
   }
@@ -81,7 +81,7 @@ export const sendMessageService = async (input: SendMessageInput): Promise<Messa
   }
 
   if (replyTo) {
-    if (!Types.ObjectId.isValid(replyTo)) throw new ApiError(400, "Invalid reply target");
+    if (!isObjectId(replyTo)) throw new ApiError(400, "Invalid reply target");
     const parent = await findMessageById(replyTo);
     if (!parent || parent.chat.toString() !== chatId) {
       throw new ApiError(400, "Invalid reply target");
@@ -219,7 +219,7 @@ export const editMessageService = async (
   userId: string,
   content: string,
 ): Promise<MessageDTO> => {
-  if (!Types.ObjectId.isValid(messageId)) throw new ApiError(404, "Message not found");
+  if (!isObjectId(messageId)) throw new ApiError(404, "Message not found");
   const message = await findMessageById(messageId);
   if (!message) throw new ApiError(404, "Message not found");
   if (message.sender.toString() !== userId) {
@@ -282,7 +282,7 @@ export const deleteMessageService = async (
   messageId: string,
   userId: string,
 ): Promise<IMessage> => {
-  if (!Types.ObjectId.isValid(messageId)) throw new ApiError(404, "Message not found");
+  if (!isObjectId(messageId)) throw new ApiError(404, "Message not found");
   const message = await findMessageById(messageId);
   if (!message) throw new ApiError(404, "Message not found");
 

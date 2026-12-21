@@ -3,16 +3,18 @@ import type { Request } from "express";
 import { createApiResponse } from "../utils/ApiResponse.ts";
 import { verifyAccessToken } from "../utils/token.ts";
 import { env } from "../config/env.ts";
+import { RedisRateLimitStore } from "./rateLimitStore.ts";
 
-// Counters live in process memory. With several API nodes, swap in a shared
-// store (e.g. rate-limit-redis).
+// Counters live in Redis (rateLimitStore.ts), so they hold across restarts and API nodes.
 
 type LimiterOptions = Partial<Options>;
 
 // Rate limits are off in tests so suites can hit auth routes freely.
 // Tests of the limiters themselves build them with skipInTests: false.
-const make = (options: LimiterOptions, { skipInTests = true } = {}) =>
+// `name` keeps each limiter's counters apart.
+const make = (name: string, options: LimiterOptions, { skipInTests = true } = {}) =>
   rateLimit({
+    store: new RedisRateLimitStore(name),
     standardHeaders: "draft-7",
     legacyHeaders: false,
     skip: () => skipInTests && env.nodeEnv === "test",
@@ -25,7 +27,7 @@ const ipKey = (req: Request): string => ipKeyGenerator(req.ip ?? "");
 /**
  * Failed logins per IP + email. Successful logins don't count. The real limits on
  * guessing are per account and per IP, in Redis (services/loginThrottle.service.ts);
- * this one still holds when Redis is down.
+ * this one falls back to memory, so it still holds when Redis is down.
  */
 export const loginKey = (req: Request): string =>
   `${ipKey(req)}|${String(req.body?.email ?? "")
@@ -47,6 +49,7 @@ export const userOrIpKey = (req: Request): string => {
 
 export const createLoginRateLimiter = (opts?: { skipInTests?: boolean }) =>
   make(
+    "login",
     {
       windowMs: 15 * 60 * 1000,
       limit: 10,
@@ -59,6 +62,7 @@ export const createLoginRateLimiter = (opts?: { skipInTests?: boolean }) =>
 
 export const createGeneralRateLimiter = (opts?: { skipInTests?: boolean }) =>
   make(
+    "general",
     {
       windowMs: 60 * 1000,
       // A chat UI is chatty: scrolling history, reactions, read receipts
@@ -71,14 +75,14 @@ export const createGeneralRateLimiter = (opts?: { skipInTests?: boolean }) =>
 export const loginRateLimiter = createLoginRateLimiter();
 export const generalRateLimiter = createGeneralRateLimiter();
 
-export const signupRateLimiter = make({
+export const signupRateLimiter = make("signup", {
   windowMs: 60 * 60 * 1000,
   limit: 20,
   keyGenerator: ipKey,
 });
 
 /** Password changes and one-time-code exchanges */
-export const sensitiveRateLimiter = make({
+export const sensitiveRateLimiter = make("sensitive", {
   windowMs: 15 * 60 * 1000,
   limit: 10,
   keyGenerator: userOrIpKey,

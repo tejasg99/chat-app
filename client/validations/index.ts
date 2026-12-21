@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "@/lib/zod";
 
 // ─── Passwords ───────────────────────────────────────────────────────────────
 // Matches backend: validations/auth.validation.ts (S26). The server also refuses

@@ -1,5 +1,5 @@
-import { describe, it, expect, afterEach } from "vitest";
-import { getSocket, disconnectSocket } from "@/lib/socket";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { getSocket, disconnectSocket, TOO_MANY_SOCKETS_RETRY_MS } from "@/lib/socket";
 import { useAuthStore } from "@/stores/authStore";
 
 afterEach(() => disconnectSocket());
@@ -22,5 +22,35 @@ describe("socket handshake auth", () => {
 
   it("doesn't use cookies for socket auth", () => {
     expect(getSocket().io.opts.withCredentials).toBeFalsy();
+  });
+});
+
+describe("too many connections (S28)", () => {
+  // What socket.io-client raises when the server refuses a handshake
+  const refuse = (message: string) =>
+    (getSocket() as unknown as { emitReserved: (e: string, err: Error) => void }).emitReserved(
+      "connect_error",
+      new Error(message),
+    );
+
+  afterEach(() => vi.useRealTimers());
+
+  it("tries again after a while, unless signed out meanwhile", () => {
+    vi.useFakeTimers();
+    const connect = vi.spyOn(getSocket(), "connect").mockReturnThis();
+    refuse("Too many connections");
+    vi.advanceTimersByTime(TOO_MANY_SOCKETS_RETRY_MS - 1);
+    expect(connect).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(connect).toHaveBeenCalledTimes(1);
+
+    refuse("Too many connections");
+    disconnectSocket();
+    vi.advanceTimersByTime(TOO_MANY_SOCKETS_RETRY_MS);
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses websockets only", () => {
+    expect(getSocket().io.opts.transports).toEqual(["websocket"]);
   });
 });

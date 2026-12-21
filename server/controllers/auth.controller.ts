@@ -303,8 +303,6 @@ export const getSessions = asyncHandler(async (req: Request, res: Response) => {
 
 export const deleteSession = asyncHandler(async (req: Request, res: Response) => {
   const sessionId = String(req.params.sessionId);
-  if (!/^[a-f0-9]{24}$/.test(sessionId)) throw new ApiError(400, "Invalid session id");
-
   await revokeOwnSession(req.user!._id.toString(), sessionId);
   disconnectSessions([sessionId]);
   if (sessionId === req.sessionId) clearSessionCookies(res);

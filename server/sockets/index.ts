@@ -13,6 +13,15 @@ import { isSessionActive } from "../services/session.service.ts";
 import { findChatIdsByUserId } from "../repositories/chat.repository.ts";
 import { chatRoom, setRealtimeServer, userRoom } from "./realtime.ts";
 import { HEARTBEAT_MS, refreshSockets } from "../services/presence.service.ts";
+import {
+  claimConnection,
+  refreshClaims,
+  releaseConnection,
+} from "../services/connectionLimit.service.ts";
+import { spend, spendFor, type BucketConfig } from "../services/rateLimit.service.ts";
+import { createClientIp } from "../utils/clientIp.ts";
+import { hashSecret } from "../utils/token.ts";
+import { ipKeyGenerator } from "express-rate-limit";
 import type {
   ServerToClientEvents,
   ClientToServerEvents,
@@ -30,7 +39,26 @@ export type IoServer = Server<
 export interface InitSocketOptions {
   /** Use the Redis pub/sub adapter (multi-node). Tests turn this off for the in-memory adapter. */
   redisAdapter?: boolean;
+  /** Handshakes allowed per IP address, or null for no limit. Defaults to the configured one. */
+  handshakeLimit?: BucketConfig | null;
 }
+
+/**
+ * Largest message a client may send. The longest text (5000 characters) is at
+ * most 30 kB as JSON; photos go over REST. Socket.io's default is 1 MB (S28).
+ */
+export const MAX_SOCKET_MESSAGE_BYTES = 64 * 1024;
+
+export const TOO_MANY_SOCKETS = "Too many connections";
+
+const logClientIp = process.env.LOG_CLIENT_IP === "true";
+
+/** Off in tests, like the HTTP limits: every test client shares one address */
+const defaultHandshakeLimit = (): BucketConfig | null => {
+  const perMinute = env.socketHandshakesPerMinute;
+  if (env.nodeEnv === "test" || perMinute === 0) return null;
+  return { capacity: perMinute, perSecond: perMinute / 60 };
+};
 
 export interface SocketServer {
   io: IoServer;
@@ -40,8 +68,10 @@ export interface SocketServer {
 
 export const initSocket = async (
   httpServer: HttpServer,
-  { redisAdapter = true }: InitSocketOptions = {},
+  { redisAdapter = true, handshakeLimit = defaultHandshakeLimit() }: InitSocketOptions = {},
 ): Promise<SocketServer> => {
+  const clientIp = createClientIp(env.socketTrustProxy);
+
   const io = new Server<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>(
     httpServer,
     {
@@ -53,6 +83,26 @@ export const initSocket = async (
       },
       pingTimeout: 60000,
       pingInterval: 25000,
+      maxHttpBufferSize: MAX_SOCKET_MESSAGE_BYTES,
+      // No HTTP long-polling: it needs every request of a client to reach the same
+      // node, and each poll is one more way in
+      transports: ["websocket"],
+      // Before anything is set up for the connection. A refused client retries by itself.
+      allowRequest: (req, callback) => {
+        const ip = clientIp(req);
+        // For checking SOCKET_TRUST_PROXY after a deploy, like the request log's ip
+        if (logClientIp) {
+          logger.info({ ip, forwardedFor: req.headers["x-forwarded-for"] }, "Socket handshake");
+        }
+        if (!handshakeLimit) return callback(null, true);
+        // Hashed, so Redis holds no readable addresses
+        void spend("socket:handshake", hashSecret(ipKeyGenerator(ip)), handshakeLimit).then(
+          (waitMs) => {
+            if (waitMs > 0) logger.debug("Socket handshake rate limited");
+            callback(null, waitMs === 0);
+          },
+        );
+      },
     },
   );
 
@@ -95,6 +145,10 @@ export const initSocket = async (
     }
 
     try {
+      if ((await spendFor("socket:connect", payload.userId)) > 0) {
+        return next(new Error(TOO_MANY_SOCKETS));
+      }
+
       const [user, active, chatIds] = await Promise.all([
         findUserById(payload.userId),
         payload.sid ? isSessionActive(payload.sid, payload.userId) : false,
@@ -110,6 +164,18 @@ export const initSocket = async (
       socket.data.sessionId = payload.sid;
       socket.data.tokenExpiresAt = payload.exp * 1000;
       socket.data.chatIds = chatIds;
+
+      // Last, so a handshake refused above never holds a place
+      const { userId } = socket.data;
+      const openHere = () => io.of("/").adapter.rooms.get(userRoom(userId))?.size ?? 0;
+      if (!(await claimConnection(userId, socket.id, openHere))) {
+        return next(new Error(TOO_MANY_SOCKETS));
+      }
+      socket.once("disconnect", () => void releaseConnection(userId, socket.id));
+      // Gone before it got as far as connecting: "disconnect" never fires for that
+      const abandoned = () => void releaseConnection(userId, socket.id);
+      socket.conn.once("close", abandoned);
+      if (socket.conn.readyState !== "open") abandoned();
 
       next();
     } catch (err) {
@@ -140,7 +206,9 @@ export const initSocket = async (
       userId: s.data.userId,
       socketId: s.id,
     }));
-    refreshSockets(local).catch((err) => logger.error({ err }, "Presence heartbeat failed"));
+    Promise.all([refreshSockets(local), refreshClaims(local)]).catch((err) =>
+      logger.error({ err }, "Presence heartbeat failed"),
+    );
   }, HEARTBEAT_MS);
   heartbeat.unref();
 

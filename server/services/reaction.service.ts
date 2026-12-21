@@ -1,5 +1,5 @@
-import { Types } from "mongoose";
 import { ApiError } from "../utils/ApiError.ts";
+import { isObjectId } from "../utils/objectId.ts";
 import { toggleReaction } from "../repositories/reaction.repository.ts";
 import { findMessageById } from "../repositories/message.repository.ts";
 import { requireCanPost } from "./message.service.ts";
@@ -10,7 +10,7 @@ export const toggleReactionService = async (
 ): Promise<{ message: IMessage; reactions: IReaction[] }> => {
   const { messageId, userId, emoji } = input;
 
-  if (!Types.ObjectId.isValid(messageId)) throw new ApiError(404, "Message not found");
+  if (!isObjectId(messageId)) throw new ApiError(404, "Message not found");
   const message = await findMessageById(messageId);
   if (!message) throw new ApiError(404, "Message not found");
 

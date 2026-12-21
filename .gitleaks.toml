@@ -1,0 +1,12 @@
+# Secret scanning (the "Secret scan" job in .github/workflows/ci.yml).
+title = "Chat2vent"
+
+[extend]
+useDefault = true
+
+# Server tests are full of made-up tokens and secrets that look random on purpose.
+# Only the "looks random" rule is off there: rules for real key formats still apply.
+[[allowlists]]
+description = "Made-up values in server tests"
+targetRules = ["generic-api-key"]
+paths = ['''^server/test/''']

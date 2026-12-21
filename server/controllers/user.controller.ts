@@ -40,7 +40,6 @@ export const getProfile = asyncHandler(async (req: Request, res: Response) => {
 
 export const getUserProfile = asyncHandler(async (req: Request, res: Response) => {
   const userId = req.params.userId as string;
-  if (!/^[a-f0-9]{24}$/i.test(userId)) throw new ApiError(404, "User not found");
   const user = await getProfileService(userId);
 
   // Public fields and join date only: never email, block list or role (S1)

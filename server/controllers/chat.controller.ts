@@ -17,6 +17,7 @@ import {
   createGroupChatSchema,
   renameGroupSchema,
 } from "../validations/chat.validation.ts";
+import { enforceLimit } from "../middlewares/userLimit.middleware.ts";
 import { uploadImageService } from "../services/upload.service.ts";
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
@@ -45,6 +46,8 @@ export const createDirectChat = asyncHandler(async (req: Request, res: Response)
   const { chat, isNew } = await getOrCreateDirectChatService({
     currentUserId: req.user!._id.toString(),
     targetUserId: parsed.data.targetUserId,
+    // Opening a chat you already have is free
+    beforeCreate: () => enforceLimit(req, res, "chat:direct"),
   });
 
   res
@@ -59,6 +62,9 @@ export const createGroupChat = asyncHandler(async (req: Request, res: Response) 
   const parsed = createGroupChatSchema.safeParse(req.body);
   if (!parsed.success) throw parsed.error;
 
+  await enforceLimit(req, res, "chat:group");
+  await enforceLimit(req, res, "chat:invite", parsed.data.members.length);
+
   const chat = await createGroupChatService({
     ...parsed.data,
     createdBy: req.user!._id.toString(),
@@ -71,6 +77,8 @@ export const createGroupChat = asyncHandler(async (req: Request, res: Response) 
 export const addMembers = asyncHandler(async (req: Request, res: Response) => {
   const parsed = addMembersSchema.safeParse(req.body);
   if (!parsed.success) throw parsed.error;
+
+  await enforceLimit(req, res, "chat:invite", parsed.data.members.length);
 
   const chat = await addMembersService(
     req.params.chatId as string,

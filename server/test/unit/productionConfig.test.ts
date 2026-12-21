@@ -8,6 +8,8 @@ const good: ProductionConfig = {
   cookieSecure: true,
   cookieSameSite: "lax",
   trustProxy: 2,
+  socketTrustProxy: 1,
+  socketHandshakesPerMinute: 120,
   webProxySecret: "Zx81-Qw3n_Lk7Rt5Vb2Ym9Pd4Hs6Jf0Gc1Ua",
   googleAuth: true,
   googleCallbackUrl: "https://chat.example.com/api/auth/google/callback",

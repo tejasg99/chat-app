@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { objectIdSchema } from "../utils/objectId.ts";
 import { editMessageSchema, reactionSchema, sendMessageSchema } from "./chat.validation.ts";
 
 /*
@@ -7,15 +8,10 @@ import { editMessageSchema, reactionSchema, sendMessageSchema } from "./chat.val
  * stripped, so handlers only ever see fields declared here.
  */
 
-export const objectIdSchema = z.string().regex(/^[a-f0-9]{24}$/i, "Invalid id");
-
 export const socketSchemas = {
   // `type` is accepted only as "text" (see sendMessageSchema): images come
   // from the upload route and system messages from the server (S2)
-  "message:send": sendMessageSchema.extend({
-    chatId: objectIdSchema,
-    replyTo: objectIdSchema.optional(),
-  }),
+  "message:send": sendMessageSchema.extend({ chatId: objectIdSchema }),
   "message:edit": editMessageSchema.extend({ messageId: objectIdSchema }),
   "message:delete": z.object({ messageId: objectIdSchema, chatId: objectIdSchema.optional() }),
   "message:read": z.object({ chatId: objectIdSchema }),

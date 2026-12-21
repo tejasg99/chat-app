@@ -2,6 +2,7 @@ import dotenv from "dotenv";
 import { parseDurationSeconds } from "../utils/duration.ts";
 import { buildAllowedOrigins, lanAddresses } from "../utils/origins.ts";
 import { productionProblems } from "../utils/productionConfig.ts";
+import { socketTrustFor } from "../utils/clientIp.ts";
 
 // Tests set their own env (see test/setup-env.ts) and must never pick up a developer's .env
 if (process.env.NODE_ENV !== "test") dotenv.config({ quiet: true });
@@ -16,18 +17,28 @@ const required = (key: string, fallback?: string): string => {
 
 const optional = (key: string): string => process.env[key] ?? "";
 
-/** "true"/"false", a hop count, or an Express trust-proxy string like "loopback" */
 const parseSameSite = (value: string): "lax" | "strict" | "none" => {
   if (value === "lax" || value === "strict" || value === "none") return value;
   throw new Error(`COOKIE_SAMESITE must be "lax", "strict" or "none", got "${value}"`);
 };
 
+/** "true"/"false", a hop count, or an Express trust-proxy string like "loopback" */
 const parseTrustProxy = (value: string): boolean | number | string => {
   if (value === "true") return true;
   if (value === "false") return false;
   if (/^\d+$/.test(value)) return Number(value);
   return value;
 };
+
+const trustProxy = parseTrustProxy(optional("TRUST_PROXY") || "loopback");
+const socketTrustProxy = optional("SOCKET_TRUST_PROXY")
+  ? parseTrustProxy(optional("SOCKET_TRUST_PROXY"))
+  : socketTrustFor(trustProxy);
+
+const socketHandshakesPerMinute = Number(optional("SOCKET_HANDSHAKES_PER_MINUTE") || "120");
+if (!Number.isInteger(socketHandshakesPerMinute) || socketHandshakesPerMinute < 0) {
+  throw new Error("SOCKET_HANDSHAKES_PER_MINUTE must be a whole number, or 0 for no limit");
+}
 
 const googleClientId = optional("GOOGLE_CLIENT_ID");
 const googleClientSecret = optional("GOOGLE_CLIENT_SECRET");
@@ -108,7 +119,14 @@ export const env = {
    * Express "trust proxy", so req.ip is the browser's address when the API sits
    * behind the Next.js /api rewrite or a load balancer. Defaults to loopback only.
    */
-  trustProxy: parseTrustProxy(optional("TRUST_PROXY") || "loopback"),
+  trustProxy,
+  /**
+   * The same for the socket handshake, which reaches the API host directly: one hop
+   * fewer than TRUST_PROXY when that is a count, unless SOCKET_TRUST_PROXY says otherwise.
+   */
+  socketTrustProxy,
+  /** Socket handshakes one IP address may make per minute, and in one burst. 0: no limit */
+  socketHandshakesPerMinute,
   /**
    * Shared with the web app, which adds it to every /api request it proxies. When
    * set, REST calls without it are refused (middlewares/webProxy.middleware.ts).

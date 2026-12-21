@@ -1,4 +1,5 @@
 import { ApiError } from "../utils/ApiError.ts";
+import { isObjectId } from "../utils/objectId.ts";
 
 /** Most people a group can hold, creator included */
 export const MAX_GROUP_MEMBERS = 50;
@@ -31,7 +32,6 @@ import { countUnreadByChat } from "../repositories/message.repository.ts";
 import { joinChatRoom, leaveChatRoom, toChat, toUsers } from "../sockets/realtime.ts";
 import { toChatDTO } from "../utils/serializers.ts";
 import { discardImage } from "./upload.service.ts";
-import { Types } from "mongoose";
 import type {
   AvatarImage,
   ChatDTO,
@@ -112,7 +112,7 @@ const isAdminOf = (chat: IChat, userId: string): boolean =>
 
 /** Loads a group chat (404 / 400 otherwise). */
 const requireGroup = async (chatId: string): Promise<IChat> => {
-  if (!Types.ObjectId.isValid(chatId)) throw new ApiError(404, "Chat not found");
+  if (!isObjectId(chatId)) throw new ApiError(404, "Chat not found");
   const chat = await findChatById(chatId);
   if (!chat || !chat.isActive) throw new ApiError(404, "Chat not found");
   if (chat.type !== "group") throw new ApiError(400, "This only works in group chats");
@@ -165,13 +165,13 @@ const announceNewChat = async (chat: IChat): Promise<ChatDTO> => {
 export const getOrCreateDirectChatService = async (
   input: CreateDirectChatInput,
 ): Promise<{ chat: ChatDTO; isNew: boolean }> => {
-  const { currentUserId, targetUserId } = input;
+  const { currentUserId, targetUserId, beforeCreate } = input;
 
   if (currentUserId === targetUserId) {
     throw new ApiError(400, "Cannot create a chat with yourself");
   }
 
-  if (!Types.ObjectId.isValid(targetUserId)) throw new ApiError(404, "Target user not found");
+  if (!isObjectId(targetUserId)) throw new ApiError(404, "Target user not found");
   const targetUser = await findUserById(targetUserId);
   if (!targetUser) throw new ApiError(404, "Target user not found");
 
@@ -186,6 +186,8 @@ export const getOrCreateDirectChatService = async (
   if (state.bGone) throw new ApiError(404, "Target user not found");
   if (state.aBlockedB) throw new ApiError(403, "Unblock this person to message them");
   if (state.bBlockedA) throw new ApiError(403, "You can't message this person");
+
+  await beforeCreate?.();
 
   const { chat, created } = await createDirectChatOnce({
     type: "direct",
@@ -214,7 +216,7 @@ export const createGroupChatService = async (input: CreateGroupChatInput): Promi
   if (uniqueMembers.length > MAX_GROUP_MEMBERS) {
     throw new ApiError(400, `A group can have at most ${MAX_GROUP_MEMBERS} members`);
   }
-  if (!uniqueMembers.every((id) => Types.ObjectId.isValid(id))) {
+  if (!uniqueMembers.every(isObjectId)) {
     throw new ApiError(400, "Invalid member id");
   }
   await assertCanAddToGroup(
@@ -250,7 +252,7 @@ export const getUserChatsService = async (
 // ─── Get a single chat (must be a member) ────────────────────────────────────
 
 export const getChatByIdService = async (chatId: string, userId: string): Promise<ChatDTO> => {
-  if (!Types.ObjectId.isValid(chatId)) throw new ApiError(404, "Chat not found");
+  if (!isObjectId(chatId)) throw new ApiError(404, "Chat not found");
   const isMember = await isChatMember(chatId, userId);
   if (!isMember) throw new ApiError(403, "You are not a member of this chat");
 
@@ -267,7 +269,7 @@ export const addMembersService = async (
   requesterId: string,
   memberIds: string[],
 ): Promise<ChatDTO> => {
-  if (!memberIds.every((id) => typeof id === "string" && Types.ObjectId.isValid(id))) {
+  if (!memberIds.every(isObjectId)) {
     throw new ApiError(400, "Invalid member id");
   }
   const chat = await requireGroupAdmin(chatId, requesterId, "add members");
@@ -307,7 +309,7 @@ export const removeMemberService = async (
   requesterId: string,
   memberId: string,
 ): Promise<ChatDTO | null> => {
-  if (!Types.ObjectId.isValid(memberId)) throw new ApiError(400, "Invalid member id");
+  if (!isObjectId(memberId)) throw new ApiError(400, "Invalid member id");
   const chat = await requireGroup(chatId);
 
   const isSelf = requesterId === memberId;
@@ -376,7 +378,7 @@ export const setAdminService = async (
   memberId: string,
   makeAdmin: boolean,
 ): Promise<ChatDTO> => {
-  if (!Types.ObjectId.isValid(memberId)) throw new ApiError(400, "Invalid member id");
+  if (!isObjectId(memberId)) throw new ApiError(400, "Invalid member id");
   const chat = await requireGroupAdmin(
     chatId,
     requesterId,

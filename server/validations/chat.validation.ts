@@ -1,9 +1,8 @@
 import { z } from "zod";
+import { objectIdSchema } from "../utils/objectId.ts";
 
 export const createDirectChatSchema = z.object({
-  targetUserId: z
-    .string({ error: "Target user ID is required" })
-    .min(1, "Target user ID cannot be empty"),
+  targetUserId: objectIdSchema,
 });
 
 export const createGroupChatSchema = z.object({
@@ -13,7 +12,7 @@ export const createGroupChatSchema = z.object({
     .min(2, "Group name must be at least 2 characters")
     .max(100, "Group name cannot exceed 100 characters"),
   members: z
-    .array(z.string().min(1))
+    .array(objectIdSchema)
     .min(2, "A group must have at least 2 other members")
     .max(49, "A group cannot exceed 50 members"),
 });
@@ -28,7 +27,7 @@ export const renameGroupSchema = z.object({ name: groupName });
 
 export const addMembersSchema = z.object({
   members: z
-    .array(z.string().min(1), { error: "Members array is required" })
+    .array(objectIdSchema, { error: "Members array is required" })
     .min(1, "Members array is required")
     .max(49, "A group cannot exceed 50 members"),
 });
@@ -47,8 +46,13 @@ export const sendMessageSchema = z.object({
   // Clients send text. Images come from the upload route, system messages
   // only from the server, so neither can be faked.
   type: z.literal("text", { error: "Only text messages can be sent here" }).default("text"),
-  replyTo: z.string().optional(),
+  replyTo: objectIdSchema.optional(),
   clientId: clientIdSchema.optional(),
+});
+
+/** Text fields sent next to a photo. A form sends an empty string for "none" */
+export const imageMessageSchema = z.object({
+  replyTo: z.preprocess((v) => v || undefined, objectIdSchema.optional()),
 });
 
 export const editMessageSchema = z.object({ content: messageContent });
@@ -57,7 +61,7 @@ export const editMessageSchema = z.object({ content: messageContent });
 // cursor = the _id of the oldest message the client currently has
 // limit  = how many messages to fetch (default 30, max 50)
 export const messagePaginationSchema = z.object({
-  cursor: z.string().optional(),
+  cursor: objectIdSchema.optional(),
   limit: z.coerce.number().int().min(1).max(50).default(30),
 });
 
@@ -89,7 +93,7 @@ export const createReportSchema = z.object({
   targetType: z.enum(["user", "message"], {
     error: "Target type is required",
   }),
-  targetId: z.string({ error: "Target ID is required" }).min(1, "Target ID cannot be empty"),
+  targetId: objectIdSchema,
   reason: z.enum(["spam", "harassment", "hate_speech", "inappropriate_content", "other"], {
     error: "Reason is required",
   }),

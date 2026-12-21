@@ -8,7 +8,7 @@ import {
 import { toggleReactionService } from "../../services/reaction.service.ts";
 import { toReactionDTOs } from "../../utils/serializers.ts";
 import { chatRoom, toChat } from "../realtime.ts";
-import { guardEvent, ackOf } from "../guard.ts";
+import { guardEvent, ackOf, clientError } from "../guard.ts";
 import { logger } from "../../utils/logger.ts";
 import type {
   ServerToClientEvents,
@@ -20,9 +20,6 @@ import type {
 
 type IoType = Server<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
 type SocketType = Socket<ClientToServerEvents, ServerToClientEvents, InterServerEvents, SocketData>;
-
-const errorMessage = (error: unknown, fallback: string): string =>
-  error instanceof Error && error.message ? error.message : fallback;
 
 /**
  * Splits raw listener arguments into (payload, ack). A client can emit an
@@ -77,8 +74,7 @@ export const registerChatHandlers = (_io: IoType, socket: SocketType): void => {
       });
       reply?.({ ok: true, message });
     } catch (error) {
-      logger.debug({ error }, "message:send failed");
-      fail(reply, errorMessage(error, "Failed to send message"));
+      fail(reply, clientError("message:send", error));
     }
   });
 
@@ -93,8 +89,7 @@ export const registerChatHandlers = (_io: IoType, socket: SocketType): void => {
       const message = await editMessageService(guard.data.messageId, userId, guard.data.content);
       reply?.({ ok: true, message });
     } catch (error) {
-      logger.debug({ error }, "message:edit failed");
-      fail(reply, errorMessage(error, "Failed to edit message"));
+      fail(reply, clientError("message:edit", error));
     }
   });
 
@@ -105,8 +100,7 @@ export const registerChatHandlers = (_io: IoType, socket: SocketType): void => {
     try {
       await deleteMessageService(guard.data.messageId, userId);
     } catch (error) {
-      logger.debug({ error }, "message:delete failed");
-      fail(undefined, errorMessage(error, "Failed to delete message"));
+      fail(undefined, clientError("message:delete", error));
     }
   });
 
@@ -142,8 +136,7 @@ export const registerChatHandlers = (_io: IoType, socket: SocketType): void => {
         reactions: toReactionDTOs(reactions),
       });
     } catch (error) {
-      logger.debug({ error }, "message:react failed");
-      fail(undefined, errorMessage(error, "Failed to update reaction"));
+      fail(undefined, clientError("message:react", error));
     }
   });
 

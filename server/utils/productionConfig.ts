@@ -10,6 +10,8 @@ export interface ProductionConfig {
   cookieSecure: boolean;
   cookieSameSite: "lax" | "strict" | "none";
   trustProxy: boolean | number | string;
+  socketTrustProxy: boolean | number | string;
+  socketHandshakesPerMinute: number;
   webProxySecret: string;
   googleAuth: boolean;
   googleCallbackUrl: string;
@@ -72,6 +74,12 @@ export const productionProblems = (config: ProductionConfig): string[] => {
   // `true` trusts every X-Forwarded-For hop, so any client could pick its own IP for the rate limits
   if (config.trustProxy === true) {
     problems.push("TRUST_PROXY=true lets clients spoof their IP; use a hop count such as 1 or 2");
+  }
+  if (config.socketTrustProxy === true && config.trustProxy !== true) {
+    problems.push("SOCKET_TRUST_PROXY=true lets clients spoof their IP; use a hop count such as 1");
+  }
+  if (config.socketHandshakesPerMinute === 0) {
+    problems.push("SOCKET_HANDSHAKES_PER_MINUTE=0 turns the handshake limit off; set a number");
   }
 
   // Without it anyone can call the API host directly and invent an IP for the rate limits
