@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Image from "next/image";
+import { ImageOff } from "lucide-react";
 
 import {
   Dialog,
@@ -9,14 +10,20 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
+import api from "@/lib/axios";
+import { photoSrc } from "@/lib/config";
+import type { ApiResponse } from "@/types";
 
 // Largest size an image takes up in the conversation
 const MAX_WIDTH = 280;
 const MAX_HEIGHT = 288;
 // Box used for older messages saved before image sizes were stored
 const FALLBACK_SIZE = 240;
+// A new link that fails this soon isn't an expired one: the photo is gone
+const RENEW_AGAIN_MS = 60_000;
 
 interface ImageMessageProps {
+  messageId: string;
   src: string;
   /** Pixel size from the upload, when known */
   size?: { width: number; height: number } | null;
@@ -32,15 +39,50 @@ export function fitImage(width: number, height: number) {
   };
 }
 
-export function ImageMessage({ src, size, senderName }: ImageMessageProps) {
+/**
+ * A photo in a conversation. Its link runs out after a while (S18), so when it stops
+ * loading this asks for a new one before giving up. Never through /_next/image: that
+ * keeps copies, and the link is the reader's own.
+ */
+export function ImageMessage({ messageId, src: given, size, senderName }: ImageMessageProps) {
+  const [renewed, setRenewed] = useState<{ given: string; url: string | null } | null>(null);
+  const renewedAt = useRef(0);
+  const current = renewed?.given === given ? renewed.url : given;
+  const src = current === null ? null : photoSrc(current);
+
+  async function renew() {
+    if (given.startsWith("blob:") || Date.now() - renewedAt.current < RENEW_AGAIN_MS) {
+      setRenewed({ given, url: null });
+      return;
+    }
+    renewedAt.current = Date.now();
+    try {
+      const { data } = await api.get<ApiResponse<{ url: string }>>(`/messages/${messageId}/photo`);
+      setRenewed({ given, url: data.data?.url ?? null });
+    } catch {
+      setRenewed({ given, url: null });
+    }
+  }
+
   const [open, setOpen] = useState(false);
   const alt = `Image from ${senderName}`;
-  // A local preview still uploading, or an image the dev/E2E server keeps in memory
-  // (served through the /api proxy): nothing for the optimizer to fetch
-  const unoptimized = src.startsWith("blob:") || src.startsWith("/api/");
   const display = size
     ? fitImage(size.width, size.height)
     : { width: FALLBACK_SIZE, height: FALLBACK_SIZE };
+
+  if (src === null) {
+    return (
+      <div
+        role="img"
+        aria-label={`${alt}, not available`}
+        className="flex flex-col items-center justify-center gap-2 rounded-xl bg-raised text-sm text-muted-foreground"
+        style={{ width: display.width, height: display.height }}
+      >
+        <ImageOff aria-hidden="true" className="size-4 stroke-[1.5]" />
+        {display.width >= 120 && "Photo unavailable"}
+      </div>
+    );
+  }
 
   return (
     <>
@@ -54,7 +96,8 @@ export function ImageMessage({ src, size, senderName }: ImageMessageProps) {
         {size ? (
           <Image
             src={src}
-            unoptimized={unoptimized}
+            unoptimized
+            onError={() => void renew()}
             alt={alt}
             width={size.width}
             height={size.height}
@@ -64,7 +107,8 @@ export function ImageMessage({ src, size, senderName }: ImageMessageProps) {
         ) : (
           <Image
             src={src}
-            unoptimized={unoptimized}
+            unoptimized
+            onError={() => void renew()}
             alt={alt}
             fill
             sizes={`${FALLBACK_SIZE}px`}
@@ -82,7 +126,7 @@ export function ImageMessage({ src, size, senderName }: ImageMessageProps) {
           <div className="relative h-[85vh] w-[90vw]">
             <Image
               src={src}
-              unoptimized={unoptimized}
+              unoptimized
               alt={alt}
               fill
               sizes="90vw"

@@ -42,6 +42,15 @@ export function resolveApiUrl(configured: string, hostname?: string): string {
  */
 export const API_URL = resolveApiUrl(process.env.NEXT_PUBLIC_API_URL || "/api", pageHostname);
 
+/**
+ * Address of a message photo. The server gives a path on the API ("/api/photos/…");
+ * local previews (blob:) are used as they are.
+ */
+export function photoSrc(content: string, apiUrl = API_URL): string {
+  if (!content.startsWith("/api/") || !URL.canParse(apiUrl)) return content;
+  return new URL(apiUrl).origin + content;
+}
+
 /** The socket connects straight to the API host, authenticating with a token. */
 export const SOCKET_URL = resolveLocalUrl(
   process.env.NEXT_PUBLIC_SOCKET_URL || "http://localhost:5000",

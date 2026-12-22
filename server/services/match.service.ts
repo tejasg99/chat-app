@@ -16,7 +16,8 @@ import { redisClient } from "../config/redis.ts";
 import { logger } from "../utils/logger.ts";
 import { ApiError } from "../utils/ApiError.ts";
 import { findUserGates, findUserIdsBlocking } from "../repositories/user.repository.ts";
-import { findDirectPartnerIds } from "../repositories/chat.repository.ts";
+import { findChatByIdWithMembers, findDirectPartnerIds } from "../repositories/chat.repository.ts";
+import { chatDTOFor } from "./chatView.service.ts";
 import { getOrCreateDirectChatService } from "./chat.service.ts";
 import { postSystemMessage } from "./message.service.ts";
 import { isOnline } from "./presence.service.ts";
@@ -96,13 +97,15 @@ export const findMatchService = async (userId: string, name: string): Promise<Ma
       const { chat } = await getOrCreateDirectChatService({
         currentUserId: userId,
         targetUserId: partnerId,
+        matched: true,
       });
       const partnerName = chat.members.find((m) => m._id === partnerId)?.name ?? "Someone";
       await postSystemMessage(chat._id, "random_match", { id: userId, name }, [
         { id: partnerId, name: partnerName },
       ]);
-      toUsers([partnerId]).emit("match:found", { chat });
-      return { status: "matched", chat };
+      const saved = (await findChatByIdWithMembers(chat._id))!;
+      toUsers([partnerId]).emit("match:found", { chat: await chatDTOFor(partnerId, saved) });
+      return { status: "matched", chat: await chatDTOFor(userId, saved) };
     } catch (err) {
       // Blocked or deleted since they joined the queue
       if (!(err instanceof ApiError)) throw err;

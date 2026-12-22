@@ -6,7 +6,7 @@ import {
   markAsReadService,
   editMessageService,
 } from "../services/message.service.ts";
-import { uploadImageService } from "../services/upload.service.ts";
+import { discardPhoto, uploadPhotoService } from "../services/upload.service.ts";
 import {
   sendMessageSchema,
   messagePaginationSchema,
@@ -17,7 +17,7 @@ import {
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
 import { ApiError } from "../utils/ApiError.ts";
-import { toMessageDTO } from "../utils/serializers.ts";
+import type { MessageDTO } from "../types/index.ts";
 
 // Live delivery (message:new, message:deleted, chat:read) happens in the
 // services, so REST and socket paths behave the same.
@@ -66,10 +66,9 @@ export const sendMessage = asyncHandler(async (req: Request, res: Response) => {
 // ─── POST /api/chats/:chatId/messages/image ───────────────────────────────────
 // Flow:
 //   1. Multer parses the multipart body → file lands in req.file.buffer
-//   2. Upload buffer to Cloudinary → get back a CDN URL
-//   3. Save a message doc with type: "image" and the CDN URL as content
-//   4. Broadcast the saved message to the chat room via Socket.io
-//      so all connected members see the image in real time without polling
+//   2. Upload buffer to Cloudinary as a private file
+//   3. Save a message with type: "image" and where the file is kept
+//   4. Send each member the message with their own link to the photo (S18)
 export const sendImageMessage = asyncHandler(async (req: Request, res: Response) => {
   if (!req.file) throw new ApiError(400, "No image file provided");
 
@@ -78,20 +77,24 @@ export const sendImageMessage = asyncHandler(async (req: Request, res: Response)
   if (!parsed.success) throw parsed.error;
 
   // Upload to Cloudinary first
-  const uploadResult = await uploadImageService(req.file.buffer, "chat-app/messages");
+  const image = await uploadPhotoService(req.file.buffer);
 
-  // Then create the message with the CDN URL as content
   const clientId = clientIdSchema.safeParse(req.body?.clientId).data;
-  const dto = await sendMessageService({
-    chatId: req.params.chatId as string,
-    senderId: req.user!._id.toString(),
-    content: uploadResult.url,
-    type: "image",
-    replyTo: parsed.data.replyTo,
-    clientId,
-    ...(uploadResult.width &&
-      uploadResult.height && { image: { width: uploadResult.width, height: uploadResult.height } }),
-  });
+  let dto: MessageDTO;
+  try {
+    dto = await sendMessageService({
+      chatId: req.params.chatId as string,
+      senderId: req.user!._id.toString(),
+      content: "Photo",
+      type: "image",
+      replyTo: parsed.data.replyTo,
+      clientId,
+      image,
+    });
+  } catch (err) {
+    await discardPhoto(image);
+    throw err;
+  }
 
   res.status(201).json(createApiResponse(201, "Image message sent", dto));
 });
@@ -102,7 +105,7 @@ export const deleteMessage = asyncHandler(async (req: Request, res: Response) =>
     req.params.messageId as string,
     req.user!._id.toString(),
   );
-  res.status(200).json(createApiResponse(200, "Message deleted", toMessageDTO(message)));
+  res.status(200).json(createApiResponse(200, "Message deleted", message));
 });
 
 // ─── PATCH /api/messages/:messageId — Edit your own text message ──────────────

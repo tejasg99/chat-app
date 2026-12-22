@@ -56,6 +56,36 @@ const chatSchema = new Schema<IChat>(
       type: String,
       default: undefined,
     },
+    // A first message to a stranger waits here until they accept (services/request.service.ts)
+    request: {
+      type: new Schema(
+        {
+          from: { type: Schema.Types.ObjectId, ref: "User", required: true },
+          to: { type: Schema.Types.ObjectId, ref: "User", required: true },
+          count: { type: Number, default: 0 },
+          declinedAt: { type: Date },
+        },
+        { _id: false },
+      ),
+      default: undefined,
+    },
+    invites: {
+      type: [
+        new Schema(
+          {
+            user: { type: Schema.Types.ObjectId, ref: "User", required: true },
+            by: { type: Schema.Types.ObjectId, ref: "User", required: true },
+            at: { type: Date, required: true },
+          },
+          { _id: false },
+        ),
+      ],
+      default: undefined,
+    },
+    hideHistory: {
+      type: Boolean,
+      default: undefined,
+    },
   },
   {
     timestamps: true,
@@ -71,6 +101,8 @@ export const directKeyFor = (userA: string, userB: string): string =>
 // The chat list: a user's active chats, newest activity first. Also serves
 // every other "chats this user is in" lookup (members is the prefix).
 chatSchema.index({ members: 1, isActive: 1, updatedAt: -1 });
+// "Which groups am I invited to?"
+chatSchema.index({ "invites.user": 1 }, { sparse: true });
 // One direct chat per pair. Partial, so groups (and DMs from before the key
 // existed, until scripts/backfill-direct-keys.ts runs) aren't indexed.
 chatSchema.index(

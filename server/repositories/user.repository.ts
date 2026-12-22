@@ -1,14 +1,17 @@
 import { Types } from "mongoose";
 import { User } from "../models/user.model.ts";
 import { isObjectId } from "../utils/objectId.ts";
-import type { AvatarImage, IUser, UpdateProfileInput } from "../types/index.ts";
+import type { AvatarImage, IUser, PrivacySettings, UpdateProfileInput } from "../types/index.ts";
 
-/** The fields block and membership checks need */
-export type UserGate = Pick<IUser, "_id" | "name" | "isBlocked" | "blockedUsers" | "deletedAt">;
+/** The fields block, membership and privacy checks need */
+export type UserGate = Pick<
+  IUser,
+  "_id" | "name" | "isBlocked" | "blockedUsers" | "deletedAt" | "privacy"
+>;
 
 export const findUserGates = async (ids: string[]): Promise<UserGate[]> =>
   User.find({ _id: { $in: ids.filter(isObjectId) } })
-    .select("name isBlocked blockedUsers deletedAt")
+    .select("name isBlocked blockedUsers deletedAt privacy")
     .lean<UserGate[]>()
     .exec();
 
@@ -33,11 +36,11 @@ export const userHasPassword = async (id: string): Promise<boolean> =>
 /** Summaries of the users someone has blocked, for the settings page */
 export const findBlockedUsersOf = async (
   id: string,
-): Promise<Pick<IUser, "_id" | "name" | "avatar">[]> => {
+): Promise<Pick<IUser, "_id" | "name" | "avatar" | "blockedUsers">[]> => {
   const user = await User.findById(id)
     .select("blockedUsers")
-    .populate({ path: "blockedUsers", select: "name avatar" })
-    .lean<{ blockedUsers: Pick<IUser, "_id" | "name" | "avatar">[] }>()
+    .populate({ path: "blockedUsers", select: "name avatar blockedUsers" })
+    .lean<{ blockedUsers: Pick<IUser, "_id" | "name" | "avatar" | "blockedUsers">[] }>()
     .exec();
   return user?.blockedUsers ?? [];
 };
@@ -66,6 +69,8 @@ export const anonymiseUser = async (id: string): Promise<void> => {
         avatar: "",
         emailVerified: false,
         blockedUsers: [],
+        // Nothing about a deleted account is anyone's to see
+        privacy: { lastSeen: "nobody", readReceipts: false, typing: false, findableByEmail: false },
         isBlocked: true,
         isOnline: false,
         lastSeen: new Date(),
@@ -99,6 +104,17 @@ export const replaceUserAvatar = async (id: string, image: AvatarImage): Promise
     .lean<IUser>()
     .exec();
 
+/** Changes only the settings given. */
+export const updateUserPrivacy = async (
+  id: string,
+  settings: Partial<PrivacySettings>,
+): Promise<IUser | null> =>
+  User.findByIdAndUpdate(
+    id,
+    { $set: Object.fromEntries(Object.entries(settings).map(([k, v]) => [`privacy.${k}`, v])) },
+    { returnDocument: "after", runValidators: true },
+  ).exec();
+
 export const setUserOnlineStatus = async (
   userId: string,
   isOnline: boolean,
@@ -123,12 +139,41 @@ export const unblockUser = async (userId: string, targetId: string): Promise<voi
 };
 
 // ─── User Search ──────────────────────────────────────────────────────────────
-// Searches name + email using MongoDB text index
-// Excludes:
+// By name, using the MongoDB text index. An email address matches only when typed
+// in full, and only if its owner allows it (S22): see findUserByFullEmail.
+// Both exclude:
 //   - The searching user themselves
 //   - Users who have been blocked by the searching user, or who blocked them
 //   - Users who are system-blocked (isBlocked: true)
 //   - Sensitive fields (password, refreshToken excluded by default via select:false)
+const SEARCH_FIELDS = "name email avatar isOnline lastSeen privacy blockedUsers";
+
+const findable = (currentUserId: string, blockedUserIds: string[]) => ({
+  // Not themselves, nor anyone they blocked
+  _id: { $nin: [currentUserId, ...blockedUserIds] },
+  // ...and users who have blocked them
+  blockedUsers: { $ne: currentUserId },
+  // Banned and deleted accounts (deleted ones are also isBlocked)
+  isBlocked: false,
+  // Nobody can be found until they've proven they own their address (S11)
+  emailVerified: true,
+});
+
+export const findUserByFullEmail = async (
+  email: string,
+  currentUserId: string,
+  blockedUserIds: string[],
+): Promise<IUser | null> =>
+  User.findOne({
+    email: email.toLowerCase(),
+    ...findable(currentUserId, blockedUserIds),
+    // Accounts without the setting are findable (utils/privacy.ts)
+    "privacy.findableByEmail": { $ne: false },
+  })
+    .select(SEARCH_FIELDS)
+    .lean<IUser>()
+    .exec();
+
 export const searchUsers = async (
   query: string,
   currentUserId: string,
@@ -136,24 +181,11 @@ export const searchUsers = async (
   limit: number,
 ): Promise<IUser[]> =>
   User.find(
-    {
-      $text: { $search: query },
-      _id: {
-        $ne: currentUserId,
-        // Exclude users the current user has blocked
-        ...(blockedUserIds.length > 0 && { $nin: blockedUserIds }),
-      },
-      // ...and users who have blocked them
-      blockedUsers: { $ne: currentUserId },
-      // Banned and deleted accounts (deleted ones are also isBlocked)
-      isBlocked: false,
-      // Nobody can be found until they've proven they own their address (S11)
-      emailVerified: true,
-    },
+    { $text: { $search: query }, ...findable(currentUserId, blockedUserIds) },
     // Project the text score so we can sort by relevance
     { score: { $meta: "textScore" } },
   )
-    .select("name email avatar isOnline lastSeen")
+    .select(SEARCH_FIELDS)
     .sort({ score: { $meta: "textScore" } })
     .limit(limit)
     .lean<IUser[]>()

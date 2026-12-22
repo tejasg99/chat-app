@@ -8,54 +8,32 @@ import {
   requestNotificationPermission,
 } from "@/lib/notifications";
 import { cn } from "@/lib/utils";
+import { useDeviceStore } from "@/stores/deviceStore";
+import { ChoiceRow, SwitchRow } from "./controls";
 import { SettingsSection, primaryButtonClass } from "./SettingsSection";
+
+const THEMES = [
+  { value: "light", label: "Light", Icon: Sun },
+  { value: "dark", label: "Dark", Icon: Moon },
+  { value: "system", label: "System", Icon: Monitor },
+] as const;
 
 export function PreferencesSection() {
   const { theme, setTheme, mounted } = useTheme();
+  const hideText = useDeviceStore((s) => s.hideNotificationText);
+  const setHideText = useDeviceStore((s) => s.setHideNotificationText);
   const [permission, setPermission] = useState(notificationPermission);
 
   return (
     <SettingsSection id="preferences" title="Appearance and notifications">
       <div className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-medium text-foreground">Theme</p>
-            <p className="text-sm text-muted-foreground">Saved on this device</p>
-          </div>
-          <div
-            role="radiogroup"
-            aria-label="Theme"
-            className="flex rounded-lg border border-border bg-raised p-0.5"
-          >
-            {(
-              [
-                { value: "light", label: "Light", Icon: Sun },
-                { value: "dark", label: "Dark", Icon: Moon },
-                { value: "system", label: "System", Icon: Monitor },
-              ] as const
-            ).map(({ value, label, Icon }) => {
-              const checked = mounted && theme === value;
-              return (
-                <button
-                  key={value}
-                  type="button"
-                  role="radio"
-                  aria-checked={checked}
-                  onClick={() => setTheme(value)}
-                  className={cn(
-                    "flex h-8 items-center gap-2 rounded-md px-3 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:h-10",
-                    checked
-                      ? "bg-card text-foreground shadow-[0_1px_2px_rgb(0_0_0/0.06)]"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <Icon className="size-4 stroke-[1.5]" />
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <ChoiceRow
+          title="Theme"
+          description="Saved on this device"
+          choices={THEMES}
+          value={mounted ? theme : undefined}
+          onChange={setTheme}
+        />
 
         <div className="flex items-center justify-between gap-4">
           <div>
@@ -84,6 +62,13 @@ export function PreferencesSection() {
             </button>
           )}
         </div>
+
+        <SwitchRow
+          title="Hide message text in notifications"
+          description="Show who wrote, but not what. Saved on this device"
+          checked={mounted && hideText}
+          onChange={setHideText}
+        />
       </div>
     </SettingsSection>
   );

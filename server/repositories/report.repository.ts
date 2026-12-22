@@ -13,6 +13,9 @@ export const findReportById = async (reportId: string): Promise<IReport | null> 
     .lean<IReport>()
     .exec();
 
+export const isReportedMessage = async (messageId: string): Promise<boolean> =>
+  !!(await Report.exists({ targetId: messageId, targetType: "message" }).exec());
+
 export const findDuplicateReport = async (
   reportedBy: string,
   targetId: string,

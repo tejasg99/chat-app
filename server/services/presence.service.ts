@@ -10,13 +10,16 @@
 //
 // When the last socket closes we wait a short grace period before announcing
 // "offline", so a page reload doesn't flash offline to contacts. Presence
-// events go only to people who share a chat with the user.
+// events go only to people who share a chat with the user, and only as far as
+// both sides' settings and block lists allow (utils/privacy.ts).
 
 import { redisClient } from "../config/redis.ts";
 import { env } from "../config/env.ts";
 import { logger } from "../utils/logger.ts";
-import { setUserOnlineStatus } from "../repositories/user.repository.ts";
-import { findContactIds } from "../repositories/chat.repository.ts";
+import { findUserGates, setUserOnlineStatus } from "../repositories/user.repository.ts";
+import { areContacts, findContactIds } from "../repositories/chat.repository.ts";
+import { findUserById } from "../repositories/auth.repository.ts";
+import { canSeePresence, type PrivacySubject } from "../utils/privacy.ts";
 import { toUsers } from "../sockets/realtime.ts";
 
 /** How long a socket entry lives without a heartbeat */
@@ -86,6 +89,66 @@ const nextExpiry = async (userId: string): Promise<number | null> => {
   return score ? Number(score) : null;
 };
 
+/** The user's contacts who may see them (`viewers`), and those they may see (`visible`). */
+const presenceCircle = async (
+  userId: string,
+): Promise<{ viewers: string[]; visible: string[] }> => {
+  const ids = await findContactIds(userId);
+  const gates = await findUserGates([userId, ...ids]);
+  const me: PrivacySubject = gates.find((u) => u._id.toString() === userId) ?? { _id: userId };
+  const others = gates.filter((u) => u._id.toString() !== userId);
+  const idsOf = (list: typeof gates) => list.map((u) => u._id.toString());
+  return {
+    viewers: idsOf(others.filter((u) => canSeePresence(u, me, true))),
+    visible: idsOf(others.filter((u) => canSeePresence(me, u, true))),
+  };
+};
+
+const presenceViewers = async (userId: string): Promise<string[]> =>
+  (await presenceCircle(userId)).viewers;
+
+/** Tells `viewerIds` where the user stands now: online, or offline and since when. */
+const sendPresenceOf = async (userId: string, viewerIds: string[]): Promise<void> => {
+  if (viewerIds.length === 0) return;
+  if (await isOnline(userId)) {
+    toUsers(viewerIds).emit("user:online", { userId });
+    return;
+  }
+  const user = await findUserById(userId);
+  if (!user?.lastSeen) return;
+  toUsers(viewerIds).emit("user:offline", {
+    userId,
+    lastSeen: new Date(user.lastSeen).toISOString(),
+  });
+};
+
+/** After a block, an unblock or an accepted request: what each may now see of the other. */
+export const syncPresenceBetween = async (a: string, b: string): Promise<void> => {
+  const [gates, isContact] = await Promise.all([findUserGates([a, b]), areContacts(a, b)]);
+  const gateOf = (id: string) => gates.find((u) => u._id.toString() === id) ?? { _id: id };
+  for (const [viewer, subject] of [
+    [a, b],
+    [b, a],
+  ]) {
+    if (isContact && canSeePresence(gateOf(viewer), gateOf(subject), true)) {
+      await sendPresenceOf(subject, [viewer]);
+    } else {
+      toUsers([viewer]).emit("user:hidden", { userId: subject });
+    }
+  }
+};
+
+/** After the user changes who sees their last seen, which also decides whose they see. */
+export const presencePrivacyChanged = async (userId: string): Promise<void> => {
+  const [contacts, { viewers, visible }] = await Promise.all([
+    findContactIds(userId),
+    presenceCircle(userId),
+  ]);
+  toUsers(contacts.filter((id) => !viewers.includes(id))).emit("user:hidden", { userId });
+  await sendPresenceOf(userId, viewers);
+  toUsers([userId]).emit("presence:snapshot", { online: await onlineAmong(visible) });
+};
+
 // Offline announcements waiting out the grace period, by user (this node only)
 const pendingOffline = new Map<string, NodeJS.Timeout>();
 
@@ -107,7 +170,7 @@ export const userSocketConnected = async (userId: string, socketId: string): Pro
   if (!first) return false;
 
   await setUserOnlineStatus(userId, true);
-  toUsers(await findContactIds(userId)).emit("user:online", { userId });
+  toUsers(await presenceViewers(userId)).emit("user:online", { userId });
   return true;
 };
 
@@ -148,7 +211,7 @@ const goOffline = async (userId: string, attempt: number): Promise<void> => {
     }
     const lastSeen = new Date();
     await setUserOnlineStatus(userId, false, lastSeen);
-    toUsers(await findContactIds(userId)).emit("user:offline", {
+    toUsers(await presenceViewers(userId)).emit("user:offline", {
       userId,
       lastSeen: lastSeen.toISOString(),
     });
@@ -157,6 +220,6 @@ const goOffline = async (userId: string, attempt: number): Promise<void> => {
   }
 };
 
-/** Which of the user's contacts are online right now. */
+/** Which contacts are online right now, of those the user may see. */
 export const onlineContacts = async (userId: string): Promise<string[]> =>
-  onlineAmong(await findContactIds(userId));
+  onlineAmong((await presenceCircle(userId)).visible);

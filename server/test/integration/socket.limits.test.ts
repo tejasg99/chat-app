@@ -9,7 +9,7 @@ import { claimsKey, MAX_SOCKETS_PER_USER } from "../../services/connectionLimit.
 import { MAX_SOCKET_MESSAGE_BYTES, TOO_MANY_SOCKETS } from "../../sockets/index.ts";
 import { useTestDb } from "../helpers/db.ts";
 import { createTestUser, type TestUser } from "../helpers/auth.ts";
-import { authHeader, createGroupChat } from "../helpers/chat.ts";
+import { allowGroupAdds, authHeader, createGroupChat } from "../helpers/chat.ts";
 
 // Milestone 12: how much one client can ask of the socket server (S28).
 
@@ -198,6 +198,7 @@ describe("changes during the handshake (S28)", () => {
   it("someone added meanwhile gets the chat's messages", async () => {
     const { owner, chatId } = await setup();
     const late = await createTestUser();
+    await allowGroupAdds(late);
     duringHandshake.run = () =>
       request(app)
         .post(`/api/chats/${chatId}/members`)

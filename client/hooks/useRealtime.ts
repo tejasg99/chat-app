@@ -11,8 +11,13 @@ import {
   applyReceipt,
   chatCache,
   chatKeys,
+  hidePresence,
+  inviteKeys,
   markDeleted,
+  removeInvite,
   setReactions,
+  unreadTotal,
+  upsertInvite,
 } from "@/lib/chatCache";
 import { refetchLatest } from "@/lib/liveQuery";
 import { confirmMessage, isViewingChat, markChatRead, retryFailed } from "@/lib/messaging";
@@ -21,7 +26,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useOutboxStore } from "@/stores/outboxStore";
 import { usePresenceStore } from "@/stores/presenceStore";
-import type { IChat } from "@/types";
+import type { IChat, IGroupInvite } from "@/types";
 
 // Typing indicators expire if the stop event never comes (sender went offline).
 // Senders repeat typing:start while they type (see useTyping).
@@ -77,6 +82,7 @@ export function useRealtime(): void {
       // The open conversation refetches now; others refetch when opened.
       refetchLatest(queryClient, chatKeys.list);
       refetchLatest(queryClient, chatKeys.allMessages);
+      refetchLatest(queryClient, inviteKeys.list);
       retryFailed();
       const active = useChatStore.getState().activeChatId;
       if (active && isViewingChat(active)) markChatRead(active);
@@ -98,7 +104,7 @@ export function useRealtime(): void {
 
       if (viewing) {
         markChatRead(message.chat);
-      } else {
+      } else if (!message.request) {
         showMessageNotification(message, cache.getChat(message.chat), me(), () =>
           router.push(`/chats/${message.chat}`),
         );
@@ -132,8 +138,13 @@ export function useRealtime(): void {
       const known = cache.getChat(chat._id);
       cache.upsertChat(chat);
       seedPresence(chat);
-      // Chats you created yourself are already on screen
-      if (!known && chat.createdBy !== me()) {
+      // Chats you created or joined yourself are already on screen, and a stranger's
+      // request waits quietly in Requests. A group you still have an invite to is one you joined
+      // (the server drops the invite right after this event).
+      const invites = queryClient.getQueryData<IGroupInvite[]>(inviteKeys.list);
+      const joined = invites?.some((i) => i.chatId === chat._id);
+      const mine = chat.createdBy === me() || joined;
+      if (!known && !mine && chat.request !== "incoming") {
         toast.message(
           chat.type === "group" ? `You were added to ${chat.name ?? "a group"}` : "New conversation",
         );
@@ -141,8 +152,13 @@ export function useRealtime(): void {
     });
 
     on("chat:updated", (chat) => {
+      const wasRequest = cache.getChat(chat._id)?.request === "incoming";
       cache.upsertChat(chat);
       seedPresence(chat);
+      // Accepted on another device: its photos can be shown now
+      if (wasRequest && !chat.request) {
+        refetchLatest(queryClient, chatKeys.messages(chat._id));
+      }
     });
 
     on("chat:removed", ({ chatId }) => {
@@ -154,14 +170,33 @@ export function useRealtime(): void {
         .filter((m) => m.chatId === chatId)
         .forEach((m) => useOutboxStore.getState().remove(m.clientId));
       if (useChatStore.getState().activeChatId === chatId) {
-        toast.message(`You're no longer in ${chat?.name ?? "this chat"}`);
+        // A deleted request goes because you deleted it
+        if (chat?.request !== "incoming") {
+          toast.message(`You're no longer in ${chat?.name ?? "this chat"}`);
+        }
         router.push("/chats");
       }
     });
 
+    on("invite:new", (invite) => cache.setInvites((list) => upsertInvite(list, invite)));
+    on("invite:removed", ({ chatId }) =>
+      cache.setInvites((list) => removeInvite(list, chatId)),
+    );
+
     // ── Presence & typing ───────────────────────────────────────────────────
     on("presence:snapshot", ({ online }) => presence().setInitialPresence(online));
     on("user:blocks", ({ blockedUsers }) => useAuthStore.getState().updateUser({ blockedUsers }));
+    on("user:privacy", ({ privacy }) => {
+      useAuthStore.getState().updateUser({ privacy });
+      // What you share decides what you see: receipts and last seen go both ways
+      refetchLatest(queryClient, chatKeys.list);
+    });
+    on("user:hidden", ({ userId }) => {
+      presence().hide(userId);
+      cache.setList((list) => hidePresence(list, userId));
+      Object.keys(presence().typingUsers).forEach((chatId) => stopTyping(chatId, userId));
+      void queryClient.invalidateQueries({ queryKey: ["user-profile", userId] });
+    });
     on("user:online", ({ userId }) => presence().setOnline(userId));
     on("user:offline", ({ userId, lastSeen }) => {
       presence().setOffline(userId, lastSeen);
@@ -195,8 +230,7 @@ export function useRealtime(): void {
   // ── Unread total in the tab title ─────────────────────────────────────────
   useEffect(() => {
     const update = () => {
-      const chats = queryClient.getQueryData<IChat[]>(chatKeys.list) ?? [];
-      setUnreadTitle(chats.reduce((sum, c) => sum + (c.unreadCount ?? 0), 0));
+      setUnreadTitle(unreadTotal(queryClient.getQueryData<IChat[]>(chatKeys.list)));
     };
     update();
     const unsubscribe = queryClient.getQueryCache().subscribe((event) => {

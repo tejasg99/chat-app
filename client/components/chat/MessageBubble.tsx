@@ -7,6 +7,7 @@ import {
   Clock,
   Copy,
   Flag,
+  ImageIcon,
   MoreHorizontal,
   Pencil,
   Reply,
@@ -179,6 +180,7 @@ export function MessageBubble({
       ) : isImage ? (
         <>
           <ImageMessage
+            messageId={message._id}
             src={message.content}
             size={message.image}
             senderName={message.sender.name}
@@ -199,6 +201,11 @@ export function MessageBubble({
             </div>
           )}
         </>
+      ) : message.type === "image" ? (
+        <span className="flex items-center gap-2 text-sm">
+          <ImageIcon aria-hidden="true" className="size-4 shrink-0 stroke-[1.5]" />
+          Photo. Accept the request to see it
+        </span>
       ) : (
         <p className="whitespace-pre-wrap">{message.content}</p>
       )}
@@ -254,6 +261,7 @@ export function MessageBubble({
                 content={message.replyTo.content}
                 messageType={message.replyTo.type}
                 isDeleted={message.replyTo.isDeleted}
+                isHidden={message.replyTo.hidden}
               />
             </div>
           )}

@@ -12,10 +12,10 @@ const PHOTO = {
 };
 
 // Journey 4: send a photo; the other person sees it render
-test("a photo sent in a DM renders for both people", async ({ browser, request }) => {
+test("a photo sent in a DM renders for both people", async ({ browser, request, baseURL }) => {
   const ned = await createUser(request, "Ned Photo");
   const mia = await newSignedInUser(browser, request, "Mia Photo");
-  await mia.api.directChat(ned);
+  await mia.api.directChat(ned, baseURL!);
   const nedIn = await signIn(browser, ned);
   await openChat(mia.page, "Ned Photo");
   await openChat(nedIn.page, "Mia Photo");
@@ -38,10 +38,11 @@ test("a photo sent in a DM renders for both people", async ({ browser, request }
 test("messages sent offline go out once on reconnect, and missed messages arrive", async ({
   browser,
   request,
+  baseURL,
 }) => {
   const pia = await createUser(request, "Pia Offline");
   const ola = await newSignedInUser(browser, request, "Ola Offline");
-  const chat = await ola.api.directChat(pia);
+  const chat = await ola.api.directChat(pia, baseURL!);
   const piaIn = await signIn(browser, pia);
   await openChat(ola.page, "Pia Offline");
   await openChat(piaIn.page, "Ola Offline");
@@ -73,10 +74,10 @@ test("messages sent offline go out once on reconnect, and missed messages arrive
 });
 
 // Journey 8: edit profile name and photo; the other person sees the change
-test("a changed name and photo show up for the other person", async ({ browser, request }) => {
+test("a changed name and photo show up for the other person", async ({ browser, request, baseURL }) => {
   const ria = await createUser(request, "Ria Profile");
   const quin = await newSignedInUser(browser, request, "Quin Profile");
-  const chat = await quin.api.directChat(ria);
+  const chat = await quin.api.directChat(ria, baseURL!);
   await quin.api.send(chat._id, "Hello from Quin");
   const riaIn = await signIn(browser, ria);
   await expect(riaIn.page.getByRole("link", { name: /Quin Profile/ })).toBeVisible();

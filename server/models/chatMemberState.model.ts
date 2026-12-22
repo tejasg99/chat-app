@@ -17,6 +17,8 @@ const chatMemberStateSchema = new Schema<IChatMemberState>(
     // null = never recorded (chats from before read state existed)
     lastReadAt: { type: Date, default: null },
     lastDeliveredAt: { type: Date, default: null },
+    // Set for people who join a group that hides its history from newcomers
+    historyFrom: { type: Date, default: undefined },
   },
   { versionKey: false },
 );

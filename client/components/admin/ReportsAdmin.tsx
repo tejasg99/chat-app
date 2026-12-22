@@ -10,6 +10,7 @@ import Link from "next/link";
 import { ReasonDialog, type ReasonRequest } from "./ReasonDialog";
 import { moderationLogKey } from "./ModerationLog";
 import { cn } from "@/lib/utils";
+import { photoSrc } from "@/lib/config";
 import { buttonVariants } from "@/components/ui/button";
 import type { ApiResponse, IAdminReport, ReportStatus } from "@/types";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -244,7 +245,7 @@ export function ReportsAdmin() {
                           </span>
                         ) : report.message.type === "image" ? (
                           <a
-                            href={report.message.content}
+                            href={photoSrc(report.message.content)}
                             target="_blank"
                             rel="noreferrer"
                             className="underline"

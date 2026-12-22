@@ -18,8 +18,12 @@ const { connect, waitFor } = useSocketServer();
 describe("public profiles (S1)", () => {
   it("never include email, role or block list", async () => {
     const [a, b] = await Promise.all([createTestUser(), createTestUser()]);
-    const res = await request(app).get(`/api/users/${b._id}`).set(authHeader(a)).expect(200);
-    expect(Object.keys(res.body.data).sort()).toEqual(
+    const profile = () => request(app).get(`/api/users/${b._id}`).set(authHeader(a)).expect(200);
+    // Someone you share no chat with is a name and a photo (S21)
+    expect(Object.keys((await profile()).body.data).sort()).toEqual(["_id", "avatar", "name"]);
+
+    await createDirectChat(a, b);
+    expect(Object.keys((await profile()).body.data).sort()).toEqual(
       ["_id", "avatar", "createdAt", "isOnline", "lastSeen", "name"].sort(),
     );
   });

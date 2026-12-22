@@ -7,19 +7,24 @@ const oid = (value: string) => new Types.ObjectId(value);
 /**
  * Starts (or restarts) members' state in a chat as fully read at `at`.
  * Used when a chat is created or people are added, so existing history
- * doesn't show up as unread.
+ * doesn't show up as unread. With `historyFrom`, they don't see anything older
+ * than that; without, whatever limit they had before is lifted.
  */
 export const initMemberStates = async (
   chatId: string,
   userIds: string[],
   at: Date,
+  historyFrom?: Date,
 ): Promise<void> => {
   if (userIds.length === 0) return;
   await ChatMemberState.bulkWrite(
     userIds.map((userId) => ({
       updateOne: {
         filter: { chat: oid(chatId), user: oid(userId) },
-        update: { $set: { lastReadAt: at, lastDeliveredAt: at } },
+        update: {
+          $set: { lastReadAt: at, lastDeliveredAt: at, ...(historyFrom && { historyFrom }) },
+          ...(!historyFrom && { $unset: { historyFrom: 1 } }),
+        },
         upsert: true,
       },
     })),

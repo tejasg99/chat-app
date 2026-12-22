@@ -14,6 +14,7 @@ import { MessageList } from "./MessageList";
 import { MessageInput, queueImage } from "./MessageInput";
 import { TypingIndicator } from "./TypingIndicator";
 import { DetailsPanel } from "./DetailsPanel";
+import { RequestBar } from "./RequestBar";
 import type { BlockState } from "./BlockedComposer";
 
 interface ChatWindowProps {
@@ -40,6 +41,8 @@ export function blockStateFor(
   if (blockedUsers.includes(other._id))
     return { kind: "byMe", userId: other._id, name: other.name };
   if (chat.blockedByOther) return { kind: "byThem" };
+  if (chat.request === "outgoing" && chat.requestMessagesLeft === 0)
+    return { kind: "waiting", name: other.name };
   return null;
 }
 
@@ -63,6 +66,13 @@ export function ChatWindow({ chat }: ChatWindowProps) {
       ),
     [chat, currentUser?._id, currentUser?.blockedUsers],
   );
+
+  // Nothing can be sent to someone whose request you haven't accepted
+  const requestFrom =
+    chat.request === "incoming" && !blocked
+      ? chat.members.find((m) => m._id !== currentUser?._id)
+      : undefined;
+  const readOnly = !!blocked || !!requestFrom;
 
   // ── Read receipts ─────────────────────────────────────────────────────────
   // Mark read on open, and again whenever the tab comes back into view.
@@ -96,7 +106,7 @@ export function ChatWindow({ chat }: ChatWindowProps) {
     if (!hasFiles(e)) return;
     e.preventDefault();
     setDragging(false);
-    if (blocked) return;
+    if (readOnly) return;
     const images = [...e.dataTransfer.files].filter((f) =>
       f.type.startsWith("image/"),
     );
@@ -113,7 +123,7 @@ export function ChatWindow({ chat }: ChatWindowProps) {
         <div
           className="bg-doodle relative flex h-full min-h-0 flex-col overflow-hidden"
           onDragOver={(e) => {
-            if (!hasFiles(e) || blocked) return;
+            if (!hasFiles(e) || readOnly) return;
             e.preventDefault();
             if (!dragging) setDragging(true);
           }}
@@ -128,22 +138,36 @@ export function ChatWindow({ chat }: ChatWindowProps) {
             chat={chat}
             chatName={chatName}
             onReply={startReply}
-            onReact={blocked ? undefined : handleReact}
+            onReact={readOnly ? undefined : handleReact}
             onEdit={startEdit}
           />
 
           <TypingIndicator names={typing.map((t) => t.name)} />
 
-          <MessageInput
-            // One input per chat: its text is that chat's draft
-            key={chat._id}
-            chatId={chat._id}
-            replyTo={replyTo}
-            onClearReply={() => setReplyTo(null)}
-            editing={editing}
-            onCancelEdit={() => setEditing(null)}
-            blocked={blocked}
-          />
+          {chat.request === "outgoing" && !blocked && (
+            <p className="px-4 pb-2 text-center text-xs text-muted-foreground">
+              {chatName} gets this as a request. You can send{" "}
+              {chat.requestMessagesLeft === 1
+                ? "1 message"
+                : `${chat.requestMessagesLeft ?? 0} messages`}{" "}
+              until they accept.
+            </p>
+          )}
+
+          {requestFrom ? (
+            <RequestBar chat={chat} from={requestFrom} />
+          ) : (
+            <MessageInput
+              // One input per chat: its text is that chat's draft
+              key={chat._id}
+              chatId={chat._id}
+              replyTo={replyTo}
+              onClearReply={() => setReplyTo(null)}
+              editing={editing}
+              onCancelEdit={() => setEditing(null)}
+              blocked={blocked}
+            />
+          )}
 
           {dragging && (
             <div className="pointer-events-none absolute inset-3 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-primary bg-background/90 text-sm font-medium text-foreground">

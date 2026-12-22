@@ -6,6 +6,7 @@ import { bubble, createUser, signIn } from "./support";
 test("the app works when opened by LAN address: sign-in posts, and live messages arrive", async ({
   browser,
   request,
+  baseURL,
 }) => {
   test.skip(!LAN_ADDRESS || !!process.env.E2E_BASE_URL, "needs a LAN address and the local E2E stack");
   const port = new URL(test.info().project.use.baseURL!).port;
@@ -16,7 +17,7 @@ test("the app works when opened by LAN address: sign-in posts, and live messages
     createUser(request, "Desk Friend"),
   ]);
   const friendIn = await signIn(browser, friend);
-  const chat = await friendIn.api.directChat(phoneUser);
+  const chat = await friendIn.api.directChat(phoneUser, baseURL!);
 
   const phone = await browser.newContext({ baseURL: lanURL });
   const page = await phone.newPage();

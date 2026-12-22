@@ -70,13 +70,13 @@ describe("createMessage", () => {
       replyTo: parent._id,
     } as never);
 
-    const created = toMessageDTO(reply);
+    const created = toMessageDTO(reply, { viewerId: ada._id.toString() });
     expect(created.sender.name).toBe("Ada");
     expect(created.replyTo).toMatchObject({ content: "lunch?", sender: { name: "Grace" } });
 
     // Same shape as the fetch path
     const [fetched] = await findMessagesByChat(chat.toString(), 1);
-    expect(toMessageDTO(fetched)).toEqual(created);
+    expect(toMessageDTO(fetched, { viewerId: ada._id.toString() })).toEqual(created);
   });
 });
 

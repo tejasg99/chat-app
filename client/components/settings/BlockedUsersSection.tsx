@@ -48,7 +48,7 @@ export function BlockedUsersSection() {
     <SettingsSection
       id="blocked"
       title="Blocked people"
-      description="People you've blocked can't message you, and you can't message them."
+      description="They can't message you, see your photo or tell when you're online, and you can't message them."
     >
       {isLoading ? (
         <div className="space-y-2">

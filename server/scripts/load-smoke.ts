@@ -128,6 +128,8 @@ const run = async () => {
     const { chat } = await getOrCreateDirectChatService({
       currentUserId: users[i]._id.toString(),
       targetUserId: users[i + 1]._id.toString(),
+      // An ordinary chat, not a request with a message limit
+      matched: true,
     });
     pairs.push({ a: i, b: i + 1, chatId: chat._id });
   }

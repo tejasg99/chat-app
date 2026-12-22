@@ -64,7 +64,7 @@ For staging, apply the Blueprint a second time and rename the service, or duplic
    - `API_PROXY_TARGET` = `https://<service>.onrender.com` (no `/api`, no trailing slash)
    - `NEXT_PUBLIC_SOCKET_URL` = the same origin
    - `WEB_PROXY_SECRET` = the same value as on the API. Never give it a `NEXT_PUBLIC_` name
-   - `CLOUDINARY_CLOUD_NAME` = the same value as on the API, or `none` if photo uploads are off. The web app loads photos from this cloud only
+   - `CLOUDINARY_CLOUD_NAME` = the same value as on the API, or `none` if photo uploads are off. The web app loads avatars from this cloud only; message photos come through the API
    - leave `NEXT_PUBLIC_API_URL` unset, so the browser uses the same-origin `/api` rewrite
 3. Deploy, then make sure the API's `CLIENT_URL` is exactly this origin (scheme and host, no path).
 
@@ -107,6 +107,12 @@ Merges to `main` deploy both apps automatically (Vercel and Render auto-deploy).
   - The Content Security Policy is enforced from the first build. To watch it first, set `CSP_REPORT_ONLY=true` on Vercel and redeploy: browsers then log violations to their console and block nothing. Go through sign-in (Google too), a chat with photos, and Settings, then remove the variable and redeploy.
   - Deploy the web app before the API, or together. An open tab from before this release keeps working only if its WebSocket connects, since long-polling is gone; reloading the page fixes one that can't.
 
+- [ ] **Milestone 13 only:**
+  - Deploy the API and the web app together. An open tab from before this release can't show new photos until it's reloaded.
+  - Right after the deploy, run `migrate:indexes` (search still matches parts of email addresses until it has run), then `migrate:photos`. Photos not moved yet keep showing, but their old public links keep working too.
+  - Photos of messages that were deleted before this release are still public in Cloudinary, and nothing in the database points at them any more. After `migrate:photos` has moved everything, what's left as type `upload` in the `chat-app/messages` folder is those, plus any the script listed as shared or failed. Deal with the listed ones first, then delete the rest by hand in the Cloudinary console.
+  - Photos now pass through the API, so watch its outgoing traffic.
+
 **Migrations.** Run them in a Render shell (or `docker run` of the image) against the environment's database. Every script is a dry run unless given `--apply`, and is safe to re-run.
 
 | Order | Command | When it's needed |
@@ -115,6 +121,7 @@ Merges to `main` deploy both apps automatically (Vercel and Render auto-deploy).
 | 2 | `npm run migrate:indexes:prod` then `-- --apply` | Every release that changes an index. Creates missing indexes (the sessions TTL index, chat-member read state, the DM unique key) and drops replaced ones, which the app's startup never does. |
 | 3 | `npm run migrate:legacy-tokens:prod` then `-- --apply` | Once, for databases from before Milestone 2. Removes plaintext refresh tokens from user documents. Those users sign in once more. |
 | 4 | `npm run migrate:avatars:prod` then `-- --apply` | Once, for databases from before Milestone 10, after the new version is live. Clears avatars that point at other people's servers, and stores the Cloudinary id of our own uploads so they're deleted when replaced. Lists photos used by several profiles for a person to check. |
+| 5 | `npm run migrate:photos:prod` then `-- --apply` | Once, for databases from before Milestone 13, after the new version is live. Makes message photos private in Cloudinary, so their old public links stop working. Lists photos used by messages from different people and photos on other servers, and leaves those alone. |
 
 For Milestone 10, step 2 also replaces the Google id index with a unique one. It stops with a duplicate key error if two accounts share a Google login; merge those by hand first.
 
@@ -125,13 +132,13 @@ Nothing needs a migration for unread counts: chat-member read state (`lastReadAt
 - [ ] Staging smoke: Actions → *Staging smoke* → Run workflow (the URL defaults to the `STAGING_URL` repository variable). Locally: `E2E_BASE_URL=https://<staging web> npm run test:e2e:smoke` in `client/`. It runs the `@smoke` journeys: sign-in page, the signed-out redirect, a wrong password, a live DM between two people (typing, presence, receipts), and reply, react and delete. Each run signs up a few `@e2e.test` users on that deploy.
 - [ ] Sign in on production by hand, send a message from two browsers, and check the socket stays connected for more than 15 minutes (one access-token lifetime).
 
-**Rollback.** Redeploy the previous build from the Render and Vercel dashboards. Migrations above only add fields and indexes or remove dead data, so the previous build runs against a migrated database. Don't roll the web app back past Milestone 10 while the API stays on it: the older web app doesn't send `WEB_PROXY_SECRET`, so every API call would fail. Roll back the API first.
+**Rollback.** Redeploy the previous build from the Render and Vercel dashboards. Migrations above only add fields and indexes or remove dead data, so the previous build runs against a migrated database. Don't roll the web app back past Milestone 10 while the API stays on it: the older web app doesn't send `WEB_PROXY_SECRET`, so every API call would fail. Roll back the API first. An API from before Milestone 13 can't show photos sent since, or moved by `migrate:photos`, and it ignores privacy settings, so prefer fixing forward.
 
 ## Backups and retention
 
 - **Backups.** Atlas M10 and larger take continuous cloud backups with point-in-time restore; turn them on and keep at least 7 days. M0/M2/M5 have no backups: take a nightly `mongodump --uri "$MONGODB_URI" --gzip --archive=chat2vent-$(date +%F).gz` from a scheduled job and keep the files outside Atlas (14 dailies, 8 weeklies). Restore into a scratch database once to know it works.
 - **Redis** holds nothing that needs a backup: profile cache, presence, rate-limit buckets and Socket.io pub/sub all rebuild themselves.
-- **Uploads** live in Cloudinary. Replaced or deleted avatars are removed there. Photos stay in Cloudinary after their message is deleted: nothing removes them yet.
+- **Uploads** live in Cloudinary. Replaced or deleted avatars are removed there. Message photos are private there (type `authenticated`) and are deleted with their message; a deletion that fails is logged, not retried.
 - **What the database expires by itself.** Sessions are removed by a TTL index when they expire (7 days idle by default, `JWT_REFRESH_EXPIRES_IN`). One-time sign-in codes for the native app live in Redis for 60 seconds.
 - **What it keeps.** Messages (deleted ones as tombstones with the content cleared), chats, reports and deleted accounts (anonymised as "Deleted account" so conversations stay intact) are kept with no time limit. If you need a retention period, add a scheduled job that deletes messages older than it, and say so in the privacy notice.
 - **Logs.** Request logs carry a request id, path, status and user id, but not IPs unless `LOG_CLIENT_IP` is on. Keep host log retention short.

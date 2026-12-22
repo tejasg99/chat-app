@@ -123,7 +123,9 @@ export function NewGroupChatModal({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>New group</DialogTitle>
-          <DialogDescription>Up to 50 people, including you</DialogDescription>
+          <DialogDescription>
+            Up to 50 people, including you. Some people choose to get an invite first
+          </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-1.5">

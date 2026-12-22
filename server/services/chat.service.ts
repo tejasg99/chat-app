@@ -8,98 +8,36 @@ import {
   findChatById,
   findChatByIdWithMembers,
   findChatsByUserId,
+  findSharedChats,
   createChat,
   createDirectChatOnce,
   isChatMember,
+  addGroupInvites,
   addMembersToGroup,
   removeMemberFromGroup,
   replaceGroupAvatar,
-  renameGroup,
+  updateGroupSettings,
   addGroupAdmin,
   removeGroupAdmin,
   deactivateChat,
 } from "../repositories/chat.repository.ts";
 import { findUserById } from "../repositories/auth.repository.ts";
-import { findUserGates, findUserNames } from "../repositories/user.repository.ts";
-import { assertCanAddToGroup, pairBlockState } from "./block.service.ts";
+import { findUserNames } from "../repositories/user.repository.ts";
+import { firstMessageGoesTo, pairBlockState, sortGroupAdditions } from "./block.service.ts";
+import { chatDTOFor, chatDTOsFor, memberIdsOf, sendChatUpdate } from "./chatView.service.ts";
+import { announceInvites, removeInvite } from "./invite.service.ts";
+import { acceptRequestService } from "./request.service.ts";
 import { postSystemMessage, type SystemPerson } from "./message.service.ts";
-import {
-  deleteMemberState,
-  findStatesForChats,
-  initMemberStates,
-} from "../repositories/chatMemberState.repository.ts";
-import { countUnreadByChat } from "../repositories/message.repository.ts";
-import { joinChatRoom, leaveChatRoom, toChat, toUsers } from "../sockets/realtime.ts";
-import { toChatDTO } from "../utils/serializers.ts";
+import { deleteMemberState, initMemberStates } from "../repositories/chatMemberState.repository.ts";
+import { joinChatRoom, leaveChatRoom, toUsers } from "../sockets/realtime.ts";
 import { discardImage } from "./upload.service.ts";
 import type {
   AvatarImage,
   ChatDTO,
   IChat,
-  IChatMemberState,
   CreateDirectChatInput,
   CreateGroupChatInput,
 } from "../types/index.ts";
-
-const memberIdsOf = (chat: IChat): string[] =>
-  chat.members.map((m) => String((m as unknown as { _id?: unknown })._id ?? m));
-
-const groupStatesByChat = (states: IChatMemberState[]): Map<string, IChatMemberState[]> => {
-  const byChat = new Map<string, IChatMemberState[]>();
-  for (const state of states) {
-    const key = state.chat.toString();
-    byChat.set(key, [...(byChat.get(key) ?? []), state]);
-  }
-  return byChat;
-};
-
-/** Chats as `userId` sees them: with every member's read state and their own unread count. */
-const toChatDTOsFor = async (userId: string, chats: IChat[]): Promise<ChatDTO[]> => {
-  const chatIds = chats.map((c) => c._id.toString());
-  const byChat = groupStatesByChat(await findStatesForChats(chatIds));
-
-  const [counts, blockedBy] = await Promise.all([
-    countUnreadByChat(
-      userId,
-      chatIds.map((chatId) => ({
-        chatId,
-        lastReadAt:
-          byChat.get(chatId)?.find((s) => s.user.toString() === userId)?.lastReadAt ?? null,
-      })),
-    ),
-    usersBlocking(userId, chats),
-  ]);
-
-  return chats.map((chat) => {
-    const chatId = chat._id.toString();
-    const other =
-      chat.type === "direct" ? memberIdsOf(chat).find((id) => id !== userId) : undefined;
-    return toChatDTO(chat, {
-      readStates: byChat.get(chatId) ?? [],
-      unreadCount: counts.get(chatId) ?? 0,
-      ...(other && { blockedByOther: blockedBy.has(other) }),
-    });
-  });
-};
-
-/** The people in `userId`'s direct chats who have blocked them. */
-const usersBlocking = async (userId: string, chats: IChat[]): Promise<Set<string>> => {
-  const others = chats
-    .filter((c) => c.type === "direct")
-    .map((c) => memberIdsOf(c).find((id) => id !== userId))
-    .filter((id): id is string => !!id);
-  if (others.length === 0) return new Set();
-  const gates = await findUserGates(others);
-  return new Set(
-    gates
-      .filter((u) => (u.blockedUsers ?? []).some((id) => id.toString() === userId))
-      .map((u) => u._id.toString()),
-  );
-};
-
-/** One chat as `userId` sees it (per-user fields included). */
-export const chatDTOFor = async (userId: string, chat: IChat): Promise<ChatDTO> =>
-  (await toChatDTOsFor(userId, [chat]))[0];
 
 /** Names for system messages, in the order given. */
 const people = async (ids: string[]): Promise<SystemPerson[]> => {
@@ -133,39 +71,41 @@ const requireGroupAdmin = async (
   return chat;
 };
 
-const broadcastUpdate = async (chat: IChat): Promise<ChatDTO> => {
-  const dto = await toSharedChatDTO(chat);
-  toChat(chat._id.toString()).emit("chat:updated", dto);
-  return dto;
+/** Sends members the changed chat, and returns it as `viewerId` sees it. */
+const broadcastUpdate = async (chat: IChat, viewerId: string): Promise<ChatDTO> => {
+  await sendChatUpdate(chat);
+  return chatDTOFor(viewerId, chat);
 };
 
-/** A chat without per-user fields, for broadcasting to many members. */
-const toSharedChatDTO = async (chat: IChat): Promise<ChatDTO> =>
-  toChatDTO(chat, { readStates: await findStatesForChats([chat._id.toString()]) });
+const sendNewChat = async (chat: IChat, userIds: string[]): Promise<void> => {
+  for (const id of userIds) toUsers([id]).emit("chat:new", await chatDTOFor(id, chat));
+};
 
 /**
  * Brings a brand-new chat to life for its members: everything counts as read,
- * their sockets join the room, and each of their tabs gets `chat:new`.
+ * their sockets join the room, and each of their tabs gets `chat:new`. Someone
+ * with a message request hears of it with the first message instead.
  */
-const announceNewChat = async (chat: IChat): Promise<ChatDTO> => {
+const announceNewChat = async (chat: IChat): Promise<void> => {
   const chatId = chat._id.toString();
   const members = memberIdsOf(chat);
   await initMemberStates(chatId, members, new Date());
-
-  const dto = { ...(await toSharedChatDTO(chat)), unreadCount: 0 };
   joinChatRoom(members, chatId);
-  toUsers(members).emit("chat:new", dto);
-  return dto;
+  await sendNewChat(
+    chat,
+    members.filter((id) => chat.request?.to.toString() !== id),
+  );
 };
 
 // ─── Create or fetch a direct (1:1) chat ─────────────────────────────────────
 // An existing chat is always returned (its history stays readable), but a new
-// one can't be started with someone either side has blocked.
+// one can't be started with someone either side has blocked. A new one with
+// someone you share no chat with is a message request (request.service.ts).
 
 export const getOrCreateDirectChatService = async (
   input: CreateDirectChatInput,
 ): Promise<{ chat: ChatDTO; isNew: boolean }> => {
-  const { currentUserId, targetUserId, beforeCreate } = input;
+  const { currentUserId, targetUserId, beforeCreate, matched = false } = input;
 
   if (currentUserId === targetUserId) {
     throw new ApiError(400, "Cannot create a chat with yourself");
@@ -178,6 +118,14 @@ export const getOrCreateDirectChatService = async (
   // Return existing chat if one already exists
   const existing = await findDirectChat(currentUserId, targetUserId);
   if (existing) {
+    // Their request never got anywhere (nothing written, or deleted) and now the other
+    // person wants to talk: that's a yes
+    const { request } = existing;
+    const isMine = request?.to.toString() === currentUserId;
+    if (request && isMine && (matched || request.declinedAt || request.count === 0)) {
+      const chat = await acceptRequestService(existing._id.toString(), currentUserId);
+      return { chat, isNew: false };
+    }
     const populated = await findChatByIdWithMembers(existing._id.toString());
     return { chat: await chatDTOFor(currentUserId, populated!), isNew: false };
   }
@@ -187,6 +135,7 @@ export const getOrCreateDirectChatService = async (
   if (state.aBlockedB) throw new ApiError(403, "Unblock this person to message them");
   if (state.bBlockedA) throw new ApiError(403, "You can't message this person");
 
+  const goesTo = matched ? "chat" : await firstMessageGoesTo(currentUserId, targetUserId);
   await beforeCreate?.();
 
   const { chat, created } = await createDirectChatOnce({
@@ -194,18 +143,26 @@ export const getOrCreateDirectChatService = async (
     members: [currentUserId, targetUserId],
     admins: [],
     createdBy: currentUserId as unknown as never,
+    ...(goesTo === "requests" && {
+      request: {
+        from: currentUserId as unknown as never,
+        to: targetUserId as unknown as never,
+        count: 0,
+      },
+    }),
   });
 
   const populated = await findChatByIdWithMembers(chat._id.toString());
   // Lost a race with the other person starting the same chat: theirs is ours
   if (!created) return { chat: await chatDTOFor(currentUserId, populated!), isNew: false };
-  return { chat: await announceNewChat(populated!), isNew: true };
+  await announceNewChat(populated!);
+  return { chat: await chatDTOFor(currentUserId, populated!), isNew: true };
 };
 
 // ─── Create a group chat ──────────────────────────────────────────────────────
 
 export const createGroupChatService = async (input: CreateGroupChatInput): Promise<ChatDTO> => {
-  const { name, members, createdBy } = input;
+  const { name, members, createdBy, hideHistory } = input;
 
   // Ensure creator is always in the members list
   const uniqueMembers = [...new Set([createdBy, ...members])];
@@ -219,7 +176,7 @@ export const createGroupChatService = async (input: CreateGroupChatInput): Promi
   if (!uniqueMembers.every(isObjectId)) {
     throw new ApiError(400, "Invalid member id");
   }
-  await assertCanAddToGroup(
+  const { add, invite } = await sortGroupAdditions(
     createdBy,
     uniqueMembers.filter((id) => id !== createdBy),
   );
@@ -227,17 +184,21 @@ export const createGroupChatService = async (input: CreateGroupChatInput): Promi
   const chat = await createChat({
     type: "group",
     name,
-    members: uniqueMembers as unknown as never,
+    members: [createdBy, ...add] as unknown as never,
     admins: [createdBy as unknown as never],
     createdBy: createdBy as unknown as never,
+    ...(hideHistory !== undefined && { hideHistory }),
   });
 
   const chatId = chat._id.toString();
+  await addGroupInvites(chatId, invite, createdBy);
   const [creator] = await people([createdBy]);
-  await postSystemMessage(chatId, "group_created", creator, [], name);
+  await postSystemMessage(chatId, "group_created", creator, [], name, { silent: true });
 
   const populated = await findChatByIdWithMembers(chatId);
-  return announceNewChat(populated!);
+  await announceNewChat(populated!);
+  await announceInvites(chatId, invite);
+  return chatDTOFor(createdBy, populated!);
 };
 
 // ─── Get all chats for the current user ──────────────────────────────────────
@@ -247,7 +208,7 @@ export const createGroupChatService = async (input: CreateGroupChatInput): Promi
 export const getUserChatsService = async (
   userId: string,
   page: { limit?: number; before?: Date } = {},
-): Promise<ChatDTO[]> => toChatDTOsFor(userId, await findChatsByUserId(userId, page));
+): Promise<ChatDTO[]> => chatDTOsFor(userId, await findChatsByUserId(userId, page));
 
 // ─── Get a single chat (must be a member) ────────────────────────────────────
 
@@ -275,34 +236,52 @@ export const addMembersService = async (
   const chat = await requireGroupAdmin(chatId, requesterId, "add members");
 
   const existing = new Set(memberIdsOf(chat));
-  const added = [...new Set(memberIds)].filter((id) => !existing.has(id));
-  if (added.length === 0) throw new ApiError(400, "Everyone you picked is already in the group");
-  if (existing.size + added.length > MAX_GROUP_MEMBERS) {
+  const invited = new Set((chat.invites ?? []).map((i) => i.user.toString()));
+  const picked = [...new Set(memberIds)].filter((id) => !existing.has(id));
+  if (picked.length === 0) throw new ApiError(400, "Everyone you picked is already in the group");
+  const taken = existing.size + invited.size;
+  // Someone with an invite already has a place
+  if (taken + picked.filter((id) => !invited.has(id)).length > MAX_GROUP_MEMBERS) {
     throw new ApiError(
       400,
-      `A group can have at most ${MAX_GROUP_MEMBERS} members (${MAX_GROUP_MEMBERS - existing.size} more can join)`,
+      `A group can have at most ${MAX_GROUP_MEMBERS} members (${MAX_GROUP_MEMBERS - taken} more can join)`,
     );
   }
-  await assertCanAddToGroup(requesterId, added);
+  const { add: added, invite } = await sortGroupAdditions(requesterId, picked);
+  const newlyInvited = invite.filter((id) => !invited.has(id));
+  if (added.length === 0 && newlyInvited.length === 0) {
+    throw new ApiError(400, "Everyone you picked has already been invited");
+  }
 
-  const updated = await addMembersToGroup(chatId, added);
-  await initMemberStates(chatId, added, new Date());
-  const dto = await toSharedChatDTO(updated!);
+  await addGroupInvites(chatId, newlyInvited, requesterId);
+  if (added.length > 0) {
+    // Before the membership, so there is no moment where they are in without their limit
+    const at = new Date();
+    await initMemberStates(chatId, added, at, chat.hideHistory === false ? undefined : at);
+    await addMembersToGroup(chatId, added);
+  }
+  const updated = (await findChatByIdWithMembers(chatId))!;
 
   // Existing members see the new member list; new members get the whole chat
-  toChat(chatId).emit("chat:updated", dto);
+  await sendChatUpdate(updated, [...existing]);
   joinChatRoom(added, chatId);
-  toUsers(added).emit("chat:new", { ...dto, unreadCount: 0 });
+  await sendNewChat(updated, added);
+  for (const userId of added.filter((id) => invited.has(id))) {
+    toUsers([userId]).emit("invite:removed", { chatId });
+  }
+  await announceInvites(chatId, newlyInvited);
 
-  const [actor, ...targets] = await people([requesterId, ...added]);
-  await postSystemMessage(chatId, "member_added", actor, targets);
-  return dto;
+  if (added.length > 0) {
+    const [actor, ...targets] = await people([requesterId, ...added]);
+    await postSystemMessage(chatId, "member_added", actor, targets);
+  }
+  return chatDTOFor(requesterId, updated);
 };
 
 // ─── Remove a member, or leave ───────────────────────────────────────────────
 // Admins can remove anyone; anyone can remove themselves (leave). If the last
 // admin goes, the longest-standing member becomes admin. A group nobody is
-// left in is closed.
+// left in is closed. An admin can also take back an invite this way.
 
 export const removeMemberService = async (
   chatId: string,
@@ -320,7 +299,10 @@ export const removeMemberService = async (
     throw new ApiError(403, "Only admins can remove other members");
   }
   if (!memberIdsOf(chat).includes(memberId)) {
-    throw new ApiError(404, "That person isn't in this group");
+    if (!(await removeInvite(chatId, memberId))) {
+      throw new ApiError(404, "That person isn't in this group");
+    }
+    return chatDTOFor(requesterId, (await findChatByIdWithMembers(chatId))!);
   }
 
   const [actor, target] = await people([requesterId, memberId]);
@@ -334,6 +316,10 @@ export const removeMemberService = async (
   const remaining = updated ? memberIdsOf(updated) : [];
   if (remaining.length === 0) {
     await deactivateChat(chatId);
+    // Nobody is left to join
+    for (const invite of chat.invites ?? []) {
+      toUsers([invite.user.toString()]).emit("invite:removed", { chatId });
+    }
     return null;
   }
 
@@ -348,23 +334,32 @@ export const removeMemberService = async (
     await postSystemMessage(chatId, "admin_assigned", heirPerson);
   }
 
-  return broadcastUpdate(updated!);
+  const dto = await broadcastUpdate(updated!, requesterId);
+  // Whoever left has no business with the group any more
+  return isSelf ? null : dto;
 };
 
-// ─── Rename a group ───────────────────────────────────────────────────────────
+// ─── Change a group's name or settings ────────────────────────────────────────
 
-export const renameGroupService = async (
+export const updateGroupService = async (
   chatId: string,
   requesterId: string,
-  name: string,
+  settings: { name?: string; hideHistory?: boolean },
 ): Promise<ChatDTO> => {
-  const chat = await requireGroupAdmin(chatId, requesterId, "rename the group");
-  if (chat.name === name) return toSharedChatDTO((await findChatByIdWithMembers(chatId))!);
+  const chat = await requireGroupAdmin(chatId, requesterId, "change the group");
+  const renamed = settings.name !== undefined && settings.name !== chat.name;
+  const historyChanged =
+    settings.hideHistory !== undefined && settings.hideHistory !== (chat.hideHistory !== false);
+  if (!renamed && !historyChanged) {
+    return chatDTOFor(requesterId, (await findChatByIdWithMembers(chatId))!);
+  }
 
-  const updated = await renameGroup(chatId, name);
-  const dto = await broadcastUpdate(updated!);
-  const [actor] = await people([requesterId]);
-  await postSystemMessage(chatId, "group_renamed", actor, [], name);
+  const updated = await updateGroupSettings(chatId, settings);
+  const dto = await broadcastUpdate(updated!, requesterId);
+  if (renamed) {
+    const [actor] = await people([requesterId]);
+    await postSystemMessage(chatId, "group_renamed", actor, [], settings.name);
+  }
   return dto;
 };
 
@@ -390,7 +385,7 @@ export const setAdminService = async (
 
   const already = isAdminOf(chat, memberId);
   if (makeAdmin === already) {
-    return toSharedChatDTO((await findChatByIdWithMembers(chatId))!);
+    return chatDTOFor(requesterId, (await findChatByIdWithMembers(chatId))!);
   }
   if (!makeAdmin && chat.admins.length <= 1) {
     throw new ApiError(400, "A group needs at least one admin. Make someone else admin first.");
@@ -399,7 +394,7 @@ export const setAdminService = async (
   const updated = makeAdmin
     ? await addGroupAdmin(chatId, memberId)
     : await removeGroupAdmin(chatId, memberId);
-  const dto = await broadcastUpdate(updated!);
+  const dto = await broadcastUpdate(updated!, requesterId);
 
   const [actor, target] = await people([requesterId, memberId]);
   await postSystemMessage(chatId, makeAdmin ? "admin_promoted" : "admin_demoted", actor, [target]);
@@ -425,22 +420,16 @@ export const updateGroupAvatarService = async (
 
   const before = await replaceGroupAvatar(chatId, image);
   await discardImage(before?.avatarPublicId);
-  const dto = await broadcastUpdate((await findChatByIdWithMembers(chatId))!);
+  const dto = await broadcastUpdate((await findChatByIdWithMembers(chatId))!, requesterId);
   const [actor] = await people([requesterId]);
   await postSystemMessage(chatId, "group_avatar_changed", actor);
   return dto;
 };
 
 // ─── Blocking ─────────────────────────────────────────────────────────────────
-// After a block or unblock, both people's copies of their direct chat (if
-// any) refresh: the blocked person learns they can't send any more.
+// After a block or unblock, both people get every chat they share again: avatars,
+// receipts, presence and whether they can send all depend on it.
 
-export const refreshDirectChatFor = async (a: string, b: string): Promise<void> => {
-  const existing = await findDirectChat(a, b);
-  if (!existing) return;
-  const chat = await findChatByIdWithMembers(existing._id.toString());
-  if (!chat) return;
-  const [forA, forB] = await Promise.all([chatDTOFor(a, chat), chatDTOFor(b, chat)]);
-  toUsers([a]).emit("chat:updated", forA);
-  toUsers([b]).emit("chat:updated", forB);
+export const refreshSharedChats = async (a: string, b: string): Promise<void> => {
+  for (const chat of await findSharedChats(a, b)) await sendChatUpdate(chat, [a, b]);
 };

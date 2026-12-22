@@ -2,8 +2,8 @@ import { v2 as cloudinary } from "cloudinary";
 import { env, features } from "../config/env.ts";
 import { ApiError } from "../utils/ApiError.ts";
 import { logger } from "../utils/logger.ts";
-import type { UploadResult } from "../types/index.ts";
-import { storeInMemory } from "./memoryUpload.service.ts";
+import type { StoredPhoto, UploadResult } from "../types/index.ts";
+import { dropFromMemory, storeInMemory } from "./memoryUpload.service.ts";
 
 const useMemory = env.uploadDriver === "memory";
 
@@ -25,17 +25,21 @@ const assertUploadsEnabled = (): void => {
 };
 
 // ─── Upload a buffer to Cloudinary ────────────────────────────────────────────
+// `isPrivate` files have no public address: Cloudinary serves them only to requests
+// signed with our API secret (signedPhotoUrl below)
 export const uploadImageService = async (
   fileBuffer: Buffer,
   folder: string = "chat-app",
+  { isPrivate = false }: { isPrivate?: boolean } = {},
 ): Promise<UploadResult> => {
   assertUploadsEnabled();
-  if (useMemory) return storeInMemory(fileBuffer);
+  if (useMemory) return storeInMemory(fileBuffer, isPrivate);
   return new Promise((resolve, reject) => {
     const uploadStream = cloudinary.uploader.upload_stream(
       {
         folder,
         resource_type: "image",
+        ...(isPrivate && { type: "authenticated" }),
         allowed_formats: ["jpg", "jpeg", "png", "gif", "webp"],
         max_bytes: 5 * 1024 * 1024, // 5MB cap enforced on Cloudinary side too
         transformation: [
@@ -51,6 +55,7 @@ export const uploadImageService = async (
           return reject(new ApiError(500, "Image upload failed"));
         }
         resolve({
+          version: result.version,
           url: result.secure_url,
           publicId: result.public_id,
           width: result.width,
@@ -99,6 +104,67 @@ export const uploadAvatarService = async (fileBuffer: Buffer): Promise<UploadRes
 
     uploadStream.end(fileBuffer);
   });
+};
+
+// ─── Message photos ───────────────────────────────────────────────────────────
+
+export const uploadPhotoService = async (fileBuffer: Buffer): Promise<StoredPhoto> => {
+  const { publicId, version, format, width, height } = await uploadImageService(
+    fileBuffer,
+    "chat-app/messages",
+    { isPrivate: true },
+  );
+  return {
+    publicId,
+    ...(version && { version }),
+    ...(format && { format }),
+    ...(width && height && { width, height }),
+  };
+};
+
+/** The address this server fetches a private photo from. Works for good, so never send it out. */
+export const signedPhotoUrl = ({ publicId, version, format }: StoredPhoto): string =>
+  cloudinary.url(publicId!, {
+    type: "authenticated",
+    resource_type: "image",
+    sign_url: true,
+    secure: true,
+    ...(version && { version }),
+    ...(format && { format }),
+  });
+
+/** Deletes the file behind a deleted message. Best effort, like discardImage. */
+export const discardPhoto = async (photo: StoredPhoto | undefined): Promise<void> => {
+  const publicId = photo?.publicId;
+  if (!publicId || !features.uploads) return;
+  if (useMemory) return dropFromMemory(publicId);
+  try {
+    // `invalidate` also clears the copies on Cloudinary's CDN
+    await cloudinary.uploader.destroy(publicId, { type: "authenticated", invalidate: true });
+  } catch (err) {
+    logger.warn({ err, publicId }, "Couldn't delete a photo from Cloudinary");
+  }
+};
+
+/** Makes a public upload private (scripts/make-photos-private.ts). Returns its new version. */
+export const makePhotoPrivate = async (
+  publicId: string,
+): Promise<{ version?: number; format?: string }> => {
+  try {
+    return await cloudinary.uploader.rename(publicId, publicId, {
+      resource_type: "image",
+      type: "upload",
+      to_type: "authenticated",
+      invalidate: true,
+    });
+  } catch (err) {
+    // Moved by an earlier run that stopped before it could write that down
+    try {
+      return await cloudinary.api.resource(publicId, { type: "authenticated" });
+    } catch {
+      throw err;
+    }
+  }
 };
 
 // ─── Delete an image from Cloudinary ─────────────────────────────────────────

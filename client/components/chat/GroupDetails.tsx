@@ -22,8 +22,9 @@ import { chatCache } from "@/lib/chatCache";
 import { apiErrorMessage } from "@/lib/errors";
 import { imageFileError } from "@/lib/messaging";
 import { useAuthStore } from "@/stores/authStore";
-import type { ApiResponse, IChat, IPublicUser } from "@/types";
+import type { ApiResponse, IChat, IPublicUser, IUserSummary } from "@/types";
 import { UserAvatar } from "@/components/user/UserAvatar";
+import { SwitchRow } from "@/components/settings/controls";
 import { ImageUploadButton } from "@/components/shared/ImageUploadButton";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -144,6 +145,25 @@ export function GroupDetails({
           `/chats/${chat._id}/members/${member._id}`,
         ),
       "Couldn't remove them. Try again",
+    );
+    if (res) store(res.data.data);
+  }
+
+  async function cancelInvite(person: IUserSummary) {
+    const res = await run(
+      `invite:${person._id}`,
+      () =>
+        api.delete<ApiResponse<IChat | null>>(`/chats/${chat._id}/members/${person._id}`),
+      "Couldn't cancel the invite. Try again",
+    );
+    if (res) store(res.data.data);
+  }
+
+  async function setHideHistory(hideHistory: boolean) {
+    const res = await run(
+      "history",
+      () => api.patch<ApiResponse<IChat>>(`/chats/${chat._id}`, { hideHistory }),
+      "Couldn't change that setting. Try again",
     );
     if (res) store(res.data.data);
   }
@@ -328,6 +348,43 @@ export function GroupDetails({
           })}
         </ul>
       </div>
+
+      {isAdmin && !!chat.invited?.length && (
+        <div className="mt-4 px-2">
+          <p className="px-2 pb-2 text-xs text-muted-foreground">Invited</p>
+          <ul aria-label="Invited">
+            {chat.invited.map((person) => (
+              <li key={person._id} className="flex h-12 items-center gap-3 px-2">
+                <UserAvatar name={person.name} avatar={person.avatar} size="sm" />
+                <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                  {person.name}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void cancelInvite(person)}
+                  disabled={busy === `invite:${person._id}`}
+                  aria-label={`Cancel ${person.name}'s invite`}
+                >
+                  Cancel
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {isAdmin && (
+        <div className="mt-4 border-t border-border px-4 pt-4">
+          <SwitchRow
+            title="Hide earlier messages"
+            description="New members see only what's sent after they join"
+            checked={chat.hideHistory ?? true}
+            onChange={(on) => void setHideHistory(on)}
+            disabled={busy === "history"}
+          />
+        </div>
+      )}
 
       {/* Leave */}
       <div className="mt-4 flex flex-col gap-1 border-t border-border px-2 pt-2 pb-4">

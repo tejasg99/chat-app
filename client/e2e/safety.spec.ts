@@ -2,10 +2,14 @@ import { test, expect } from "@playwright/test";
 import { bubble, createUser, makeAdmin, newSignedInUser, openChat, sendMessage, signIn } from "./support";
 
 // Journey 6: a blocked user can't message; unblocking restores it
-test("blocking stops messages both ways and unblocking restores them", async ({ browser, request }) => {
+test("blocking stops messages both ways and unblocking restores them", async ({
+  browser,
+  request,
+  baseURL,
+}) => {
   const lou = await createUser(request, "Lou Block");
   const kai = await newSignedInUser(browser, request, "Kai Block");
-  const chat = await kai.api.directChat(lou);
+  const chat = await kai.api.directChat(lou, baseURL!);
   await kai.api.send(chat._id, "See you at the market");
   const louIn = await signIn(browser, lou);
 
@@ -48,13 +52,14 @@ async function accessToken(request: import("@playwright/test").APIRequestContext
 test("a reported message reaches the moderation queue and an admin resolves it", async ({
   browser,
   request,
+  baseURL,
 }) => {
   const tia = await createUser(request, "Tia Spam");
   const sam = await newSignedInUser(browser, request, "Sam Report");
   const admin = await createUser(request, "Uma Admin");
   await makeAdmin(request, admin);
 
-  const chat = await sam.api.directChat(tia);
+  const chat = await sam.api.directChat(tia, baseURL!);
   const tiaIn = await signIn(browser, tia);
   await tiaIn.api.send(chat._id, "Buy cheap watches at totally-real.example");
   await openChat(sam.page, "Tia Spam");

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
   applyEdited,
   applyEditedPreview,
@@ -9,7 +9,7 @@ import {
 import { describeSystem, listNames, systemText } from "./systemMessage";
 import { dayLabel, isNewDay } from "./dates";
 import { imageFileError } from "./messaging";
-import { useDraftStore } from "@/stores/draftStore";
+import { DRAFT_MAX_AGE_MS, useDraftStore } from "@/stores/draftStore";
 import { blockStateFor } from "@/components/chat/ChatWindow";
 import { describeDevice } from "@/components/settings/SecuritySection";
 import { validatePasswordChange } from "@/components/settings/ChangePasswordForm";
@@ -190,14 +190,39 @@ describe("drafts", () => {
     setDraft("c-1", "half a thought");
     setDraft("c-2", "other");
     setDraft("c-2", "   ");
-    expect(useDraftStore.getState().drafts).toEqual({
-      "c-1": "half a thought",
-    });
+    const { drafts, getDraft } = useDraftStore.getState();
+    expect(Object.keys(drafts)).toEqual(["c-1"]);
+    expect([getDraft("c-1"), getDraft("c-2")]).toEqual(["half a thought", ""]);
     expect(
-      JSON.parse(localStorage.getItem("chat2vent-drafts")!).state.drafts,
-    ).toEqual({
-      "c-1": "half a thought",
-    });
+      JSON.parse(localStorage.getItem("chat2vent-drafts")!).state.drafts["c-1"].text,
+    ).toBe("half a thought");
+  });
+
+  it("are gone after 7 days, from the disk too (S34)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      useDraftStore.getState().setDraft("c-1", "old");
+      vi.setSystemTime(Date.now() + DRAFT_MAX_AGE_MS - 1000);
+      expect(useDraftStore.getState().getDraft("c-1")).toBe("old");
+      useDraftStore.getState().setDraft("c-2", "newer");
+      vi.setSystemTime(Date.now() + 1000);
+      expect(useDraftStore.getState().getDraft("c-1")).toBe("");
+      // What a page load does
+      await useDraftStore.persist.rehydrate();
+      expect(localStorage.getItem("chat2vent-drafts")).not.toContain("old");
+      expect(useDraftStore.getState().getDraft("c-2")).toBe("newer");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("from before drafts had an age are kept, starting now", async () => {
+    localStorage.setItem(
+      "chat2vent-drafts",
+      JSON.stringify({ state: { drafts: { "c-9": "from the old version" } }, version: 0 }),
+    );
+    await useDraftStore.persist.rehydrate();
+    expect(useDraftStore.getState().getDraft("c-9")).toBe("from the old version");
   });
 });
 
@@ -213,6 +238,13 @@ describe("blockStateFor", () => {
     expect(
       blockStateFor({ ...chat, blockedByOther: true }, me._id, []),
     ).toEqual({ kind: "byThem" });
+    const sent = (left: number) => ({
+      ...chat,
+      request: "outgoing" as const,
+      requestMessagesLeft: left,
+    });
+    expect(blockStateFor(sent(1), me._id, [])).toBeNull();
+    expect(blockStateFor(sent(0), me._id, [])).toEqual({ kind: "waiting", name: grace.name });
     const gone = makeChat({
       members: [me, { ...grace, isOnline: false, lastSeen: "", deleted: true }],
     });

@@ -7,10 +7,11 @@ import type { IMessage } from "../types/index.ts";
 // path that returns a message (create, fetch, chat.lastMessage) uses this so
 // the client always receives the same shape.
 export const MESSAGE_POPULATE: PopulateOptions[] = [
-  { path: "sender", select: "name avatar" },
+  // blockedUsers decides whether the reader gets the photo; it isn't sent (utils/serializers.ts)
+  { path: "sender", select: "name avatar blockedUsers" },
   {
     path: "replyTo",
-    select: "content sender type isDeleted",
+    select: "content sender type isDeleted createdAt",
     populate: { path: "sender", select: "name" },
   },
 ];
@@ -45,8 +46,13 @@ export const findMessagesByChat = async (
   chatId: string,
   limit: number,
   cursor?: string,
+  /** Nothing older than this, for people who joined later */
+  since?: Date | null,
 ): Promise<IMessage[]> => {
-  const filter: Record<string, unknown> = { chat: chatId };
+  const filter: Record<string, unknown> = {
+    chat: chatId,
+    ...(since && { createdAt: { $gte: since } }),
+  };
 
   if (cursor) {
     // ObjectIds sort by creation time, so _id < cursor means "older than"
@@ -62,8 +68,8 @@ export const findMessagesByChat = async (
 };
 
 // ─── Count total messages in a chat (for initial load metadata) ───────────────
-export const countMessagesByChat = async (chatId: string): Promise<number> =>
-  Message.countDocuments({ chat: chatId }).exec();
+export const countMessagesByChat = async (chatId: string, since?: Date | null): Promise<number> =>
+  Message.countDocuments({ chat: chatId, ...(since && { createdAt: { $gte: since } }) }).exec();
 
 /** Marks a message deleted and wipes what it said. Returns null if not the sender's. */
 export const softDeleteMessage = async (

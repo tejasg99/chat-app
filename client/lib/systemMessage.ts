@@ -34,6 +34,8 @@ export function describeSystem(
       return `${actor} created the group "${value}"`;
     case "member_added":
       return `${actor} added ${targets}`;
+    case "member_joined":
+      return `${actor} joined`;
     case "member_left":
       return `${actor} left`;
     case "member_removed":

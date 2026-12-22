@@ -3,6 +3,7 @@ import bcrypt from "bcrypt";
 import type { IUser } from "../types/index.ts";
 import { deleteCache, userProfileCacheKey } from "../config/redis.ts";
 import { logger } from "../utils/logger.ts";
+import { PRIVACY_AUDIENCES } from "../utils/privacy.ts";
 
 const userSchema = new Schema<IUser>(
   {
@@ -103,6 +104,21 @@ const userSchema = new Schema<IUser>(
         ref: "User",
       },
     ],
+    // No defaults here: older accounts have no settings, so utils/privacy.ts holds them
+    privacy: {
+      type: new Schema(
+        {
+          lastSeen: { type: String, enum: PRIVACY_AUDIENCES },
+          readReceipts: { type: Boolean },
+          typing: { type: Boolean },
+          messages: { type: String, enum: PRIVACY_AUDIENCES },
+          groups: { type: String, enum: PRIVACY_AUDIENCES },
+          findableByEmail: { type: Boolean },
+        },
+        { _id: false },
+      ),
+      default: undefined,
+    },
     deletedAt: {
       type: Date,
       default: null,
@@ -114,12 +130,10 @@ const userSchema = new Schema<IUser>(
   },
 );
 
-// Compound text index for user search across name and email fields
-// Weight 10 on name means name matches rank higher than email matches
-userSchema.index(
-  { name: "text", email: "text" },
-  { weights: { name: 10, email: 5 }, name: "user_search_text_index" },
-);
+// User search by name. Never the email: a text index matches parts of an address, so
+// "acme" would find jane@acme-corp.com (S22). A collection can have one text index, so
+// the old one has to go first (npm run migrate:indexes) before this one can be built.
+userSchema.index({ name: "text" }, { name: "user_name_text_index" });
 
 // One account per Google login. Partial, so password accounts aren't indexed.
 // Named, so it can be built beside the plain index older versions created.

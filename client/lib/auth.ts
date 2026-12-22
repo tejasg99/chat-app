@@ -6,6 +6,7 @@ import { useOutboxStore } from "@/stores/outboxStore";
 import { usePresenceStore } from "@/stores/presenceStore";
 import { useDraftStore } from "@/stores/draftStore";
 import { queryClient } from "@/lib/queryClient";
+import { keepDeviceChoices } from "@/lib/deviceChoices";
 import { disconnectSocket } from "@/lib/socket";
 import type { ApiResponse, IUser } from "@/types";
 
@@ -124,7 +125,7 @@ export async function signOut({ everywhere = false }: { everywhere?: boolean } =
   // Lazy import: lib/axios imports this module
   const { default: api } = await import("@/lib/axios");
   try {
-    await api.post(everywhere ? "/auth/logout-all" : "/auth/logout");
+    await keepDeviceChoices(() => api.post(everywhere ? "/auth/logout-all" : "/auth/logout"));
   } catch {
     // Still sign out locally
   }

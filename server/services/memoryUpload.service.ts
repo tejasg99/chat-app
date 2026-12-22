@@ -7,7 +7,7 @@ import type { UploadResult } from "../types/index.ts";
  * without Cloudinary. Bounded so a long dev session can't grow without limit.
  */
 const MAX_IMAGES = 200;
-const images = new Map<string, { bytes: Buffer; kind: ImageKind }>();
+const images = new Map<string, { bytes: Buffer; kind: ImageKind; isPrivate: boolean }>();
 
 const MIME: Record<ImageKind, string> = {
   jpeg: "image/jpeg",
@@ -26,14 +26,15 @@ export const readImageSize = (buf: Buffer): { width: number; height: number } | 
   return null;
 };
 
-export const storeInMemory = (bytes: Buffer): UploadResult => {
+/** Private images (message photos) aren't served at their own address, like at Cloudinary. */
+export const storeInMemory = (bytes: Buffer, isPrivate = false): UploadResult => {
   const kind = detectImageType(bytes);
   // The upload middleware has already checked the bytes; this guards direct callers
   if (!kind) throw new Error("Not an image");
   if (images.size >= MAX_IMAGES) images.delete(images.keys().next().value as string);
 
   const id = randomUUID();
-  images.set(id, { bytes, kind });
+  images.set(id, { bytes, kind, isPrivate });
   const size = readImageSize(bytes);
   return {
     // Relative to the web app, which proxies /api to this server
@@ -47,5 +48,15 @@ export const storeInMemory = (bytes: Buffer): UploadResult => {
 
 export const readFromMemory = (id: string): { bytes: Buffer; mime: string } | null => {
   const image = images.get(id);
+  return image && !image.isPrivate ? { bytes: image.bytes, mime: MIME[image.kind] } : null;
+};
+
+/** By public id ("memory/<id>"), for the photo route, which has checked who is asking. */
+export const readPrivateFromMemory = (publicId: string): { bytes: Buffer; mime: string } | null => {
+  const image = images.get(publicId.replace("memory/", ""));
   return image ? { bytes: image.bytes, mime: MIME[image.kind] } : null;
+};
+
+export const dropFromMemory = (publicId: string): void => {
+  images.delete(publicId.replace("memory/", ""));
 };

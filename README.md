@@ -62,7 +62,9 @@ A production-ready real-time chat application built with an emphasis on design a
 - Per-device sessions with rotating refresh tokens and reuse detection; sign out of one device or all of them; change password.
 - Access token held in memory only and refreshed silently before it expires; the socket is handed each new token, so idle tabs keep working.
 - Edit display names, upload avatars (needs Cloudinary), and see who's online. Presence counts every tab and device, ignores page reloads, and goes only to people you share a chat with.
-- Block/unblock users and submit reports. ⚠️ Blocking isn't enforced on messaging yet (M4).
+- Block/unblock users and submit reports. A block stops messages and hides presence, receipts and photo changes.
+- Privacy settings: who sees when you're online, who can message you or add you to groups, read receipts, typing, and being found by email.
+- Message requests and group invites: strangers wait for your answer before they reach your chats.
 
 ### Real-Time Messaging & Chats
 - Live send/receive using Socket.io for text, and images via REST multipart (needs Cloudinary) with upload progress.
@@ -192,6 +194,9 @@ Clients never join or leave rooms. On connect the server subscribes each socket 
 | `chat:new` | chat | You were added to (or created) a chat |
 | `chat:updated` | chat | Members, admins or avatar changed |
 | `chat:removed` | `{ chatId }` | You're no longer in the chat |
+| `invite:new` / `invite:removed` | invite / `{ chatId }` | You were asked into a group / the invite is gone |
+| `user:hidden` | `{ userId }` | You can't see this person's presence any more |
+| `user:privacy` | `{ privacy }` | Your privacy settings changed on another device |
 | `presence:snapshot` | `{ online }` | Your online contacts, sent on every connect |
 | `user:online` / `user:offline` | `{ userId, lastSeen? }` | A contact came online / went offline |
 | `typing:start` / `typing:stop` | `{ chatId, userId, name? }` | Typing indicator |
@@ -265,7 +270,7 @@ cd client && npm run dev   # http://localhost:3000
 | `npm run test:coverage` | `server/` | The same, with the coverage gate from `vitest.config.ts` (overall, and services at 85% of lines). |
 | `npm test` | `client/` | Vitest + React Testing Library + MSW (jsdom). |
 | `npm run test:coverage` | `client/` | The same, with the coverage gate for `stores/`, `hooks/` and `lib/`. |
-| `npm run test:e2e` | `client/` | Playwright journeys (sign-up, DMs, replies and reactions, photos, groups, blocking, offline sends, profile, moderation). Needs `docker compose up -d`; starts its own API on :5100 and web app on :3100, so a dev session on 3000/5000 can keep running. Run `npx playwright install chromium` once first. |
+| `npm run test:e2e` | `client/` | Playwright journeys (sign-up, DMs, replies and reactions, photos, groups, blocking, message requests, group invites, privacy settings, offline sends, profile, moderation). Needs `docker compose up -d`; starts its own API on :5100 and web app on :3100, so a dev session on 3000/5000 can keep running. Run `npx playwright install chromium` once first. |
 | `npm run lint` / `npm run typecheck` | both | ESLint and `tsc --noEmit`. |
 
 The E2E API runs with `NODE_ENV=test` (no HTTP rate limits), 20-second access tokens (so the silent refresh is exercised) and `UPLOAD_DRIVER=memory`, which keeps uploaded images in the API process instead of Cloudinary. The memory driver works for local development too, and the server refuses to start with it in production. E2E users get unique emails in the `chatapp_e2e` database, so runs never collide and nothing needs wiping.
@@ -284,5 +289,6 @@ The web app runs on Vercel, the API and Socket.io on Render (Docker, `render.yam
 | `npm run migrate:indexes[:prod]` | `server/` | Makes indexes match the schemas. Dry run unless `-- --apply`. |
 | `npm run migrate:direct-keys[:prod]` | `server/` | Backfills DM keys from before Milestone 5. |
 | `npm run migrate:avatars[:prod]` | `server/` | Clears avatars that point at other servers, from before Milestone 10. |
+| `npm run migrate:photos[:prod]` | `server/` | Makes message photos from before Milestone 13 private in Cloudinary. |
 | `npm run migrate:legacy-tokens[:prod]` | `server/` | Removes plaintext refresh tokens from before Milestone 2. |
 | `npm run test:e2e:smoke` | `client/` | The `@smoke` journeys against `E2E_BASE_URL` (a deployed web app). |

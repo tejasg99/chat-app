@@ -12,15 +12,29 @@ import {
   populateMessage,
 } from "../repositories/message.repository.ts";
 import {
-  findChatAccess,
-  isChatMember,
+  countRequestMessage,
+  findChatByIdWithMembers,
+  uncountRequestMessage,
   updateChatLastMessage,
 } from "../repositories/chat.repository.ts";
-import { assertCanMessageDirectly } from "./block.service.ts";
+import { assertCanMessage } from "./block.service.ts";
+import {
+  emitToEach,
+  loadAudience,
+  loadAudiences,
+  personIn,
+  reachable,
+  viewOf,
+  whoCanSee,
+  type ChatAudience,
+} from "./audience.service.ts";
+import { chatDTOFor } from "./chatView.service.ts";
+import { discardPhoto } from "./upload.service.ts";
 import { markDeliveredUpTo, markReadUpTo } from "../repositories/chatMemberState.repository.ts";
 import { onlineAmong } from "./presence.service.ts";
-import { toChat } from "../sockets/realtime.ts";
-import { toMessageDTO } from "../utils/serializers.ts";
+import { toUsers } from "../sockets/realtime.ts";
+import { MAX_REQUEST_MESSAGES, toMessageDTO } from "../utils/serializers.ts";
+import { canSeeDelivery, canSeeReads, canSeeTyping } from "../utils/privacy.ts";
 import type {
   IMessage,
   ISystemInfo,
@@ -34,33 +48,55 @@ import type {
 
 const isDuplicateKey = (err: unknown): boolean => (err as { code?: number })?.code === 11000;
 
-/** Returns the chat's member ids if `userId` is one of them, else throws 403. */
-const requireMembership = async (chatId: string, userId: string): Promise<string[]> =>
-  (await requireAccess(chatId, userId)).members;
-
-const requireAccess = async (
-  chatId: string,
-  userId: string,
-): Promise<{ type: "direct" | "group"; members: string[] }> => {
-  const access = isObjectId(chatId) ? await findChatAccess(chatId) : null;
-  if (!access || !access.members.includes(userId)) {
+/** Returns the chat's audience if `userId` is a member, else throws 403. */
+const requireAccess = async (chatId: string, userId: string): Promise<ChatAudience> => {
+  const audience = isObjectId(chatId) ? await loadAudience(chatId) : null;
+  if (!audience || !audience.members.includes(userId)) {
     throw new ApiError(403, "You are not a member of this chat");
   }
-  return access;
+  return audience;
 };
 
 /**
- * Throws unless `userId` may post in the chat: members only, and in direct chats
- * not if either side blocked the other. Returns the member ids. Guards sending,
- * editing, reacting and, before the file is read, photo uploads.
+ * Throws unless `userId` may post in the chat: members only, in direct chats not
+ * if either side blocked the other, and not in a request they haven't accepted.
+ * Guards sending, editing and reacting.
  */
-export const requireCanPost = async (chatId: string, userId: string): Promise<string[]> => {
-  const { type, members } = await requireAccess(chatId, userId);
-  if (type === "direct") {
-    const other = members.find((id) => id !== userId);
-    if (other) await assertCanMessageDirectly(userId, other);
+export const requireCanPost = async (chatId: string, userId: string): Promise<ChatAudience> => {
+  const audience = await requireAccess(chatId, userId);
+  if (audience.type === "direct") {
+    const other = audience.members.find((id) => id !== userId);
+    if (other) assertCanMessage(audience.people.get(userId), audience.people.get(other));
   }
-  return members;
+  if (audience.request?.to === userId) {
+    throw new ApiError(403, "Accept this request before you reply");
+  }
+  return audience;
+};
+
+const requestLimitError = () =>
+  new ApiError(403, `You can send ${MAX_REQUEST_MESSAGES} messages until they accept your request`);
+
+/** Before a photo is read: the same, and there's a message left if it's a request. */
+export const requireCanSend = async (chatId: string, userId: string): Promise<void> => {
+  const { request } = await requireCanPost(chatId, userId);
+  if (request && request.count >= MAX_REQUEST_MESSAGES) throw requestLimitError();
+};
+
+/**
+ * Counts a message towards a pending request. Returns how many that makes, or null
+ * when the chat isn't (or is no longer) a request.
+ */
+const spendRequestMessage = async (
+  { chatId, request }: ChatAudience,
+  senderId: string,
+): Promise<number | null> => {
+  if (!request) return null;
+  const count = await countRequestMessage(chatId, senderId, MAX_REQUEST_MESSAGES);
+  if (count !== null) return count;
+  // Either the limit, or they accepted since we looked
+  if ((await loadAudience(chatId))?.request) throw requestLimitError();
+  return null;
 };
 
 // ─── Send a message ───────────────────────────────────────────────────────────
@@ -73,20 +109,27 @@ export const requireCanPost = async (chatId: string, userId: string): Promise<st
 export const sendMessageService = async (input: SendMessageInput): Promise<MessageDTO> => {
   const { chatId, senderId, content, type = "text", replyTo, image, clientId } = input;
 
-  const members = await requireCanPost(chatId, senderId);
+  const audience = await requireCanPost(chatId, senderId);
+  const ownView = viewOf(audience, senderId);
 
   if (clientId) {
     const existing = await findMessageByClientId(senderId, clientId);
-    if (existing) return toMessageDTO(existing);
+    if (existing) return toMessageDTO(existing, ownView);
   }
 
   if (replyTo) {
     if (!isObjectId(replyTo)) throw new ApiError(400, "Invalid reply target");
     const parent = await findMessageById(replyTo);
-    if (!parent || parent.chat.toString() !== chatId) {
+    if (
+      !parent ||
+      parent.chat.toString() !== chatId ||
+      !whoCanSee(audience, parent.createdAt).includes(senderId)
+    ) {
       throw new ApiError(400, "Invalid reply target");
     }
   }
+
+  const requestCount = await spendRequestMessage(audience, senderId);
 
   let message: IMessage;
   try {
@@ -101,33 +144,52 @@ export const sendMessageService = async (input: SendMessageInput): Promise<Messa
       readBy: [senderId as unknown as never],
     });
   } catch (err) {
+    if (requestCount !== null) await uncountRequestMessage(chatId);
     // Two copies of the same send raced; the other one won
     if (clientId && isDuplicateKey(err)) {
       const existing = await findMessageByClientId(senderId, clientId);
-      if (existing) return toMessageDTO(existing);
+      if (existing) return toMessageDTO(existing, ownView);
     }
     throw err;
   }
 
   const sentAt = message.createdAt;
-  const recipients = members.filter((id) => id !== senderId);
-  const [deliveredTo] = await Promise.all([
-    onlineAmong(recipients),
+  const isRequest = requestCount !== null;
+  const recipients = reachable(audience).filter((id) => id !== senderId);
+  const [online] = await Promise.all([
+    // Nobody hears whether a request arrived
+    isRequest ? [] : onlineAmong(recipients),
     updateChatLastMessage(chatId, message._id.toString()),
     // Sending implies you've seen everything before it
     markReadUpTo(chatId, senderId, sentAt),
   ]);
 
-  const dto = toMessageDTO(message);
-  toChat(chatId).emit("message:new", { ...dto, deliveredTo });
+  const sender = personIn(audience, senderId);
+  const deliveredTo = online.filter((id) => canSeeDelivery(sender, personIn(audience, id)));
+
+  // The first message of a request is also the first they hear of the chat
+  const introduced = requestCount === 1;
+  if (introduced) {
+    const chat = await findChatByIdWithMembers(chatId);
+    for (const id of recipients) toUsers([id]).emit("chat:new", await chatDTOFor(id, chat!));
+  }
+  emitToEach(
+    introduced ? [senderId] : [senderId, ...recipients],
+    (id) => ({
+      ...toMessageDTO(message, viewOf(audience, id)),
+      deliveredTo: id === senderId ? deliveredTo : [],
+      ...(isRequest && id !== senderId && { request: true as const }),
+    }),
+    (to, payload) => to.emit("message:new", payload),
+  );
 
   // Recipients with a device online have it now
   await markDeliveredUpTo(
-    deliveredTo.map((userId) => ({ chatId, userId })),
+    online.map((userId) => ({ chatId, userId })),
     sentAt,
   );
 
-  return dto;
+  return toMessageDTO(message, ownView);
 };
 
 // ─── System messages ──────────────────────────────────────────────────────────
@@ -156,6 +218,8 @@ export const describeSystemEvent = (
       return `${actor} created the group "${value ?? ""}"`;
     case "member_added":
       return `${actor} added ${who}`;
+    case "member_joined":
+      return `${actor} joined`;
     case "member_left":
       return `${actor} left`;
     case "member_removed":
@@ -177,14 +241,18 @@ export const describeSystemEvent = (
   }
 };
 
-/** Posts a system message to the chat and delivers it like any other message. */
+/**
+ * Posts a system message to the chat and delivers it like any other message, unless
+ * `silent`: then the chat is about to be announced, and this is already in it.
+ */
 export const postSystemMessage = async (
   chatId: string,
   event: SystemEvent,
   actor: SystemPerson,
   targets: SystemPerson[] = [],
   value?: string,
-): Promise<MessageDTO> => {
+  { silent = false }: { silent?: boolean } = {},
+): Promise<void> => {
   const system: ISystemInfo = {
     event,
     actor: { user: actor.id as unknown as never, name: actor.name },
@@ -205,9 +273,14 @@ export const postSystemMessage = async (
   });
   await updateChatLastMessage(chatId, message._id.toString());
 
-  const dto = toMessageDTO(message);
-  toChat(chatId).emit("message:new", { ...dto, deliveredTo: [] });
-  return dto;
+  if (silent) return;
+  const audience = await loadAudience(chatId);
+  if (!audience) return;
+  emitToEach(
+    reachable(audience),
+    (id) => ({ ...toMessageDTO(message, viewOf(audience, id)), deliveredTo: [] }),
+    (to, payload) => to.emit("message:new", payload),
+  );
 };
 
 // ─── Edit a message ───────────────────────────────────────────────────────────
@@ -228,18 +301,22 @@ export const editMessageService = async (
   if (message.isDeleted) throw new ApiError(400, "Deleted messages can't be edited");
   if (message.type !== "text") throw new ApiError(400, "Only text messages can be edited");
 
-  const chatId = message.chat.toString();
-  await requireCanPost(chatId, userId);
+  const audience = await requireCanPost(message.chat.toString(), userId);
 
   // Nothing changed: no "edited" mark, no broadcast
-  if (message.content === content) return toMessageDTO(await populateMessage(message));
+  if (message.content === content) {
+    return toMessageDTO(await populateMessage(message), viewOf(audience, userId));
+  }
 
   const edited = await editMessageContent(messageId, userId, content);
   if (!edited) throw new ApiError(400, "This message can no longer be edited");
 
-  const dto = toMessageDTO(edited);
-  toChat(chatId).emit("message:updated", dto);
-  return dto;
+  emitToEach(
+    whoCanSee(audience, edited.createdAt),
+    (id) => toMessageDTO(edited, viewOf(audience, id)),
+    (to, payload) => to.emit("message:updated", payload),
+  );
+  return toMessageDTO(edited, viewOf(audience, userId));
 };
 
 // ─── Get cursor-paginated messages ────────────────────────────────────────────
@@ -247,12 +324,11 @@ export const editMessageService = async (
 export const getMessagesService = async (input: GetMessagesInput): Promise<PaginatedMessages> => {
   const { chatId, userId, cursor, limit = 30 } = input;
 
-  const isMember = await isChatMember(chatId, userId);
-  if (!isMember) throw new ApiError(403, "You are not a member of this chat");
+  const view = viewOf(await requireAccess(chatId, userId), userId);
 
   // Fetch one extra message beyond the limit to determine if more exist
   // without a separate count query on every paginated request
-  const messages = await findMessagesByChat(chatId, limit + 1, cursor);
+  const messages = await findMessagesByChat(chatId, limit + 1, cursor, view.historyFrom);
 
   const hasMore = messages.length > limit;
 
@@ -266,10 +342,10 @@ export const getMessagesService = async (input: GetMessagesInput): Promise<Pagin
 
   // Total count is only fetched on the first load (no cursor)
   // to avoid an expensive countDocuments on every scroll
-  const total = !cursor ? await countMessagesByChat(chatId) : 0;
+  const total = !cursor ? await countMessagesByChat(chatId, view.historyFrom) : 0;
 
   return {
-    messages: trimmed.map(toMessageDTO),
+    messages: trimmed.map((m) => toMessageDTO(m, view)),
     nextCursor,
     hasMore,
     total,
@@ -281,7 +357,7 @@ export const getMessagesService = async (input: GetMessagesInput): Promise<Pagin
 export const deleteMessageService = async (
   messageId: string,
   userId: string,
-): Promise<IMessage> => {
+): Promise<MessageDTO> => {
   if (!isObjectId(messageId)) throw new ApiError(404, "Message not found");
   const message = await findMessageById(messageId);
   if (!message) throw new ApiError(404, "Message not found");
@@ -299,20 +375,24 @@ export const deleteMessageService = async (
   if (!deleted) throw new ApiError(400, "Message is already deleted");
 
   const chatId = deleted.chat.toString();
-  toChat(chatId).emit("message:deleted", { messageId, chatId });
-  return deleted;
+  const audience = await loadAudience(chatId);
+  if (audience) {
+    toUsers(whoCanSee(audience, deleted.createdAt)).emit("message:deleted", { messageId, chatId });
+  }
+  await discardPhoto(message.image);
+  return toMessageDTO(deleted, { viewerId: userId });
 };
 
 // ─── Mark a chat as read ──────────────────────────────────────────────────────
-// Moves the reader's read mark up to the newest message and tells the chat
-// (other members for receipts, the reader's other tabs to clear the badge).
+// Moves the reader's read mark up to the newest message. Tells the reader's other
+// tabs (to clear the badge) and the members who may see what they've read.
 // Returns the receipt, or null when the chat has no messages.
 
 export const markAsReadService = async (
   chatId: string,
   userId: string,
 ): Promise<ReceiptPayload | null> => {
-  await requireMembership(chatId, userId);
+  const audience = await requireAccess(chatId, userId);
 
   const newest = await findNewestMessage(chatId);
   if (!newest) return null;
@@ -323,7 +403,11 @@ export const markAsReadService = async (
     userId,
     at: (state.lastReadAt ?? newest.createdAt).toISOString(),
   };
-  toChat(chatId).emit("chat:read", receipt);
+  const reader = personIn(audience, userId);
+  const told = audience.members.filter(
+    (id) => id === userId || (!audience.request && canSeeReads(personIn(audience, id), reader)),
+  );
+  toUsers(told).emit("chat:read", receipt);
   return receipt;
 };
 
@@ -334,13 +418,31 @@ export const markDeliveredOnConnectService = async (
   userId: string,
   chatIds: string[],
 ): Promise<void> => {
-  if (chatIds.length === 0) return;
+  // Requests wait until they're accepted (request.service.ts)
+  const audiences = (await loadAudiences(chatIds)).filter((a) => !a.request);
   const at = new Date();
   await markDeliveredUpTo(
-    chatIds.map((chatId) => ({ chatId, userId })),
+    audiences.map(({ chatId }) => ({ chatId, userId })),
     at,
   );
-  for (const chatId of chatIds) {
-    toChat(chatId).emit("chat:delivered", { chatId, userId, at: at.toISOString() });
+  for (const audience of audiences) {
+    const { chatId, members } = audience;
+    const receiver = personIn(audience, userId);
+    toUsers(members.filter((id) => canSeeDelivery(personIn(audience, id), receiver))).emit(
+      "chat:delivered",
+      { chatId, userId, at: at.toISOString() },
+    );
   }
+};
+
+// ─── Typing ───────────────────────────────────────────────────────────────────
+
+/** The other members who may see that `userId` is typing in the chat. */
+export const typingAudience = async (chatId: string, userId: string): Promise<string[]> => {
+  const audience = await loadAudience(chatId);
+  if (!audience?.members.includes(userId) || audience.request) return [];
+  const typist = personIn(audience, userId);
+  return audience.members.filter(
+    (id) => id !== userId && canSeeTyping(personIn(audience, id), typist),
+  );
 };

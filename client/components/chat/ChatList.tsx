@@ -19,9 +19,11 @@ import { toast } from "sonner";
 import { signOut } from "@/lib/auth";
 import { IChat } from "@/types";
 import { useChats } from "@/hooks/useChats";
+import { useInvites } from "@/hooks/useInvites";
 import { useAuth } from "@/hooks/useAuth";
 import { useTheme } from "@/hooks/useTheme";
 import { ChatListItem } from "./ChatListItem";
+import { RequestsList, RequestsRow } from "./Requests";
 import { UserAvatar } from "@/components/user/UserAvatar";
 import { Wordmark } from "@/components/brand/Wordmark";
 import { NewDirectChatModal } from "@/components/modals/NewDirectChatModal";
@@ -49,7 +51,12 @@ import {
 export function ChatList() {
   const { user } = useAuth();
   const { data, isLoading, error } = useChats();
-  const chats: IChat[] = data ?? [];
+  const { data: invites = [] } = useInvites();
+  // Strangers' messages wait in Requests, apart from your chats
+  const requests = (data ?? []).filter((c) => c.request === "incoming");
+  const chats: IChat[] = (data ?? []).filter((c) => c.request !== "incoming");
+  const [showRequests, setShowRequests] = useState(false);
+  const waiting = requests.length + invites.length;
   const { isDark, toggleTheme } = useTheme();
   const [search, setSearch] = useState("");
   const [showDirectModal, setShowDirectModal] = useState(false);
@@ -145,7 +152,10 @@ export function ChatList() {
             <Input
               type="search"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setShowRequests(false);
+              }}
               placeholder="Search"
               aria-label="Search chats"
               className="h-9 border-transparent bg-raised pl-9 pointer-coarse:h-11"
@@ -157,7 +167,22 @@ export function ChatList() {
         <NotificationPrompt />
 
         {/* List */}
-        <div className="flex-1 overflow-y-auto px-2 pb-2">{renderListBody()}</div>
+        <div className="flex-1 overflow-y-auto px-2 pb-2">
+          {showRequests ? (
+            <RequestsList
+              chats={requests}
+              invites={invites}
+              onBack={() => setShowRequests(false)}
+            />
+          ) : (
+            <>
+              {waiting > 0 && !term && (
+                <RequestsRow count={waiting} onOpen={() => setShowRequests(true)} />
+              )}
+              {renderListBody()}
+            </>
+          )}
+        </div>
 
         {/* You */}
         {user && (

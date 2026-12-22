@@ -42,6 +42,16 @@ export const clearSessionCookies = (res: Response): void => {
   clearLegacyCookies(res);
 };
 
+/**
+ * On sign-out, has the browser drop what this site kept on the device: drafts, and
+ * cached pages and photos (S34). Not cookies: that would also forget the device id,
+ * and the next sign-in here would send a "new device" email. The web app keeps the
+ * theme and other device settings by writing them back (client/lib/auth.ts).
+ */
+export const clearSiteData = (res: Response): void => {
+  res.set("Clear-Site-Data", '"cache", "storage"');
+};
+
 /** Before M2 both tokens lived in cookies at path "/". Remove them wherever seen. */
 const clearLegacyCookies = (res: Response): void => {
   const req = res.req as Request | undefined;
