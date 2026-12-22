@@ -233,7 +233,8 @@ export const setBanService = async (
 // ─── Search ───────────────────────────────────────────────────────────────────
 // By name, or by email when the whole address is typed (S22). Results carry the
 // email only in that case: it's what was typed, so it tells the searcher nothing new.
-const FULL_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Each part of the domain excludes the dot, so there is one way to match and no backtracking.
+const FULL_EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 
 export const searchUsersService = async (
   query: string,

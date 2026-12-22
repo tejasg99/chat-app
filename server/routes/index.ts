@@ -31,7 +31,10 @@ if (env.uploadDriver === "memory") {
       res.status(404).end();
       return;
     }
-    res.type(image.mime).set("Cache-Control", "private, max-age=3600").send(image.bytes);
+    // One of four image types, from the file's bytes (never from what the uploader said)
+    res
+      .set({ "Content-Type": image.mime, "Cache-Control": "private, max-age=3600" })
+      .send(image.bytes);
   });
 }
 
