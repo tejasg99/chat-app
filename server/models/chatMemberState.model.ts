@@ -19,6 +19,10 @@ const chatMemberStateSchema = new Schema<IChatMemberState>(
     lastDeliveredAt: { type: Date, default: null },
     // Set for people who join a group that hides its history from newcomers
     historyFrom: { type: Date, default: undefined },
+    // "Clear chat": nothing sent before this is served to the member again
+    clearedAt: { type: Date, default: undefined },
+    // "Delete chat": out of the member's chat list until the next message (also clears)
+    hiddenAt: { type: Date, default: undefined },
   },
   { versionKey: false },
 );

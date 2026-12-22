@@ -5,6 +5,7 @@ import { logger } from "./utils/logger.ts";
 import { redisClient } from "./config/redis.ts";
 import { buildServer } from "./createServer.ts";
 import { reportError } from "./utils/errorReporter.ts";
+import { startSweeper } from "./services/sweeper.service.ts";
 
 /** Longest a graceful shutdown may take before the process is forced out */
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -25,6 +26,9 @@ const startServer = async (): Promise<void> => {
     logger.info(`Optional features: googleAuth=${features.googleAuth} uploads=${features.uploads}`);
   });
 
+  // Disappearing messages, photo deletions and evidence retention (M14)
+  const stopSweeper = startSweeper();
+
   // ─── Graceful Shutdown ────────────────────────────────────────────────────
   let shuttingDown = false;
   const shutdown = async (signal: string): Promise<void> => {
@@ -42,6 +46,7 @@ const startServer = async (): Promise<void> => {
       // Order matters: stop taking sockets and requests first, then close the
       // stores they use. server.close() covers Socket.io, the HTTP server and
       // the adapter's pub/sub Redis clients.
+      stopSweeper();
       await server.close();
       await redisClient.quit();
       await mongoose.disconnect();

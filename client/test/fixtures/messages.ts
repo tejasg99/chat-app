@@ -16,6 +16,7 @@ export const me: IUser = {
     messages: "everyone",
     groups: "contacts",
     findableByEmail: true,
+    defaultTimer: 0,
   },
   blockedUsers: [],
   createdAt: "2025-01-01T00:00:00.000Z",

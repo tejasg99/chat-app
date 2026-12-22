@@ -76,3 +76,54 @@ export const findStatesForChats = async (chatIds: string[]): Promise<IChatMember
 export const deleteMemberState = async (chatId: string, userId: string): Promise<void> => {
   await ChatMemberState.deleteOne({ chat: oid(chatId), user: oid(userId) }).exec();
 };
+
+// ─── Clear and delete chat (M14) ──────────────────────────────────────────────
+
+/**
+ * Clears the chat for one member at `at`: nothing older is served to them again, and
+ * all of it counts as read. With `hide`, the chat also leaves their list until a newer
+ * message arrives. Of two clears, the later one wins.
+ */
+export const clearChatFor = async (
+  chatId: string,
+  userId: string,
+  at: Date,
+  { hide = false }: { hide?: boolean } = {},
+): Promise<void> => {
+  await ChatMemberState.updateOne(
+    { chat: oid(chatId), user: oid(userId) },
+    {
+      $max: { clearedAt: at, lastReadAt: at, lastDeliveredAt: at },
+      ...(hide && { $set: { hiddenAt: at } }),
+    },
+    { upsert: true },
+  ).exec();
+};
+
+/** Ids of the chats this user deleted and that haven't had a message since. */
+export const findHiddenChatIds = async (userId: string): Promise<string[]> => {
+  const states = await ChatMemberState.find({ user: oid(userId), hiddenAt: { $exists: true } })
+    .select("chat")
+    .lean<{ chat: Types.ObjectId }[]>()
+    .exec();
+  return states.map((s) => s.chat.toString());
+};
+
+/**
+ * A new message brings a deleted chat back. Returns who had it hidden, so they can be
+ * told about the chat again; `userId` limits it to one person (they opened it).
+ */
+export const unhideChat = async (chatId: string, userId?: string): Promise<string[]> => {
+  const filter = {
+    chat: oid(chatId),
+    hiddenAt: { $exists: true },
+    ...(userId && { user: oid(userId) }),
+  };
+  const hidden = await ChatMemberState.find(filter)
+    .select("user")
+    .lean<{ user: Types.ObjectId }[]>()
+    .exec();
+  if (hidden.length === 0) return [];
+  await ChatMemberState.updateMany(filter, { $unset: { hiddenAt: 1 } }).exec();
+  return hidden.map((s) => s.user.toString());
+};

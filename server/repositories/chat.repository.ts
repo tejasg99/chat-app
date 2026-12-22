@@ -60,7 +60,7 @@ export const findChatByIdWithMembers = async (chatId: string): Promise<IChat | n
 /** Chat fields the chat list renders; internal ones (directKey) stay home. */
 const CHAT_LIST_FIELDS =
   "type name avatar members admins lastMessage createdBy isActive createdAt updatedAt " +
-  "request invites hideHistory";
+  "request invites hideHistory disappearAfter";
 
 /**
  * A user's active chats, newest activity first. Uses the
@@ -69,11 +69,21 @@ const CHAT_LIST_FIELDS =
  */
 export const findChatsByUserId = async (
   userId: string,
-  { limit, before }: { limit?: number; before?: Date } = {},
+  {
+    limit,
+    before,
+    hidden = [],
+  }: {
+    limit?: number;
+    before?: Date;
+    /** Chats they deleted, left out until a new message brings them back */
+    hidden?: string[];
+  } = {},
 ): Promise<IChat[]> => {
   const query = Chat.find({
     members: userId,
     isActive: true,
+    ...(hidden.length > 0 && { _id: { $nin: hidden } }),
     // Someone who only opened a chat, or whose request was deleted, isn't shown
     $nor: [
       {
@@ -140,11 +150,14 @@ export const areContacts = async (a: string, b: string): Promise<boolean> =>
   (await contactsAmong(a, [b])).has(b);
 
 /** What deciding who gets an event takes, for active chats */
-export type ChatGate = Pick<IChat, "_id" | "type" | "members" | "request">;
+export type ChatGate = Pick<
+  IChat,
+  "_id" | "type" | "members" | "admins" | "request" | "disappearAfter"
+>;
 
 export const findChatGates = async (chatIds: string[]): Promise<ChatGate[]> =>
   Chat.find({ _id: { $in: chatIds }, isActive: true })
-    .select("type members request")
+    .select("type members admins request disappearAfter")
     .lean<ChatGate[]>()
     .exec();
 
@@ -380,6 +393,32 @@ const updateGroup = async (
     .populate(CHAT_POPULATE)
     .lean<IChat>()
     .exec();
+
+/** Sets the disappearing-message timer; 0 turns it off. Returns the chat populated. */
+export const setChatTimer = async (chatId: string, seconds: number): Promise<IChat | null> =>
+  Chat.findOneAndUpdate(
+    { _id: chatId, isActive: true },
+    seconds > 0 ? { $set: { disappearAfter: seconds } } : { $unset: { disappearAfter: 1 } },
+    { returnDocument: "after", timestamps: false },
+  )
+    .populate(CHAT_POPULATE)
+    .lean<IChat>()
+    .exec();
+
+/**
+ * Points chat.lastMessage at another message, or none (the sweeper, before it deletes
+ * the one it pointed at), without moving the chat in anyone's list.
+ */
+export const repointLastMessage = async (
+  chatId: string,
+  newestId: string | null,
+): Promise<void> => {
+  await Chat.updateOne(
+    { _id: chatId },
+    newestId ? { $set: { lastMessage: newestId } } : { $set: { lastMessage: null } },
+    { timestamps: false },
+  ).exec();
+};
 
 export const updateGroupSettings = async (
   chatId: string,

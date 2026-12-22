@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { objectIdSchema } from "../utils/objectId.ts";
-import { editMessageSchema, reactionSchema, sendMessageSchema } from "./chat.validation.ts";
+import {
+  deleteScopeSchema,
+  editMessageSchema,
+  reactionSchema,
+  sendMessageSchema,
+} from "./chat.validation.ts";
 
 /*
  * One schema per client → server socket event. Payloads that don't match are
@@ -13,7 +18,11 @@ export const socketSchemas = {
   // from the upload route and system messages from the server (S2)
   "message:send": sendMessageSchema.extend({ chatId: objectIdSchema }),
   "message:edit": editMessageSchema.extend({ messageId: objectIdSchema }),
-  "message:delete": z.object({ messageId: objectIdSchema, chatId: objectIdSchema.optional() }),
+  "message:delete": z.object({
+    messageId: objectIdSchema,
+    chatId: objectIdSchema.optional(),
+    scope: deleteScopeSchema,
+  }),
   "message:read": z.object({ chatId: objectIdSchema }),
   "message:react": reactionSchema.extend({
     messageId: objectIdSchema,

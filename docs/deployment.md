@@ -113,6 +113,12 @@ Merges to `main` deploy both apps automatically (Vercel and Render auto-deploy).
   - Photos of messages that were deleted before this release are still public in Cloudinary, and nothing in the database points at them any more. After `migrate:photos` has moved everything, what's left as type `upload` in the `chat-app/messages` folder is those, plus any the script listed as shared or failed. Deal with the listed ones first, then delete the rest by hand in the Cloudinary console.
   - Photos now pass through the API, so watch its outgoing traffic.
 
+- [ ] **Milestone 14 only:**
+  - Deploy the API and the web app together. Old tabs keep working, but show deletions for you only after a reload.
+  - Right after the deploy, run `migrate:indexes`: it builds the TTL index on `messages.expiresAt` (the safety net for disappearing messages), `image.publicId`, the report evidence indexes and the `photodeletions` collection.
+  - Set `SWEEP_INTERVAL_MS` if 30 seconds doesn't suit; never set `SHORT_TIMERS` in production (it's ignored there anyway).
+  - Photos deleted before this release that M13 left behind still need the clean-up described above.
+
 **Migrations.** Run them in a Render shell (or `docker run` of the image) against the environment's database. Every script is a dry run unless given `--apply`, and is safe to re-run.
 
 | Order | Command | When it's needed |
@@ -138,9 +144,10 @@ Nothing needs a migration for unread counts: chat-member read state (`lastReadAt
 
 - **Backups.** Atlas M10 and larger take continuous cloud backups with point-in-time restore; turn them on and keep at least 7 days. M0/M2/M5 have no backups: take a nightly `mongodump --uri "$MONGODB_URI" --gzip --archive=chat2vent-$(date +%F).gz` from a scheduled job and keep the files outside Atlas (14 dailies, 8 weeklies). Restore into a scratch database once to know it works.
 - **Redis** holds nothing that needs a backup: profile cache, presence, rate-limit buckets and Socket.io pub/sub all rebuild themselves.
-- **Uploads** live in Cloudinary. Replaced or deleted avatars are removed there. Message photos are private there (type `authenticated`) and are deleted with their message; a deletion that fails is logged, not retried.
+- **Uploads** live in Cloudinary. Replaced or deleted avatars are removed there. Message photos are private there (type `authenticated`) and are deleted with their message, or when it disappears, through a queue in Mongo (`photodeletions`) that retries a failed deletion with backoff, from a minute up to every 6 hours. A photo copied into an open report's evidence is kept until that evidence goes.
 - **What the database expires by itself.** Sessions are removed by a TTL index when they expire (7 days idle by default, `JWT_REFRESH_EXPIRES_IN`). One-time sign-in codes for the native app live in Redis for 60 seconds.
-- **What it keeps.** Messages (deleted ones as tombstones with the content cleared), chats, reports and deleted accounts (anonymised as "Deleted account" so conversations stay intact) are kept with no time limit. If you need a retention period, add a scheduled job that deletes messages older than it, and say so in the privacy notice.
+- **What it deletes on a timer (Milestone 14).** Disappearing messages are deleted by the sweeper (`SWEEP_INTERVAL_MS`, one instance at a time through a Redis lock), photos included; a TTL index deletes any it missed an hour after expiry. Report evidence (a copy of the reported message and the 5 before it) is deleted 90 days after the report is resolved or dismissed.
+- **What it keeps.** Messages (deleted ones as tombstones with the content cleared), chats, reports (without their evidence once it expires), the moderation log and deleted accounts (anonymised as "Deleted account" so conversations stay intact) are kept with no time limit. Someone deleting their account can choose to delete everything they sent too. The privacy page (`/privacy`) says all this to users; keep it in step.
 - **Logs.** Request logs carry a request id, path, status and user id, but not IPs unless `LOG_CLIENT_IP` is on. Keep host log retention short.
 
 ## Scaling past one API instance

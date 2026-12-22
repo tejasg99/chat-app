@@ -11,7 +11,9 @@ import {
   applyReceipt,
   chatCache,
   chatKeys,
+  expiredIn,
   hidePresence,
+  type MessagePages,
   inviteKeys,
   markDeleted,
   removeInvite,
@@ -20,13 +22,22 @@ import {
   upsertInvite,
 } from "@/lib/chatCache";
 import { refetchLatest } from "@/lib/liveQuery";
-import { confirmMessage, isViewingChat, markChatRead, retryFailed } from "@/lib/messaging";
+import {
+  confirmMessage,
+  isViewingChat,
+  markChatRead,
+  retryFailed,
+} from "@/lib/messaging";
 import { showMessageNotification, setUnreadTitle } from "@/lib/notifications";
 import { useAuthStore } from "@/stores/authStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useOutboxStore } from "@/stores/outboxStore";
 import { usePresenceStore } from "@/stores/presenceStore";
 import type { IChat, IGroupInvite } from "@/types";
+
+// Disappearing messages leave the screen on time, whether or not the server's
+// sweeper has got to them yet
+const EXPIRY_CHECK_MS = 1000;
 
 // Typing indicators expire if the stop event never comes (sender went offline).
 // Senders repeat typing:start while they type (see useTyping).
@@ -99,27 +110,54 @@ export function useRealtime(): void {
       }
 
       stopTyping(message.chat, message.sender._id);
-      const { knownChat } = cache.addMessage(message, { currentUserId: me(), viewing });
+      const { knownChat } = cache.addMessage(message, {
+        currentUserId: me(),
+        viewing,
+      });
       if (!knownChat) refetchLatest(queryClient, chatKeys.list);
 
       if (viewing) {
         markChatRead(message.chat);
       } else if (!message.request) {
-        showMessageNotification(message, cache.getChat(message.chat), me(), () =>
-          router.push(`/chats/${message.chat}`),
+        showMessageNotification(
+          message,
+          cache.getChat(message.chat),
+          me(),
+          () => router.push(`/chats/${message.chat}`),
         );
       }
     });
 
-    on("message:deleted", ({ messageId, chatId }) => {
-      cache.setMessages(chatId, (data) => markDeleted(data, messageId));
+    on("message:deleted", ({ messageId, chatId, removedByAdmin }) => {
+      cache.setMessages(chatId, (data) =>
+        markDeleted(data, messageId, !!removedByAdmin),
+      );
       cache.setList((list) => applyDeletedPreview(list, chatId, messageId));
     });
+
+    // Deleted for yourself on another device, or gone with their timer
+    const removeMessages = (
+      chatId: string,
+      ids: string[],
+      quote: "deleted" | "drop",
+    ) => {
+      if (cache.removeMessages(chatId, ids, quote))
+        refetchLatest(queryClient, chatKeys.list);
+    };
+    on("message:hidden", ({ chatId, messageIds }) =>
+      removeMessages(chatId, messageIds, "deleted"),
+    );
+    on("message:expired", ({ chatId, messageIds }) =>
+      removeMessages(chatId, messageIds, "drop"),
+    );
+    on("chat:cleared", ({ chatId, at }) => cache.clearChat(chatId, at));
 
     on("message:updated", (message) => cache.applyEdited(message));
 
     on("message:reaction", ({ messageId, chatId, reactions }) => {
-      cache.setMessages(chatId, (data) => setReactions(data, messageId, reactions));
+      cache.setMessages(chatId, (data) =>
+        setReactions(data, messageId, reactions),
+      );
     });
 
     // ── Receipts ────────────────────────────────────────────────────────────
@@ -132,7 +170,9 @@ export function useRealtime(): void {
 
     // ── Chat membership ─────────────────────────────────────────────────────
     const seedPresence = (chat: IChat) =>
-      chat.members.forEach((m) => m._id !== me() && m.isOnline && presence().setOnline(m._id));
+      chat.members.forEach(
+        (m) => m._id !== me() && m.isOnline && presence().setOnline(m._id),
+      );
 
     on("chat:new", (chat) => {
       const known = cache.getChat(chat._id);
@@ -146,7 +186,9 @@ export function useRealtime(): void {
       const mine = chat.createdBy === me() || joined;
       if (!known && !mine && chat.request !== "incoming") {
         toast.message(
-          chat.type === "group" ? `You were added to ${chat.name ?? "a group"}` : "New conversation",
+          chat.type === "group"
+            ? `You were added to ${chat.name ?? "a group"}`
+            : "New conversation",
         );
       }
     });
@@ -161,7 +203,7 @@ export function useRealtime(): void {
       }
     });
 
-    on("chat:removed", ({ chatId }) => {
+    on("chat:removed", ({ chatId, hidden }) => {
       const chat = cache.getChat(chatId);
       cache.removeChat(chatId);
       useOutboxStore
@@ -170,22 +212,28 @@ export function useRealtime(): void {
         .filter((m) => m.chatId === chatId)
         .forEach((m) => useOutboxStore.getState().remove(m.clientId));
       if (useChatStore.getState().activeChatId === chatId) {
-        // A deleted request goes because you deleted it
-        if (chat?.request !== "incoming") {
+        // A deleted request or chat goes because you deleted it
+        if (chat?.request !== "incoming" && !hidden) {
           toast.message(`You're no longer in ${chat?.name ?? "this chat"}`);
         }
         router.push("/chats");
       }
     });
 
-    on("invite:new", (invite) => cache.setInvites((list) => upsertInvite(list, invite)));
+    on("invite:new", (invite) =>
+      cache.setInvites((list) => upsertInvite(list, invite)),
+    );
     on("invite:removed", ({ chatId }) =>
       cache.setInvites((list) => removeInvite(list, chatId)),
     );
 
     // ── Presence & typing ───────────────────────────────────────────────────
-    on("presence:snapshot", ({ online }) => presence().setInitialPresence(online));
-    on("user:blocks", ({ blockedUsers }) => useAuthStore.getState().updateUser({ blockedUsers }));
+    on("presence:snapshot", ({ online }) =>
+      presence().setInitialPresence(online),
+    );
+    on("user:blocks", ({ blockedUsers }) =>
+      useAuthStore.getState().updateUser({ blockedUsers }),
+    );
     on("user:privacy", ({ privacy }) => {
       useAuthStore.getState().updateUser({ privacy });
       // What you share decides what you see: receipts and last seen go both ways
@@ -194,13 +242,19 @@ export function useRealtime(): void {
     on("user:hidden", ({ userId }) => {
       presence().hide(userId);
       cache.setList((list) => hidePresence(list, userId));
-      Object.keys(presence().typingUsers).forEach((chatId) => stopTyping(chatId, userId));
-      void queryClient.invalidateQueries({ queryKey: ["user-profile", userId] });
+      Object.keys(presence().typingUsers).forEach((chatId) =>
+        stopTyping(chatId, userId),
+      );
+      void queryClient.invalidateQueries({
+        queryKey: ["user-profile", userId],
+      });
     });
     on("user:online", ({ userId }) => presence().setOnline(userId));
     on("user:offline", ({ userId, lastSeen }) => {
       presence().setOffline(userId, lastSeen);
-      Object.keys(presence().typingUsers).forEach((chatId) => stopTyping(chatId, userId));
+      Object.keys(presence().typingUsers).forEach((chatId) =>
+        stopTyping(chatId, userId),
+      );
     });
 
     on("typing:start", ({ chatId, userId, name }) => {
@@ -216,6 +270,28 @@ export function useRealtime(): void {
     on("typing:stop", ({ chatId, userId }) => stopTyping(chatId, userId));
 
     on("error", ({ message }) => toast.error(message));
+
+    // ── Disappearing messages ───────────────────────────────────────────────
+    const expiryTimer = setInterval(() => {
+      const now = Date.now();
+      for (const [key, data] of queryClient.getQueriesData<MessagePages>({
+        queryKey: chatKeys.allMessages,
+      })) {
+        const ids = expiredIn(data, now);
+        if (ids.length > 0) removeMessages(String(key[1]), ids, "drop");
+      }
+      // A preview whose time is up, in a chat that isn't loaded
+      const stale = cache
+        .getChats()
+        ?.filter(
+          (c) =>
+            c.lastMessage?.expiresAt &&
+            Date.parse(c.lastMessage.expiresAt) <= now,
+        );
+      for (const chat of stale ?? []) {
+        removeMessages(chat._id, [chat.lastMessage!._id], "drop");
+      }
+    }, EXPIRY_CHECK_MS);
     on("connect", onConnect);
     if (socket.connected) onConnect();
     else socket.connect();
@@ -223,6 +299,7 @@ export function useRealtime(): void {
     return () => {
       offs.forEach((off) => off());
       typingTimers.forEach(clearTimeout);
+      clearInterval(expiryTimer);
       disconnectSocket();
     };
   }, [isAuthenticated, queryClient, router]);
@@ -230,7 +307,9 @@ export function useRealtime(): void {
   // ── Unread total in the tab title ─────────────────────────────────────────
   useEffect(() => {
     const update = () => {
-      setUnreadTitle(unreadTotal(queryClient.getQueryData<IChat[]>(chatKeys.list)));
+      setUnreadTitle(
+        unreadTotal(queryClient.getQueryData<IChat[]>(chatKeys.list)),
+      );
     };
     update();
     const unsubscribe = queryClient.getQueryCache().subscribe((event) => {

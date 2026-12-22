@@ -34,6 +34,8 @@ export function DeleteAccountSection({
   const [password, setPassword] = useState("");
   const [typed, setTyped] = useState("");
   const [deleting, setDeleting] = useState(false);
+  // Also delete for everyone what they sent, photos included (S37)
+  const [deleteMessages, setDeleteMessages] = useState(false);
   // Google-only accounts confirm through Google first (S31)
   const [confirmWithGoogle, setConfirmWithGoogle] = useState(false);
 
@@ -48,7 +50,12 @@ export function DeleteAccountSection({
     setDeleting(true);
     try {
       await keepDeviceChoices(() =>
-        api.delete("/users/me", { data: hasPassword ? { password } : {} }),
+        api.delete("/users/me", {
+          data: {
+            ...(hasPassword && { password }),
+            ...(deleteMessages && { deleteMessages }),
+          },
+        }),
       );
       endSession();
       window.location.href = "/login";
@@ -57,7 +64,9 @@ export function DeleteAccountSection({
         setOpen(false);
         setConfirmWithGoogle(true);
       } else {
-        toast.error(apiErrorMessage(error, "Couldn't delete your account. Try again"));
+        toast.error(
+          apiErrorMessage(error, "Couldn't delete your account. Try again"),
+        );
       }
       setDeleting(false);
     }
@@ -68,7 +77,7 @@ export function DeleteAccountSection({
       id="delete"
       title="Delete account"
       tone="danger"
-      description="Your profile is removed and you leave every group. Messages you sent stay, shown as from “Deleted account”. This can't be undone."
+      description="Your profile is removed and you leave every group. Messages and photos you sent stay, shown as from “Deleted account”, unless you choose to delete them too. This can't be undone."
     >
       <Button
         type="button"
@@ -121,6 +130,21 @@ export function DeleteAccountSection({
                 />
               </div>
             )}
+            <label className="flex items-start gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                checked={deleteMessages}
+                onChange={(e) => setDeleteMessages(e.target.checked)}
+                className="mt-0.5 size-4 accent-destructive"
+              />
+              <span>
+                Also delete every message and photo I sent, for everyone
+                <span className="block text-muted-foreground">
+                  Copies kept with an open report stay until a moderator closes
+                  it.
+                </span>
+              </span>
+            </label>
             <div className="flex justify-end gap-2">
               <button
                 type="button"

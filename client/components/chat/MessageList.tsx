@@ -28,6 +28,11 @@ interface MessageListProps {
   /** Absent when nobody can react: one side of a direct chat blocked the other */
   onReact?: (messageId: string, emoji: string) => void;
   onEdit: (message: IMessage) => void;
+  onDelete?: (message: IMessage) => void;
+  onStartSelect?: (message: IMessage) => void;
+  /** Ids picked while selecting several messages; null when not selecting */
+  selected?: Set<string> | null;
+  onToggleSelect?: (message: IMessage) => void;
 }
 
 const NO_OUTGOING: IOutgoingMessage[] = [];
@@ -75,6 +80,10 @@ export function MessageList({
   onReply,
   onReact,
   onEdit,
+  onDelete,
+  onStartSelect,
+  selected = null,
+  onToggleSelect,
 }: MessageListProps) {
   const chatId = chat._id;
   const currentUser = useAuthStore((s) => s.user);
@@ -231,64 +240,75 @@ export function MessageList({
       >
         {/* role=log: screen readers announce new messages as they arrive */}
         <div role="log" aria-label="Messages" className="mx-auto max-w-3xl">
-        {/* Infinite scroll sentinel — sits at top */}
-        {hasMore && (
-          <InfiniteScrollTrigger
-            onTrigger={handleLoadOlder}
-            isLoading={isFetchingOlder}
-            className="h-1"
-          />
-        )}
+          {/* Infinite scroll sentinel — sits at top */}
+          {hasMore && (
+            <InfiniteScrollTrigger
+              onTrigger={handleLoadOlder}
+              isLoading={isFetchingOlder}
+              className="h-1"
+            />
+          )}
 
-        {/* Older messages spinner */}
-        {isFetchingOlder && (
-          <div className="flex justify-center py-3">
-            <Loader2 className="size-4 animate-spin text-muted-foreground" />
-          </div>
-        )}
+          {/* Older messages spinner */}
+          {isFetchingOlder && (
+            <div className="flex justify-center py-3">
+              <Loader2 className="size-4 animate-spin text-muted-foreground" />
+            </div>
+          )}
 
-        {/* Messages */}
-        {items.map((message, index) => {
-          const previous = index > 0 ? items[index - 1] : undefined;
-          const next = items[index + 1];
-          const outgoingEntry = outgoingById.get(message._id);
-          const isOwn = message.sender._id === currentUser?._id;
-          const startsDay = isNewDay(message.createdAt, previous?.createdAt);
+          {/* Messages */}
+          {items.map((message, index) => {
+            const previous = index > 0 ? items[index - 1] : undefined;
+            const next = items[index + 1];
+            const outgoingEntry = outgoingById.get(message._id);
+            const isOwn = message.sender._id === currentUser?._id;
+            const startsDay = isNewDay(message.createdAt, previous?.createdAt);
 
-          return (
-            <Fragment key={message.clientId ?? message._id}>
-              {startsDay && (
-                <div
-                  className="flex justify-center pt-6 pb-2"
-                  role="separator"
-                  aria-label={dayLabel(new Date(message.createdAt))}
-                >
-                  <span className="doodle-pill px-2.5 py-0.5 text-xs font-medium">
-                    {dayLabel(new Date(message.createdAt))}
-                  </span>
-                </div>
-              )}
-              <MessageBubble
-                message={message}
-                chatId={chatId}
-                isGrouped={shouldGroup(message, previous)}
-                groupedWithNext={!!next && shouldGroup(next, message)}
-                showSender={chat.type === "group"}
-                onReply={onReply}
-                onReact={onReact}
-                onEdit={onEdit}
-                outgoing={outgoingEntry}
-                receipt={
-                  isOwn && !outgoingEntry && currentUser
-                    ? receiptFor(message.createdAt, chat, currentUser._id)
-                    : undefined
-                }
-                showSeenBy={chat.type === "group" && message._id === lastOwnId}
-              />
-            </Fragment>
-          );
-        })}
-
+            return (
+              <Fragment key={message.clientId ?? message._id}>
+                {startsDay && (
+                  <div
+                    className="flex justify-center pt-6 pb-2"
+                    role="separator"
+                    aria-label={dayLabel(new Date(message.createdAt))}
+                  >
+                    <span className="doodle-pill px-2.5 py-0.5 text-xs font-medium">
+                      {dayLabel(new Date(message.createdAt))}
+                    </span>
+                  </div>
+                )}
+                <MessageBubble
+                  message={message}
+                  chatId={chatId}
+                  isGrouped={shouldGroup(message, previous)}
+                  groupedWithNext={!!next && shouldGroup(next, message)}
+                  showSender={chat.type === "group"}
+                  onReply={onReply}
+                  onReact={onReact}
+                  onEdit={onEdit}
+                  outgoing={outgoingEntry}
+                  receipt={
+                    isOwn && !outgoingEntry && currentUser
+                      ? receiptFor(message.createdAt, chat, currentUser._id)
+                      : undefined
+                  }
+                  showSeenBy={
+                    chat.type === "group" && message._id === lastOwnId
+                  }
+                  onDelete={outgoingEntry ? undefined : onDelete}
+                  onStartSelect={outgoingEntry ? undefined : onStartSelect}
+                  selection={
+                    selected && !outgoingEntry
+                      ? {
+                          selected: selected.has(message._id),
+                          onToggle: () => onToggleSelect?.(message),
+                        }
+                      : undefined
+                  }
+                />
+              </Fragment>
+            );
+          })}
         </div>
         {/* Invisible bottom anchor */}
         <div ref={bottomRef} className="h-1" />

@@ -1,7 +1,7 @@
 import { findStatesForChats } from "../repositories/chatMemberState.repository.ts";
-import { countUnreadByChat } from "../repositories/message.repository.ts";
+import { countUnreadByChat, findLatestVisible } from "../repositories/message.repository.ts";
 import { toUsers } from "../sockets/realtime.ts";
-import { toChatDTO } from "../utils/serializers.ts";
+import { isVisibleTo, toChatDTO, viewStart, type MessageView } from "../utils/serializers.ts";
 import type { ChatDTO, IChat } from "../types/index.ts";
 
 // Chats as one person sees them. There is no DTO that suits everyone in a chat:
@@ -26,12 +26,33 @@ export const chatDTOsFor = async (userId: string, chats: IChat[]): Promise<ChatD
       return { chatId, lastReadAt: own?.lastReadAt ?? null };
     }),
   );
+  // chat.lastMessage is everyone's. Where this person may not see it (deleted for
+  // themselves, cleared, expired), their preview is the newest message they may see.
+  const previews = new Map<string, unknown>();
+  await Promise.all(
+    chats.map(async (chat) => {
+      const chatId = chat._id.toString();
+      const own = byChat.get(chatId)?.find((s) => s.user.toString() === userId);
+      const view: MessageView = {
+        viewerId: userId,
+        historyFrom: own?.historyFrom,
+        clearedAt: own?.clearedAt,
+      };
+      if (!chat.lastMessage || isVisibleTo(chat.lastMessage, view)) return;
+      previews.set(
+        chatId,
+        await findLatestVisible(chatId, { viewerId: userId, since: viewStart(view) }),
+      );
+    }),
+  );
+
   return chats.map((chat) => {
     const chatId = chat._id.toString();
     return toChatDTO(chat, {
       viewerId: userId,
       readStates: byChat.get(chatId),
       unreadCount: counts.get(chatId) ?? 0,
+      ...(previews.has(chatId) && { lastMessage: previews.get(chatId) }),
     });
   });
 };

@@ -7,15 +7,22 @@ import {
   findAllReports,
   updateReportStatus,
   findReportsByUser,
+  findExpiredEvidence,
+  dropEvidence,
 } from "../repositories/report.repository.ts";
-import { findMessageById } from "../repositories/message.repository.ts";
+import { findMessageById, visibleTo } from "../repositories/message.repository.ts";
+import { historyStartOf, loadAudience, viewOf } from "./audience.service.ts";
+import { enqueuePhotoDeletion, queuePhotoDeletion } from "./photoDeletion.service.ts";
+import { isVisibleTo } from "../utils/serializers.ts";
 import { findUserById } from "../repositories/auth.repository.ts";
 import { User } from "../models/user.model.ts";
 import { Message } from "../models/message.model.ts";
 import { photoUrl } from "../utils/photoUrl.ts";
 import { recordModeration } from "./moderationLog.service.ts";
 import type {
+  IMessage,
   IReport,
+  IReportEvidence,
   IUser,
   ReportStatus,
   ReportTargetType,
@@ -36,7 +43,38 @@ export interface AdminReportDTO {
   user: { _id: string; name: string; email: string; isBanned: boolean; isDeleted: boolean } | null;
   /** Only for message reports */
   message: { _id: string; content: string; type: string; isDeleted: boolean } | null;
+  /**
+   * Message reports: the copy kept when it was reported, the reported message last
+   * and the ones before it first. Gone 90 days after the report closes (S23).
+   */
+  evidence: EvidenceDTO[];
 }
+
+export interface EvidenceDTO {
+  messageId: string;
+  sender: { _id: string; name: string };
+  type: string;
+  /** Text, or a link to the kept photo that works for this admin */
+  content: string;
+  sentAt: string;
+  editedAt: string | null;
+  reported: boolean;
+}
+
+const toEvidenceDTO = (e: IReportEvidence, adminId: string): EvidenceDTO => ({
+  messageId: String(e.messageId),
+  sender: { _id: String(e.sender?._id ?? ""), name: e.sender?.name ?? "" },
+  type: e.type,
+  content:
+    e.type === "image"
+      ? e.image
+        ? photoUrl({ messageId: String(e.messageId), viewerId: adminId, scope: "report" })
+        : ""
+      : e.content,
+  sentAt: new Date(e.sentAt).toISOString(),
+  editedAt: e.editedAt ? new Date(e.editedAt).toISOString() : null,
+  reported: !!e.reported,
+});
 
 interface LeanUser {
   _id: unknown;
@@ -72,6 +110,10 @@ const toAdminReports = async (reports: IReport[], adminId: string): Promise<Admi
     if (r.targetType === "user") userIds.add(String(r.targetId));
   }
   for (const m of messages) userIds.add(String(m.sender));
+  for (const r of reports) {
+    const copy = r.evidence?.find((e) => e.reported);
+    if (copy?.sender?._id) userIds.add(String(copy.sender._id));
+  }
   const users = await User.find({ _id: { $in: [...userIds] } })
     .select("name email isBlocked deletedAt")
     .lean<LeanUser[]>()
@@ -82,7 +124,15 @@ const toAdminReports = async (reports: IReport[], adminId: string): Promise<Admi
     const reporterId = String((r.reportedBy as unknown as { _id?: unknown })?._id ?? r.reportedBy);
     const reporter = userById.get(reporterId);
     const message = r.targetType === "message" ? messageById.get(String(r.targetId)) : undefined;
-    const targetUserId = message ? String(message.sender) : String(r.targetId);
+    const evidence = (r.evidence ?? []).map((e) => toEvidenceDTO(e, adminId));
+    const copy = evidence.find((e) => e.reported);
+    // The sender, from the message, or from the copy once the message is gone
+    const targetUserId =
+      r.targetType === "message"
+        ? message
+          ? String(message.sender)
+          : (copy?.sender._id ?? "")
+        : String(r.targetId);
     return {
       _id: String(r._id),
       reason: r.reason,
@@ -92,23 +142,17 @@ const toAdminReports = async (reports: IReport[], adminId: string): Promise<Admi
       reportedBy: reporter ? { _id: reporterId, name: reporter.name } : null,
       targetType: r.targetType,
       user: userSummary(userById.get(targetUserId)),
-      message: message
-        ? {
-            _id: String(message._id),
-            // A photo is a link that works for this admin, while the report exists (S18)
-            content: message.isDeleted
-              ? ""
-              : message.type === "image"
-                ? photoUrl({
-                    messageId: String(message._id),
-                    viewerId: adminId,
-                    scope: "report",
-                  })
-                : message.content,
-            type: message.type,
-            isDeleted: message.isDeleted,
-          }
-        : null,
+      // As it is now: deleted, or gone with its timer. What it said is in the evidence.
+      message:
+        r.targetType === "message"
+          ? {
+              _id: String(r.targetId),
+              content: copy?.content ?? "",
+              type: copy?.type ?? message?.type ?? "text",
+              isDeleted: !message || message.isDeleted,
+            }
+          : null,
+      evidence,
     };
   });
 };
@@ -139,10 +183,10 @@ export const createReportService = async (input: {
   if (targetType === "user") {
     const target = await findUserById(targetId);
     if (!target) throw new ApiError(404, "Reported user not found");
-  } else {
-    const message = await findMessageById(targetId);
-    if (!message) throw new ApiError(404, "Reported message not found");
   }
+  // Only someone in the chat who can see the message may report it, and then a copy
+  // is kept, so deleting it or a timer can't take the evidence away (S23)
+  const kept = targetType === "message" ? await keepEvidence(targetId, reportedBy) : null;
 
   // Prevent duplicate reports
   const duplicate = await findDuplicateReport(reportedBy, targetId, targetType);
@@ -156,7 +200,80 @@ export const createReportService = async (input: {
     targetId: targetId as unknown as never,
     reason,
     description,
+    ...(kept && { chat: kept.chat as unknown as never, evidence: kept.evidence }),
   });
+};
+
+/** Messages kept from before the reported one */
+const EVIDENCE_CONTEXT = 5;
+
+const toEvidence = (m: IMessage, reported: boolean): IReportEvidence => {
+  const sender = m.sender as unknown as { _id: unknown; name?: string };
+  return {
+    messageId: m._id,
+    sender: { _id: sender?._id ?? sender, name: sender?.name ?? "" } as IReportEvidence["sender"],
+    type: m.type,
+    content: m.isDeleted || m.type === "image" ? "" : m.content,
+    ...(!m.isDeleted && m.type === "image" && m.image && { image: m.image }),
+    ...(m.editedAt && !m.isDeleted && { editedAt: m.editedAt }),
+    sentAt: m.createdAt,
+    reported,
+  };
+};
+
+/**
+ * The reported message and up to 5 before it, as the reporter sees them: nothing
+ * they deleted for themselves, cleared or joined after. 404 for anyone who can't
+ * see it, members or not, so a guessed id tells them nothing.
+ */
+const keepEvidence = async (
+  messageId: string,
+  reporterId: string,
+): Promise<{ chat: unknown; evidence: IReportEvidence[] }> => {
+  const notFound = () => new ApiError(404, "Reported message not found");
+  const message = await findMessageById(messageId);
+  if (!message) throw notFound();
+  const audience = await loadAudience(message.chat.toString());
+  if (!audience?.members.includes(reporterId)) throw notFound();
+  if (!isVisibleTo(message, viewOf(audience, reporterId))) throw notFound();
+  if (message.isDeleted) throw new ApiError(400, "This message was deleted");
+  if (message.type === "system") throw new ApiError(400, "Group notices can't be reported");
+
+  const before = await Message.find({
+    chat: message.chat,
+    _id: { $lt: message._id },
+    ...visibleTo({ viewerId: reporterId, since: historyStartOf(audience, reporterId) }),
+  })
+    .sort({ _id: -1 })
+    .limit(EVIDENCE_CONTEXT)
+    .populate("sender", "name")
+    .lean<IMessage[]>()
+    .exec();
+  const target = await Message.findById(message._id)
+    .populate("sender", "name")
+    .lean<IMessage>()
+    .exec();
+  if (!target) throw notFound();
+  return {
+    chat: message.chat,
+    evidence: [...before.reverse().map((m) => toEvidence(m, false)), toEvidence(target, true)],
+  };
+};
+
+// ─── Retention ────────────────────────────────────────────────────────────────
+// Evidence goes 90 days after its report closed; the report itself (who, why, what
+// was decided) stays. Photos the copies held go to the deletion queue, which keeps
+// any a live message still uses. Returns how many reports were purged.
+
+export const purgeExpiredEvidenceService = async (): Promise<number> => {
+  const expired = await findExpiredEvidence();
+  if (expired.length === 0) return 0;
+  const photos = expired.flatMap((r) => (r.evidence ?? []).map((e) => e.image));
+  // Written down first, so a crash after dropping the copies can't lose the files
+  await enqueuePhotoDeletion(...photos);
+  await dropEvidence(expired.map((r) => r._id));
+  await queuePhotoDeletion(...photos);
+  return expired.length;
 };
 
 // ─── Get all reports (admin only) ─────────────────────────────────────────────

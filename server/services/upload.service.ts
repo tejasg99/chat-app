@@ -133,16 +133,21 @@ export const signedPhotoUrl = ({ publicId, version, format }: StoredPhoto): stri
     ...(format && { format }),
   });
 
-/** Deletes the file behind a deleted message. Best effort, like discardImage. */
-export const discardPhoto = async (photo: StoredPhoto | undefined): Promise<void> => {
-  const publicId = photo?.publicId;
-  if (!publicId || !features.uploads) return;
+/**
+ * Deletes a message photo's file. Throws when storage didn't confirm it, so the
+ * deletion queue (services/photoDeletion.service.ts) can try again. A file that is
+ * already gone counts as deleted.
+ */
+export const destroyPhoto = async (publicId: string): Promise<void> => {
   if (useMemory) return dropFromMemory(publicId);
-  try {
-    // `invalidate` also clears the copies on Cloudinary's CDN
-    await cloudinary.uploader.destroy(publicId, { type: "authenticated", invalidate: true });
-  } catch (err) {
-    logger.warn({ err, publicId }, "Couldn't delete a photo from Cloudinary");
+  if (!features.uploads) return;
+  // `invalidate` also clears the copies on Cloudinary's CDN
+  const result: { result?: string } = await cloudinary.uploader.destroy(publicId, {
+    type: "authenticated",
+    invalidate: true,
+  });
+  if (result?.result !== "ok" && result?.result !== "not found") {
+    throw new Error(`Cloudinary answered "${result?.result ?? "nothing"}"`);
   }
 };
 

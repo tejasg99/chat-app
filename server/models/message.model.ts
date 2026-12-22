@@ -84,6 +84,22 @@ const messageSchema = new Schema<IMessage>(
       type: Boolean,
       default: false,
     },
+    // Deleted for everyone by a group admin rather than by the sender
+    removedByAdmin: {
+      type: Boolean,
+      default: undefined,
+    },
+    // "Delete for me": people this message is no longer shown to. At most a group's 50.
+    hiddenFor: {
+      type: [{ type: Schema.Types.ObjectId, ref: "User" }],
+      default: undefined,
+    },
+    // Disappearing messages: gone after this. Every read filters on it (utils/timer.ts),
+    // services/sweeper.service.ts deletes it and its photo, and the TTL index is the net.
+    expiresAt: {
+      type: Date,
+      default: undefined,
+    },
     editedAt: {
       type: Date,
       default: null,
@@ -111,6 +127,11 @@ messageSchema.index({ chat: 1, _id: -1 });
 // Unread counts: a chat's messages after the reader's lastReadAt
 messageSchema.index({ chat: 1, createdAt: -1 });
 messageSchema.index({ sender: 1 });
+// The sweeper's work list. Mongo also deletes a message an hour after it expired, in
+// case the sweeper is down; that leaves its photo behind, which is why it's only a net.
+messageSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 60 * 60 });
+// The photo deletion queue asks whether a file is still used by a message
+messageSchema.index({ "image.publicId": 1 }, { sparse: true });
 // One message per (sender, clientId): retries are idempotent
 messageSchema.index(
   { sender: 1, clientId: 1 },

@@ -2,7 +2,7 @@ import { findChatGates, type ChatGate } from "../repositories/chat.repository.ts
 import { findStatesForChats } from "../repositories/chatMemberState.repository.ts";
 import { findUserGates, type UserGate } from "../repositories/user.repository.ts";
 import { toUsers } from "../sockets/realtime.ts";
-import { isBeforeHistory, type MessageView } from "../utils/serializers.ts";
+import { isBeforeHistory, viewStart, type MessageView } from "../utils/serializers.ts";
 import type { PrivacySubject } from "../utils/privacy.ts";
 
 /*
@@ -18,10 +18,15 @@ export interface ChatAudience {
   chatId: string;
   type: ChatGate["type"];
   members: string[];
+  admins: string[];
+  /** Disappearing-message timer in seconds; 0 is off */
+  disappearAfter: number;
   /** Set while a direct chat waits to be accepted */
   request: { from: string; to: string; count: number; declined: boolean } | null;
   people: Map<string, UserGate>;
   historyFrom: Map<string, Date>;
+  /** Members who cleared the chat, and when */
+  clearedAt: Map<string, Date>;
 }
 
 /** Audiences of the active chats among `chatIds`. */
@@ -38,6 +43,8 @@ export const loadAudiences = async (chatIds: string[]): Promise<ChatAudience[]> 
       chatId,
       type: chat.type,
       members: chat.members.map(String),
+      admins: (chat.admins ?? []).map(String),
+      disappearAfter: chat.disappearAfter ?? 0,
       request: chat.request
         ? {
             from: chat.request.from.toString(),
@@ -51,6 +58,11 @@ export const loadAudiences = async (chatIds: string[]): Promise<ChatAudience[]> 
         states
           .filter((s) => s.chat.toString() === chatId && s.historyFrom)
           .map((s) => [s.user.toString(), s.historyFrom as Date]),
+      ),
+      clearedAt: new Map(
+        states
+          .filter((s) => s.chat.toString() === chatId && s.clearedAt)
+          .map((s) => [s.user.toString(), s.clearedAt as Date]),
       ),
     };
   });
@@ -66,8 +78,13 @@ export const personIn = (audience: ChatAudience, userId: string): PrivacySubject
 export const viewOf = (audience: ChatAudience, userId: string): MessageView => ({
   viewerId: userId,
   historyFrom: audience.historyFrom.get(userId),
+  clearedAt: audience.clearedAt.get(userId),
   withholdPhotos: audience.request?.to === userId,
 });
+
+/** The oldest a member may see in this chat: when they joined or last cleared it. */
+export const historyStartOf = (audience: ChatAudience, userId: string): Date | undefined =>
+  viewStart(viewOf(audience, userId)) ?? undefined;
 
 /** Members who still get events: not someone who deleted the request. */
 export const reachable = (audience: ChatAudience): string[] =>
@@ -75,7 +92,7 @@ export const reachable = (audience: ChatAudience): string[] =>
 
 /** Reachable members whose history includes a message sent at `createdAt`. */
 export const whoCanSee = (audience: ChatAudience, createdAt: Date): string[] =>
-  reachable(audience).filter((id) => !isBeforeHistory(createdAt, audience.historyFrom.get(id)));
+  reachable(audience).filter((id) => !isBeforeHistory(createdAt, historyStartOf(audience, id)));
 
 type Emitter = ReturnType<typeof toUsers>;
 

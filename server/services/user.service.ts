@@ -36,6 +36,7 @@ import { canSeeAvatar, canSeePresence, privacyOf } from "../utils/privacy.ts";
 import { logger } from "../utils/logger.ts";
 import { discardImage } from "./upload.service.ts";
 import { recordModeration } from "./moderationLog.service.ts";
+import { deleteAllMessagesOfService } from "./dataExport.service.ts";
 import type {
   AvatarImage,
   IUser,
@@ -162,10 +163,15 @@ export const getBlockedUsersService = async (userId: string): Promise<UserSummar
 // ─── Delete account ───────────────────────────────────────────────────────────
 // Leaves every group (so admin hand-over and "X left" happen as usual),
 // anonymises the user, ends every session and drops their sockets. Their
-// messages stay, from "Deleted account". Accounts with a password must
-// confirm it.
+// messages stay, from "Deleted account", unless they ask for those to go too
+// (S37): then every message and photo they sent is deleted for everyone.
+// Accounts with a password must confirm it.
 
-export const deleteAccountService = async (userId: string, password?: string): Promise<void> => {
+export const deleteAccountService = async (
+  userId: string,
+  password?: string,
+  { deleteMessages = false }: { deleteMessages?: boolean } = {},
+): Promise<void> => {
   const user = await findUserByIdWithPassword(userId);
   if (!user || user.deletedAt) throw new ApiError(404, "User not found");
   if (user.password) {
@@ -174,6 +180,8 @@ export const deleteAccountService = async (userId: string, password?: string): P
       throw new ApiError(401, "Password is incorrect");
     }
   }
+
+  if (deleteMessages) await deleteAllMessagesOfService(userId);
 
   for (const chatId of await findGroupIdsByUserId(userId)) {
     try {

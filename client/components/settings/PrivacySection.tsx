@@ -7,6 +7,12 @@ import { useAuthStore } from "@/stores/authStore";
 import type { ApiResponse, PrivacyAudience, PrivacySettings } from "@/types";
 import { ChoiceRow, SwitchRow } from "./controls";
 import { SettingsSection } from "./SettingsSection";
+import { TIMER_CHOICES } from "@/lib/timer";
+
+const TIMERS = TIMER_CHOICES.map((c) => ({
+  value: String(c.seconds),
+  label: c.label,
+}));
 
 const AUDIENCES: { value: PrivacyAudience; label: string }[] = [
   { value: "everyone", label: "Everyone" },
@@ -20,20 +26,29 @@ export function PrivacySection() {
   const updateUser = useAuthStore((s) => s.updateUser);
   if (!privacy) return null;
 
-  async function change<K extends keyof PrivacySettings>(key: K, value: PrivacySettings[K]) {
+  async function change<K extends keyof PrivacySettings>(
+    key: K,
+    value: PrivacySettings[K],
+  ) {
     const now = () => useAuthStore.getState().user?.privacy;
     const before = now();
     if (!before || before[key] === value) return;
     // Shown at once; only this setting is put back if saving fails
     updateUser({ privacy: { ...before, [key]: value } });
     try {
-      await api.patch<ApiResponse<{ privacy: PrivacySettings }>>("/users/me/privacy", {
-        [key]: value,
-      });
+      await api.patch<ApiResponse<{ privacy: PrivacySettings }>>(
+        "/users/me/privacy",
+        {
+          [key]: value,
+        },
+      );
     } catch (error) {
       const latest = now();
-      if (latest?.[key] === value) updateUser({ privacy: { ...latest, [key]: before[key] } });
-      toast.error(apiErrorMessage(error, "Couldn't save that setting. Try again"));
+      if (latest?.[key] === value)
+        updateUser({ privacy: { ...latest, [key]: before[key] } });
+      toast.error(
+        apiErrorMessage(error, "Couldn't save that setting. Try again"),
+      );
     }
   }
 
@@ -76,6 +91,13 @@ export function PrivacySection() {
           description="Show others when you're typing"
           checked={privacy.typing}
           onChange={(v) => void change("typing", v)}
+        />
+        <ChoiceRow
+          title="Disappearing messages"
+          description="The timer for chats you start. Each chat can change its own."
+          choices={TIMERS}
+          value={String(privacy.defaultTimer ?? 0)}
+          onChange={(v) => void change("defaultTimer", Number(v))}
         />
         <SwitchRow
           title="Find me by email"

@@ -28,6 +28,7 @@ import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
 import { ApiError } from "../utils/ApiError.ts";
 import { toSelfUser } from "../utils/serializers.ts";
+import { exportMyDataService } from "../services/dataExport.service.ts";
 
 export const getProfile = asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!._id.toString();
@@ -110,7 +111,9 @@ export const deleteAccount = asyncHandler(async (req: Request, res: Response) =>
   if (!(await userHasPassword(userId)) && !(await isRecentlyAuthenticated(req.sessionId))) {
     throw new ApiError(403, "Confirm it's you with Google first", ["reauth_required"]);
   }
-  await deleteAccountService(userId, parsed.data.password);
+  await deleteAccountService(userId, parsed.data.password, {
+    deleteMessages: parsed.data.deleteMessages,
+  });
   clearSessionCookies(res);
   clearSiteData(res);
   res.status(200).json(createApiResponse(200, "Account deleted"));
@@ -142,4 +145,12 @@ export const searchUsers = asyncHandler(async (req: Request, res: Response) => {
   );
 
   res.status(200).json(createApiResponse(200, "Search results", users));
+});
+
+// ─── GET /api/users/me/export — Everything the account holds about you (S37) ──
+export const exportMyData = asyncHandler(async (req: Request, res: Response) => {
+  const data = await exportMyDataService(req.user!._id.toString(), req.sessionId);
+  res.set("Cache-Control", "private, no-store");
+  res.set("Content-Disposition", 'attachment; filename="chat2vent-data.json"');
+  res.status(200).json(data);
 });

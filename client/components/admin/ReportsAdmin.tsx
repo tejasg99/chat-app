@@ -35,8 +35,7 @@ const REASONS: Record<IAdminReport["reason"], string> = {
 
 const reportsKey = (filter: Filter) => ["admin", "reports", filter] as const;
 
-const button =
-  buttonVariants({ variant: "ghost", size: "sm" });
+const button = buttonVariants({ variant: "ghost", size: "sm" });
 
 /** Review reports, close them, and ban the people they're about. */
 export function ReportsAdmin() {
@@ -105,15 +104,22 @@ export function ReportsAdmin() {
           report._id,
           async () => {
             const url = `/admin/users/${user._id}/ban`;
-            await (banned ? api.post(url, { reason }) : api.delete(url, { data: { reason } }));
-            if (banned && (report.status === "pending" || report.status === "reviewed")) {
+            await (banned
+              ? api.post(url, { reason })
+              : api.delete(url, { data: { reason } }));
+            if (
+              banned &&
+              (report.status === "pending" || report.status === "reviewed")
+            ) {
               await api.patch(`/reports/${report._id}`, {
                 status: "resolved",
                 note: `Banned ${user.name}`,
               });
             }
           },
-          banned ? "Couldn't ban this user. Try again" : "Couldn't unban this user. Try again",
+          banned
+            ? "Couldn't ban this user. Try again"
+            : "Couldn't unban this user. Try again",
         ),
     });
   };
@@ -134,7 +140,9 @@ export function ReportsAdmin() {
           setRevealed((r) => ({ ...r, [report._id]: data.data!.email }));
           void queryClient.invalidateQueries({ queryKey: moderationLogKey });
         } catch (err) {
-          toast.error(apiErrorMessage(err, "Couldn't open the email. Try again"));
+          toast.error(
+            apiErrorMessage(err, "Couldn't open the email. Try again"),
+          );
         }
       },
     });
@@ -143,7 +151,10 @@ export function ReportsAdmin() {
     return (
       <p className="text-sm text-foreground">
         {apiErrorMessage(error, "Moderation tools need two-step sign-in")}.{" "}
-        <Link href="/settings#two-step-title" className="underline underline-offset-4">
+        <Link
+          href="/settings#two-step-title"
+          className="underline underline-offset-4"
+        >
           Go to Settings
         </Link>
       </p>
@@ -178,14 +189,13 @@ export function ReportsAdmin() {
       {isLoading ? (
         <div className="space-y-3">
           {[0, 1, 2].map((i) => (
-            <Skeleton
-              key={i}
-              className="h-28 w-full rounded-2xl"
-            />
+            <Skeleton key={i} className="h-28 w-full rounded-2xl" />
           ))}
         </div>
       ) : isError ? (
-        <p className="text-sm text-destructive">Couldn&apos;t load reports. Reload to try again</p>
+        <p className="text-sm text-destructive">
+          Couldn&apos;t load reports. Reload to try again
+        </p>
       ) : data && data.reports.length > 0 ? (
         <ul className="space-y-3">
           {data.reports.map((report) => {
@@ -241,7 +251,9 @@ export function ReportsAdmin() {
                       <dd className="text-foreground whitespace-pre-wrap break-words">
                         {report.message.isDeleted ? (
                           <span className="text-muted-foreground">
-                            Deleted by the sender
+                            {report.evidence.length > 0
+                              ? "Deleted since. The copy below is kept for this report."
+                              : "Deleted"}
                           </span>
                         ) : report.message.type === "image" ? (
                           <a
@@ -258,6 +270,54 @@ export function ReportsAdmin() {
                       </dd>
                     </>
                   )}
+                  {report.evidence.length > 0 && (
+                    <>
+                      <dt className="text-muted-foreground">Context</dt>
+                      <dd>
+                        <ol className="space-y-1 rounded-md border border-border p-2">
+                          {report.evidence.map((e) => (
+                            <li
+                              key={e.messageId}
+                              className={
+                                e.reported
+                                  ? "rounded bg-destructive/10 px-1.5 py-0.5"
+                                  : "px-1.5 py-0.5"
+                              }
+                            >
+                              <span className="font-medium text-foreground">
+                                {e.sender.name || "Deleted account"}
+                              </span>{" "}
+                              <span className="text-xs text-muted-foreground">
+                                {new Date(e.sentAt).toLocaleString()}
+                                {e.editedAt && " · edited"}
+                                {e.reported && " · reported"}
+                              </span>
+                              <div className="whitespace-pre-wrap break-words text-foreground">
+                                {e.type === "image" ? (
+                                  e.content ? (
+                                    <a
+                                      href={photoSrc(e.content)}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="underline"
+                                    >
+                                      Photo
+                                    </a>
+                                  ) : (
+                                    <span className="text-muted-foreground">
+                                      Photo (gone)
+                                    </span>
+                                  )
+                                ) : (
+                                  e.content
+                                )}
+                              </div>
+                            </li>
+                          ))}
+                        </ol>
+                      </dd>
+                    </>
+                  )}
                   {report.description && (
                     <>
                       <dt className="text-muted-foreground">Details</dt>
@@ -269,7 +329,9 @@ export function ReportsAdmin() {
                     {report.reportedBy?.name ?? "Unknown"}
                     {report.reportedBy &&
                       (revealed[report._id] ? (
-                        <span className="ml-2 text-muted-foreground">{revealed[report._id]}</span>
+                        <span className="ml-2 text-muted-foreground">
+                          {revealed[report._id]}
+                        </span>
                       ) : (
                         <button
                           type="button"

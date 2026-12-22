@@ -20,6 +20,7 @@ import {
   addGroupAdmin,
   removeGroupAdmin,
   deactivateChat,
+  setChatTimer,
 } from "../repositories/chat.repository.ts";
 import { findUserById } from "../repositories/auth.repository.ts";
 import { findUserNames } from "../repositories/user.repository.ts";
@@ -27,8 +28,21 @@ import { firstMessageGoesTo, pairBlockState, sortGroupAdditions } from "./block.
 import { chatDTOFor, chatDTOsFor, memberIdsOf, sendChatUpdate } from "./chatView.service.ts";
 import { announceInvites, removeInvite } from "./invite.service.ts";
 import { acceptRequestService } from "./request.service.ts";
-import { postSystemMessage, type SystemPerson } from "./message.service.ts";
-import { deleteMemberState, initMemberStates } from "../repositories/chatMemberState.repository.ts";
+import {
+  postSystemMessage,
+  requireAccess,
+  requireCanPost,
+  type SystemPerson,
+} from "./message.service.ts";
+import {
+  clearChatFor,
+  deleteMemberState,
+  findHiddenChatIds,
+  initMemberStates,
+  unhideChat,
+} from "../repositories/chatMemberState.repository.ts";
+import { privacyOf } from "../utils/privacy.ts";
+import { isTimerChoice } from "../utils/timer.ts";
 import { joinChatRoom, leaveChatRoom, toUsers } from "../sockets/realtime.ts";
 import { discardImage } from "./upload.service.ts";
 import type {
@@ -38,6 +52,18 @@ import type {
   CreateDirectChatInput,
   CreateGroupChatInput,
 } from "../types/index.ts";
+
+/** The disappearing-message timer someone gives the chats they start (Settings) */
+const defaultTimerOf = async (userId: string): Promise<number> => {
+  const timer = privacyOf((await findUserById(userId)) ?? undefined).defaultTimer;
+  return isTimerChoice(timer) ? timer : 0;
+};
+
+/** Records in a new chat that it starts with a timer. Part of the chat when it's announced. */
+const announceTimer = async (chatId: string, userId: string, seconds: number): Promise<void> => {
+  const [actor] = await people([userId]);
+  await postSystemMessage(chatId, "timer_changed", actor, [], String(seconds), { silent: true });
+};
 
 /** Names for system messages, in the order given. */
 const people = async (ids: string[]): Promise<SystemPerson[]> => {
@@ -126,6 +152,8 @@ export const getOrCreateDirectChatService = async (
       const chat = await acceptRequestService(existing._id.toString(), currentUserId);
       return { chat, isNew: false };
     }
+    // Opening a chat you deleted brings it back, still without the old history
+    await unhideChat(existing._id.toString(), currentUserId);
     const populated = await findChatByIdWithMembers(existing._id.toString());
     return { chat: await chatDTOFor(currentUserId, populated!), isNew: false };
   }
@@ -138,11 +166,13 @@ export const getOrCreateDirectChatService = async (
   const goesTo = matched ? "chat" : await firstMessageGoesTo(currentUserId, targetUserId);
   await beforeCreate?.();
 
+  const timer = await defaultTimerOf(currentUserId);
   const { chat, created } = await createDirectChatOnce({
     type: "direct",
     members: [currentUserId, targetUserId],
     admins: [],
     createdBy: currentUserId as unknown as never,
+    ...(timer > 0 && { disappearAfter: timer }),
     ...(goesTo === "requests" && {
       request: {
         from: currentUserId as unknown as never,
@@ -152,9 +182,13 @@ export const getOrCreateDirectChatService = async (
     }),
   });
 
-  const populated = await findChatByIdWithMembers(chat._id.toString());
   // Lost a race with the other person starting the same chat: theirs is ours
-  if (!created) return { chat: await chatDTOFor(currentUserId, populated!), isNew: false };
+  if (!created) {
+    const theirs = await findChatByIdWithMembers(chat._id.toString());
+    return { chat: await chatDTOFor(currentUserId, theirs!), isNew: false };
+  }
+  if (timer > 0) await announceTimer(chat._id.toString(), currentUserId, timer);
+  const populated = await findChatByIdWithMembers(chat._id.toString());
   await announceNewChat(populated!);
   return { chat: await chatDTOFor(currentUserId, populated!), isNew: true };
 };
@@ -181,6 +215,7 @@ export const createGroupChatService = async (input: CreateGroupChatInput): Promi
     uniqueMembers.filter((id) => id !== createdBy),
   );
 
+  const timer = await defaultTimerOf(createdBy);
   const chat = await createChat({
     type: "group",
     name,
@@ -188,12 +223,14 @@ export const createGroupChatService = async (input: CreateGroupChatInput): Promi
     admins: [createdBy as unknown as never],
     createdBy: createdBy as unknown as never,
     ...(hideHistory !== undefined && { hideHistory }),
+    ...(timer > 0 && { disappearAfter: timer }),
   });
 
   const chatId = chat._id.toString();
   await addGroupInvites(chatId, invite, createdBy);
   const [creator] = await people([createdBy]);
   await postSystemMessage(chatId, "group_created", creator, [], name, { silent: true });
+  if (timer > 0) await announceTimer(chatId, createdBy, timer);
 
   const populated = await findChatByIdWithMembers(chatId);
   await announceNewChat(populated!);
@@ -208,7 +245,11 @@ export const createGroupChatService = async (input: CreateGroupChatInput): Promi
 export const getUserChatsService = async (
   userId: string,
   page: { limit?: number; before?: Date } = {},
-): Promise<ChatDTO[]> => chatDTOsFor(userId, await findChatsByUserId(userId, page));
+): Promise<ChatDTO[]> =>
+  chatDTOsFor(
+    userId,
+    await findChatsByUserId(userId, { ...page, hidden: await findHiddenChatIds(userId) }),
+  );
 
 // ─── Get a single chat (must be a member) ────────────────────────────────────
 
@@ -432,4 +473,51 @@ export const updateGroupAvatarService = async (
 
 export const refreshSharedChats = async (a: string, b: string): Promise<void> => {
   for (const chat of await findSharedChats(a, b)) await sendChatUpdate(chat, [a, b]);
+};
+
+// ─── Clear and delete chat (M14) ──────────────────────────────────────────────
+// For one person only. Clearing hides everything sent so far from them, for good;
+// deleting also takes the chat out of their list until the next message, which
+// brings it back without the old history. The other members notice nothing.
+
+export const clearChatService = async (
+  chatId: string,
+  userId: string,
+  { hide = false }: { hide?: boolean } = {},
+): Promise<{ at: string }> => {
+  const audience = await requireAccess(chatId, userId);
+  if (hide && audience.type === "group") {
+    throw new ApiError(400, "Leave the group to remove it from your chats");
+  }
+  const at = new Date();
+  await clearChatFor(chatId, userId, at, { hide });
+  // This person's other tabs and devices
+  if (hide) toUsers([userId]).emit("chat:removed", { chatId, hidden: true });
+  else toUsers([userId]).emit("chat:cleared", { chatId, at: at.toISOString() });
+  return { at: at.toISOString() };
+};
+
+// ─── Disappearing messages (M14) ──────────────────────────────────────────────
+// Either person in a direct chat can change the timer, an admin in a group. It
+// applies to messages sent from then on, and a notice in the chat says who set it.
+
+export const setChatTimerService = async (
+  chatId: string,
+  userId: string,
+  seconds: number,
+): Promise<ChatDTO> => {
+  if (!isTimerChoice(seconds)) throw new ApiError(400, "Choose off, 24 hours, 7 days or 90 days");
+  const audience = await requireCanPost(chatId, userId);
+  if (audience.type === "group" && !audience.admins.includes(userId)) {
+    throw new ApiError(403, "Only admins can change disappearing messages");
+  }
+  if (audience.disappearAfter === seconds) {
+    return chatDTOFor(userId, (await findChatByIdWithMembers(chatId))!);
+  }
+  const updated = await setChatTimer(chatId, seconds);
+  if (!updated) throw new ApiError(404, "Chat not found");
+  const dto = await broadcastUpdate(updated, userId);
+  const [actor] = await people([userId]);
+  await postSystemMessage(chatId, "timer_changed", actor, [], String(seconds));
+  return { ...dto, disappearAfter: seconds };
 };

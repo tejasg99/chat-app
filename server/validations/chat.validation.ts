@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { objectIdSchema } from "../utils/objectId.ts";
+import { timerSchema } from "./user.validation.ts";
 
 export const createDirectChatSchema = z.object({
   targetUserId: objectIdSchema,
@@ -59,6 +60,24 @@ export const imageMessageSchema = z.object({
 });
 
 export const editMessageSchema = z.object({ content: messageContent });
+
+/** Who a deletion is for. Missing means everyone, as before scopes existed. */
+export const deleteScopeSchema = z
+  .enum(["me", "everyone"], { error: "Delete for me or for everyone" })
+  .default("everyone");
+
+export const deleteQuerySchema = z.object({ scope: deleteScopeSchema });
+
+/** Several messages of one chat at once (multi-select) */
+export const bulkDeleteSchema = z.object({
+  messageIds: z
+    .array(objectIdSchema, { error: "Pick the messages to delete" })
+    .min(1, "Pick the messages to delete")
+    .max(100, "Delete at most 100 messages at a time"),
+  scope: z.enum(["me", "everyone"], { error: "Delete for me or for everyone" }),
+});
+
+export const chatTimerSchema = z.object({ seconds: timerSchema });
 
 // ─── Cursor-based pagination schema ───────────────────────────────────────────
 // cursor = the _id of the oldest message the client currently has

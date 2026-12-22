@@ -141,7 +141,9 @@ response body instead of a cookie.
 | POST   | /users/me/avatar       | ✅    | `multipart/form-data → avatar` | Upload avatar            |
 | POST   | /users/block/:targetId | ✅    | —                              | Block a user             |
 | DELETE | /users/block/:targetId | ✅    | —                              | Unblock a user           |
-| PATCH  | /users/me/privacy      | ✅    | any of `{ lastSeen, messages, groups, readReceipts, typing, findableByEmail }` | Who can see and reach you |
+| PATCH  | /users/me/privacy      | ✅    | any of `{ lastSeen, messages, groups, readReceipts, typing, findableByEmail, defaultTimer }` | Who can see and reach you |
+| GET    | /users/me/export       | ✅    | —                              | Download your data (JSON) |
+| DELETE | /users/me              | ✅    | `{ password, deleteMessages? }` | Delete your account (optionally everything you sent) |
 
 ---
 
@@ -161,6 +163,9 @@ response body instead of a cookie.
 | GET    | /chats/invites                   | ✅    | —                              | Your group invites       |
 | POST   | /chats/:chatId/invite/accept     | ✅    | —                              | Join the group           |
 | DELETE | /chats/:chatId/invite            | ✅    | —                              | Decline the invite       |
+| POST   | /chats/:chatId/clear             | ✅    | —                              | Clear the history for you |
+| DELETE | /chats/:chatId                   | ✅    | —                              | Delete a DM for you (back on the next message) |
+| PUT    | /chats/:chatId/timer             | ✅    | `{ seconds }` (0, 86400, 604800, 7776000) | Disappearing messages |
 
 ---
 
@@ -172,7 +177,8 @@ response body instead of a cookie.
 | POST   | /chats/:chatId/messages        | ✅    | `{ content, type?, replyTo? }` | Send message    |
 | POST   | /chats/:chatId/messages/image  | ✅    | `multipart/form-data → image`  | Send image      |
 | PATCH  | /chats/:chatId/messages/read   | ✅    | —                              | Mark as read    |
-| DELETE | /messages/:messageId           | ✅    | —                              | Soft delete     |
+| DELETE | /messages/:messageId           | ✅    | `?scope=me\|everyone`          | Delete for you, or for everyone (sender or group admin) |
+| POST   | /messages/delete               | ✅    | `{ messageIds[], scope }`      | Delete up to 100 of one chat |
 | POST   | /messages/:messageId/reactions | ✅    | `{ emoji }`                    | Toggle reaction |
 | GET    | /messages/:messageId/photo     | ✅    | —                              | New link for a photo |
 | GET    | /photos/:messageId             | link  | signed query from the message  | The photo itself |
@@ -238,7 +244,7 @@ socket.emit("auth:refresh", newAccessToken, ({ ok }) => {});
 | Event | Payload | Description |
 | --- | --- | --- |
 | `message:send` | `{ chatId, content, replyTo?, clientId? }` + ack | Send a message. The ack returns the saved message or an error. Resending with the same `clientId` never duplicates. |
-| `message:delete` | `{ messageId }` | Delete your message |
+| `message:delete` | `{ messageId, scope? }` | Delete for `me` or `everyone` (default) |
 | `message:read` | `{ chatId }` | Mark the chat read up to its newest message |
 | `message:react` | `{ messageId, emoji }` | Toggle a reaction |
 | `typing:start` / `typing:stop` | `{ chatId }` | Typing indicator (repeat `start` every few seconds while typing) |
@@ -251,13 +257,16 @@ Clients never join or leave rooms. On connect the server subscribes each socket 
 | Event | Payload | Description |
 | --- | --- | --- |
 | `message:new` | message + `deliveredTo` | New message in any of your chats |
-| `message:deleted` | `{ messageId, chatId }` | Message deleted |
+| `message:deleted` | `{ messageId, chatId, removedByAdmin? }` | Message deleted for everyone |
+| `message:hidden` | `{ chatId, messageIds }` | You deleted these for you (other devices) |
+| `message:expired` | `{ chatId, messageIds }` | Disappearing messages ran out |
+| `chat:cleared` | `{ chatId, at }` | You cleared the chat (other devices) |
 | `message:reaction` | `{ messageId, chatId, reactions }` | Reactions changed |
 | `chat:read` | `{ chatId, userId, at }` | A member read up to `at` (also clears your badge in other tabs) |
 | `chat:delivered` | `{ chatId, userId, at }` | Messages up to `at` reached one of the member's devices |
 | `chat:new` | chat | You were added to (or created) a chat |
 | `chat:updated` | chat | Members, admins or avatar changed |
-| `chat:removed` | `{ chatId }` | You're no longer in the chat |
+| `chat:removed` | `{ chatId, hidden? }` | You're no longer in the chat, or deleted it for you |
 | `invite:new` / `invite:removed` | invite / `{ chatId }` | You were asked into a group / the invite is gone |
 | `user:hidden` | `{ userId }` | You can't see this person's presence any more |
 | `user:privacy` | `{ privacy }` | Your privacy settings changed on another device |

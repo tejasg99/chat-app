@@ -10,7 +10,8 @@ import { useDeviceStore } from "@/stores/deviceStore";
 export const notificationsSupported = (): boolean =>
   typeof window !== "undefined" && "Notification" in window;
 
-export const notificationPermission = (): NotificationPermission | "unsupported" =>
+export const notificationPermission = ():
+  NotificationPermission | "unsupported" =>
   notificationsSupported() ? Notification.permission : "unsupported";
 
 export async function requestNotificationPermission(): Promise<NotificationPermission> {
@@ -18,17 +19,24 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   return Notification.requestPermission();
 }
 
-export function chatTitle(chat: IChat | undefined, currentUserId: string): string {
+export function chatTitle(
+  chat: IChat | undefined,
+  currentUserId: string,
+): string {
   if (!chat) return "New message";
   if (chat.type === "group") return chat.name ?? "Group chat";
-  return chat.members.find((m) => m._id !== currentUserId)?.name ?? "Direct message";
+  return (
+    chat.members.find((m) => m._id !== currentUserId)?.name ?? "Direct message"
+  );
 }
 
 export function messagePreview(message: IMessage, currentUserId = ""): string {
   if (message.isDeleted) return "Message deleted";
   if (message.type === "system") return systemText(message, currentUserId);
   if (message.type === "image") return "Photo";
-  return message.content.length > 120 ? `${message.content.slice(0, 117)}…` : message.content;
+  return message.content.length > 120
+    ? `${message.content.slice(0, 117)}…`
+    : message.content;
 }
 
 export function showMessageNotification(
@@ -38,7 +46,8 @@ export function showMessageNotification(
   onOpen: () => void,
 ): void {
   // Group notices aren't worth an interruption
-  if (notificationPermission() !== "granted" || message.type === "system") return;
+  if (notificationPermission() !== "granted" || message.type === "system")
+    return;
   const title = chatTitle(chat, currentUserId);
   const body = useDeviceStore.getState().hideNotificationText
     ? "New message"
@@ -53,6 +62,13 @@ export function showMessageNotification(
       onOpen();
       notification.close();
     };
+    // A disappearing message takes its notification with it
+    if (message.expiresAt) {
+      const ms = Date.parse(message.expiresAt) - Date.now();
+      // setTimeout can't wait longer than ~24.8 days; nobody keeps one open that long
+      if (ms < 2 ** 31 - 1)
+        setTimeout(() => notification.close(), Math.max(0, ms));
+    }
   } catch {
     // Some browsers (Android Chrome) only allow notifications from a service worker
   }
@@ -63,5 +79,6 @@ const BASE_TITLE = "Chat2vent";
 /** "(3) Chat2vent" while anything is unread. */
 export function setUnreadTitle(total: number): void {
   if (typeof document === "undefined") return;
-  document.title = total > 0 ? `(${total > 99 ? "99+" : total}) ${BASE_TITLE}` : BASE_TITLE;
+  document.title =
+    total > 0 ? `(${total > 99 ? "99+" : total}) ${BASE_TITLE}` : BASE_TITLE;
 }
