@@ -4,7 +4,10 @@ import { useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
+  Eraser,
   Info,
+  Timer,
+  Trash2,
   MoreHorizontal,
   PanelRight,
   UserCheck,
@@ -12,6 +15,7 @@ import {
   UserX,
 } from "lucide-react";
 import { format, isToday } from "date-fns";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
 import { ApiResponse, IChat, IPublicUser } from "@/types";
@@ -19,6 +23,8 @@ import { useAuthStore } from "@/stores/authStore";
 import { useOnlinePresence, useLastSeen } from "@/hooks/useOnlinePresence";
 import api from "@/lib/axios";
 import { apiErrorMessage } from "@/lib/errors";
+import { clearChat, deleteChat, setChatTimer } from "@/lib/deleting";
+import { TIMER_CHOICES, timerLabel, timerShort } from "@/lib/timer";
 import { UserAvatar } from "@/components/user/UserAvatar";
 import { AddMembersModal } from "@/components/modals/AddMembersModal";
 import { Button } from "@/components/ui/button";
@@ -31,7 +37,13 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useDetailsPanel } from "./DetailsPanel";
@@ -67,15 +79,58 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
   const details = useDetailsPanel();
   const [showAddMembers, setShowAddMembers] = useState(false);
   const [blockBusy, setBlockBusy] = useState(false);
+  const router = useRouter();
 
-  const { name, avatar, otherMember } = getHeaderInfo(chat, currentUser?._id ?? "");
+  const { name, avatar, otherMember } = getHeaderInfo(
+    chat,
+    currentUser?._id ?? "",
+  );
   const isDirect = chat.type === "direct";
   const isOnline = useOnlinePresence(isDirect ? otherMember : null);
   const lastSeen = useLastSeen(isDirect ? otherMember : null);
 
   const isAdmin = currentUser ? chat.admins.includes(currentUser._id) : false;
   const isBlocked =
-    !!otherMember && (currentUser?.blockedUsers ?? []).includes(otherMember._id);
+    !!otherMember &&
+    (currentUser?.blockedUsers ?? []).includes(otherMember._id);
+
+  const timer = chat.disappearAfter ?? 0;
+  // Either person in a direct chat (once it's accepted and nobody blocked), admins in groups
+  const canChangeTimer = isDirect
+    ? chat.request !== "incoming" &&
+      !isBlocked &&
+      !chat.blockedByOther &&
+      !otherMember?.deleted
+    : isAdmin;
+
+  async function changeTimer(seconds: number) {
+    if (seconds === timer) return;
+    try {
+      await setChatTimer(chat._id, seconds);
+    } catch (error) {
+      toast.error(
+        apiErrorMessage(error, "Couldn't change the timer. Try again"),
+      );
+    }
+  }
+
+  async function clearOrDelete(kind: "clear" | "delete") {
+    const question =
+      kind === "clear"
+        ? "Clear this chat? Its messages are removed from your devices only. Others still have them."
+        : `Delete this chat? It's cleared and leaves your list until ${name} writes again. ${name} still has the messages.`;
+    if (!window.confirm(question)) return;
+    try {
+      if (kind === "clear") {
+        await clearChat(chat._id);
+      } else {
+        await deleteChat(chat._id);
+        router.push("/chats");
+      }
+    } catch (error) {
+      toast.error(apiErrorMessage(error, "That didn't work. Try again"));
+    }
+  }
 
   const status = !isDirect
     ? `${chat.members.length} members`
@@ -108,7 +163,9 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
         ? await api.delete<ApiResponse<{ blockedUsers: string[] }>>(url)
         : await api.post<ApiResponse<{ blockedUsers: string[] }>>(url);
       if (data.data)
-        useAuthStore.getState().updateUser({ blockedUsers: data.data.blockedUsers });
+        useAuthStore
+          .getState()
+          .updateUser({ blockedUsers: data.data.blockedUsers });
     } catch (error) {
       toast.error(apiErrorMessage(error, "That didn't work. Try again"));
     } finally {
@@ -141,9 +198,23 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
             <span className="block truncate text-sm font-medium text-foreground">
               {name}
             </span>
-            {status && (
-              <span className="block truncate text-xs text-muted-foreground">
-                {status}
+            {(status || timer > 0) && (
+              <span className="flex items-center gap-1 truncate text-xs text-muted-foreground">
+                {timer > 0 && (
+                  <span
+                    className="flex shrink-0 items-center gap-0.5"
+                    aria-label={`Messages disappear after ${timerLabel(timer)}`}
+                    title={`Messages disappear after ${timerLabel(timer)}`}
+                  >
+                    <Timer
+                      aria-hidden="true"
+                      className="size-3.5 stroke-[1.5]"
+                    />
+                    {timerShort(timer)}
+                    {status && <span aria-hidden="true">·</span>}
+                  </span>
+                )}
+                {status && <span className="truncate">{status}</span>}
               </span>
             )}
           </span>
@@ -184,6 +255,51 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
                 Add members
               </DropdownMenuItem>
             )}
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger disabled={!canChangeTimer}>
+                <Timer />
+                Disappearing messages
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="w-60">
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+                  For new messages only. A screenshot or copy can still be kept.
+                </DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={String(timer)}
+                  onValueChange={(v) => void changeTimer(Number(v))}
+                >
+                  {TIMER_CHOICES.map((choice) => (
+                    <DropdownMenuRadioItem
+                      key={choice.seconds}
+                      value={String(choice.seconds)}
+                    >
+                      {choice.label}
+                    </DropdownMenuRadioItem>
+                  ))}
+                  {/* A test timer the menu doesn't offer */}
+                  {timer > 0 &&
+                    !TIMER_CHOICES.some((c) => c.seconds === timer) && (
+                      <DropdownMenuRadioItem value={String(timer)}>
+                        {timerLabel(timer)}
+                      </DropdownMenuRadioItem>
+                    )}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => void clearOrDelete("clear")}>
+              <Eraser />
+              Clear chat
+            </DropdownMenuItem>
+            {isDirect && (
+              <DropdownMenuItem
+                variant="destructive"
+                onClick={() => void clearOrDelete("delete")}
+              >
+                <Trash2 />
+                Delete chat
+              </DropdownMenuItem>
+            )}
             {isDirect && otherMember && !otherMember.deleted && (
               <>
                 <DropdownMenuSeparator />
@@ -193,7 +309,9 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
                   disabled={blockBusy}
                 >
                   {isBlocked ? <UserCheck /> : <UserX />}
-                  {isBlocked ? `Unblock ${otherMember.name}` : `Block ${otherMember.name}`}
+                  {isBlocked
+                    ? `Unblock ${otherMember.name}`
+                    : `Block ${otherMember.name}`}
                 </DropdownMenuItem>
               </>
             )}
@@ -202,7 +320,11 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
       </header>
 
       {!isDirect && isAdmin && (
-        <AddMembersModal open={showAddMembers} onOpenChange={setShowAddMembers} chat={chat} />
+        <AddMembersModal
+          open={showAddMembers}
+          onOpenChange={setShowAddMembers}
+          chat={chat}
+        />
       )}
     </>
   );

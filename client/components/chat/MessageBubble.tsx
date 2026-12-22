@@ -4,7 +4,10 @@ import { useState } from "react";
 import { format } from "date-fns";
 import {
   AlertCircle,
+  Check,
+  CheckSquare,
   Clock,
+  Timer,
   Copy,
   Flag,
   ImageIcon,
@@ -26,7 +29,6 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { useAuthStore } from "@/stores/authStore";
-import { getSocket } from "@/lib/socket";
 import { UserAvatar } from "@/components/user/UserAvatar";
 import { ReplyPreview } from "./ReplyPreview";
 import { QUICK_REACTIONS, ReactionPicker } from "./ReactionPicker";
@@ -70,6 +72,12 @@ interface MessageBubbleProps {
   receipt?: Receipt;
   /** Groups: show "Seen by N" under this message */
   showSeenBy?: boolean;
+  /** Ask who to delete it for (DeleteMessagesDialog) */
+  onDelete?: (message: IMessage) => void;
+  /** Start picking several messages, with this one picked */
+  onStartSelect?: (message: IMessage) => void;
+  /** Set while picking messages: tapping the message picks or unpicks it */
+  selection?: { selected: boolean; onToggle: () => void };
 }
 
 function SeenBy({ receipt }: { receipt: Receipt }) {
@@ -104,7 +112,6 @@ function SeenBy({ receipt }: { receipt: Receipt }) {
 
 export function MessageBubble({
   message,
-  chatId,
   isGrouped,
   groupedWithNext = false,
   showSender = true,
@@ -114,6 +121,9 @@ export function MessageBubble({
   outgoing,
   receipt,
   showSeenBy = false,
+  onDelete,
+  onStartSelect,
+  selection,
 }: MessageBubbleProps) {
   const currentUser = useAuthStore((s) => s.user);
   const [showReport, setShowReport] = useState(false);
@@ -128,7 +138,8 @@ export function MessageBubble({
     outgoing?.type === "image" && outgoing.status === "sending"
       ? (outgoing.progress ?? 0)
       : null;
-  const hasActions = !isPending && !isDeleted;
+  const selecting = !!selection;
+  const hasActions = !isPending && !isDeleted && !selecting;
   const showMeta = !groupedWithNext || failed || showSeenBy;
   const sentAt = new Date(message.createdAt);
 
@@ -141,7 +152,7 @@ export function MessageBubble({
   }
 
   function handleDelete() {
-    getSocket().emit("message:delete", { messageId: message._id, chatId });
+    onDelete?.(message);
   }
 
   function handleCopy() {
@@ -176,7 +187,11 @@ export function MessageBubble({
       )}
     >
       {isDeleted ? (
-        <span className="text-sm">This message was deleted</span>
+        <span className="text-sm">
+          {message.removedByAdmin
+            ? "Removed by an admin"
+            : "This message was deleted"}
+        </span>
       ) : isImage ? (
         <>
           <ImageMessage
@@ -203,7 +218,10 @@ export function MessageBubble({
         </>
       ) : message.type === "image" ? (
         <span className="flex items-center gap-2 text-sm">
-          <ImageIcon aria-hidden="true" className="size-4 shrink-0 stroke-[1.5]" />
+          <ImageIcon
+            aria-hidden="true"
+            className="size-4 shrink-0 stroke-[1.5]"
+          />
           Photo. Accept the request to see it
         </span>
       ) : (
@@ -216,12 +234,41 @@ export function MessageBubble({
     <>
       <div
         data-message-id={message._id}
+        {...(selection && {
+          role: "checkbox",
+          "aria-checked": selection.selected,
+          "aria-label": `Message from ${message.sender.name}`,
+          tabIndex: 0,
+          onClick: selection.onToggle,
+          onKeyDown: (e: React.KeyboardEvent) => {
+            if (e.key === " " || e.key === "Enter") {
+              e.preventDefault();
+              selection.onToggle();
+            }
+          },
+        })}
         className={cn(
           "group/msg flex gap-2",
           isOwn ? "flex-row-reverse" : "flex-row",
           isGrouped ? "mt-0.5" : "mt-4",
+          selection &&
+            "-mx-2 cursor-pointer rounded-lg px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          selection?.selected && "bg-primary/10",
         )}
       >
+        {selection && (
+          <span
+            aria-hidden="true"
+            className={cn(
+              "flex size-5 shrink-0 items-center justify-center self-center rounded-full border",
+              selection.selected
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-input bg-card",
+            )}
+          >
+            {selection.selected && <Check className="size-3.5 stroke-[2]" />}
+          </span>
+        )}
         {/* Avatar column, groups only: the face sits by the last bubble of a run */}
         {!isOwn && showSender && (
           // Lifted past the reactions and time row so the face sits beside the bubble
@@ -262,6 +309,7 @@ export function MessageBubble({
                 messageType={message.replyTo.type}
                 isDeleted={message.replyTo.isDeleted}
                 isHidden={message.replyTo.hidden}
+                isCleared={message.replyTo.cleared}
               />
             </div>
           )}
@@ -318,14 +366,27 @@ export function MessageBubble({
                       Edit
                     </ContextMenuItem>
                   )}
+                  {onStartSelect && (
+                    <ContextMenuItem onSelect={() => onStartSelect(message)}>
+                      <CheckSquare />
+                      Select
+                    </ContextMenuItem>
+                  )}
                   <ContextMenuSeparator />
-                  {isOwn ? (
-                    <ContextMenuItem variant="destructive" onSelect={handleDelete}>
+                  {onDelete && (
+                    <ContextMenuItem
+                      variant="destructive"
+                      onSelect={handleDelete}
+                    >
                       <Trash2 />
                       Delete
                     </ContextMenuItem>
-                  ) : (
-                    <ContextMenuItem variant="destructive" onSelect={() => setShowReport(true)}>
+                  )}
+                  {!isOwn && (
+                    <ContextMenuItem
+                      variant="destructive"
+                      onSelect={() => setShowReport(true)}
+                    >
                       <Flag />
                       Report
                     </ContextMenuItem>
@@ -350,7 +411,11 @@ export function MessageBubble({
                     side="top"
                     align={isOwn ? "end" : "start"}
                     trigger={
-                      <Button variant="ghost" size="icon-sm" aria-label="Add reaction">
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="Add reaction"
+                      >
                         <SmilePlus />
                       </Button>
                     }
@@ -366,7 +431,11 @@ export function MessageBubble({
                 </Button>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon-sm" aria-label="More actions">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="More actions"
+                    >
                       <MoreHorizontal />
                     </Button>
                   </DropdownMenuTrigger>
@@ -383,13 +452,23 @@ export function MessageBubble({
                         Edit
                       </DropdownMenuItem>
                     )}
-                    {message.type === "text" && <DropdownMenuSeparator />}
-                    {isOwn ? (
-                      <DropdownMenuItem variant="destructive" onClick={handleDelete}>
+                    {onStartSelect && (
+                      <DropdownMenuItem onClick={() => onStartSelect(message)}>
+                        <CheckSquare />
+                        Select
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuSeparator />
+                    {onDelete && (
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={handleDelete}
+                      >
                         <Trash2 />
                         Delete
                       </DropdownMenuItem>
-                    ) : (
+                    )}
+                    {!isOwn && (
                       <DropdownMenuItem
                         variant="destructive"
                         onClick={() => setShowReport(true)}
@@ -442,7 +521,10 @@ export function MessageBubble({
             >
               {failed ? (
                 <span className="flex items-center gap-2 text-destructive">
-                  <AlertCircle className="size-4 stroke-[1.5]" aria-hidden="true" />
+                  <AlertCircle
+                    className="size-4 stroke-[1.5]"
+                    aria-hidden="true"
+                  />
                   Not sent
                   <button
                     type="button"
@@ -461,7 +543,9 @@ export function MessageBubble({
                 </span>
               ) : (
                 <>
-                  {receipt && !isDeleted && <ReadMark status={receipt.status} />}
+                  {receipt && !isDeleted && (
+                    <ReadMark status={receipt.status} />
+                  )}
                   {isPending && (
                     <Clock
                       role="img"
@@ -469,13 +553,30 @@ export function MessageBubble({
                       className="size-3.5 stroke-[1.5]"
                     />
                   )}
-                  <time dateTime={message.createdAt}>{format(sentAt, "HH:mm")}</time>
+                  {message.expiresAt && !isDeleted && (
+                    <span
+                      title={`Disappears ${format(new Date(message.expiresAt), "MMM d, HH:mm")}`}
+                    >
+                      <Timer
+                        role="img"
+                        aria-label={`Disappears ${format(new Date(message.expiresAt), "MMM d, HH:mm")}`}
+                        className="size-3.5 stroke-[1.5]"
+                      />
+                    </span>
+                  )}
+                  <time dateTime={message.createdAt}>
+                    {format(sentAt, "HH:mm")}
+                  </time>
                   {message.editedAt && !isDeleted && (
-                    <span title={`Edited ${format(new Date(message.editedAt), "MMM d, HH:mm")}`}>
+                    <span
+                      title={`Edited ${format(new Date(message.editedAt), "MMM d, HH:mm")}`}
+                    >
                       edited
                     </span>
                   )}
-                  {receipt && showSeenBy && !isDeleted && <SeenBy receipt={receipt} />}
+                  {receipt && showSeenBy && !isDeleted && (
+                    <SeenBy receipt={receipt} />
+                  )}
                 </>
               )}
             </div>

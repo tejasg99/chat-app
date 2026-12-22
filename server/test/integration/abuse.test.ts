@@ -34,7 +34,7 @@ vi.mock("../../services/upload.service.ts", () => {
     uploadAvatarService: vi.fn(stored),
     uploadImageService: vi.fn(stored),
     uploadPhotoService: vi.fn(stored),
-    discardPhoto: vi.fn(async () => {}),
+    destroyPhoto: vi.fn(async () => {}),
   };
 });
 
@@ -283,7 +283,7 @@ describe("socket errors (S30)", () => {
     const ack = await emitWithAck(socket, "message:send", { chatId: ids[":direct"], content: "x" });
     expect(ack).toEqual({ ok: false, error: UNEXPECTED_ERROR });
 
-    vi.spyOn(Message, "findById").mockImplementation(() => {
+    vi.spyOn(Message, "find").mockImplementation(() => {
       throw new Error("connect ECONNREFUSED 10.0.0.1:27017");
     });
     const error = waitFor<{ message: string }>(socket, "error");

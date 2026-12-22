@@ -32,7 +32,7 @@ vi.mock("../../services/upload.service.ts", () => ({
     width: 1200,
     height: 800,
   })),
-  discardPhoto: vi.fn(async () => {}),
+  destroyPhoto: vi.fn(async () => {}),
 }));
 
 useTestDb();

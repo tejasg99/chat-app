@@ -10,6 +10,8 @@ import {
   softDeleteMessage,
   editMessageContent,
   populateMessage,
+  findMessagesForDeletion,
+  hideMessagesFor,
 } from "../repositories/message.repository.ts";
 import {
   countRequestMessage,
@@ -20,6 +22,7 @@ import {
 import { assertCanMessage } from "./block.service.ts";
 import {
   emitToEach,
+  historyStartOf,
   loadAudience,
   loadAudiences,
   personIn,
@@ -29,13 +32,20 @@ import {
   type ChatAudience,
 } from "./audience.service.ts";
 import { chatDTOFor } from "./chatView.service.ts";
-import { discardPhoto } from "./upload.service.ts";
-import { markDeliveredUpTo, markReadUpTo } from "../repositories/chatMemberState.repository.ts";
+import { enqueuePhotoDeletion, queuePhotoDeletion } from "./photoDeletion.service.ts";
+import {
+  markDeliveredUpTo,
+  markReadUpTo,
+  unhideChat,
+} from "../repositories/chatMemberState.repository.ts";
 import { onlineAmong } from "./presence.service.ts";
 import { toUsers } from "../sockets/realtime.ts";
 import { MAX_REQUEST_MESSAGES, toMessageDTO } from "../utils/serializers.ts";
 import { canSeeDelivery, canSeeReads, canSeeTyping } from "../utils/privacy.ts";
+import { isBeforeHistory, viewStart } from "../utils/serializers.ts";
+import { expiryFor, timerLabel } from "../utils/timer.ts";
 import type {
+  DeleteScope,
   IMessage,
   ISystemInfo,
   MessageDTO,
@@ -49,7 +59,7 @@ import type {
 const isDuplicateKey = (err: unknown): boolean => (err as { code?: number })?.code === 11000;
 
 /** Returns the chat's audience if `userId` is a member, else throws 403. */
-const requireAccess = async (chatId: string, userId: string): Promise<ChatAudience> => {
+export const requireAccess = async (chatId: string, userId: string): Promise<ChatAudience> => {
   const audience = isObjectId(chatId) ? await loadAudience(chatId) : null;
   if (!audience || !audience.members.includes(userId)) {
     throw new ApiError(403, "You are not a member of this chat");
@@ -132,6 +142,8 @@ export const sendMessageService = async (input: SendMessageInput): Promise<Messa
   const requestCount = await spendRequestMessage(audience, senderId);
 
   let message: IMessage;
+  // Under a timer, each message carries the time it goes (M14)
+  const expiresAt = expiryFor(audience.disappearAfter, new Date());
   try {
     message = await createMessage({
       chat: chatId as unknown as never,
@@ -141,6 +153,7 @@ export const sendMessageService = async (input: SendMessageInput): Promise<Messa
       ...(replyTo && { replyTo: replyTo as unknown as never }),
       ...(type === "image" && image && { image }),
       ...(clientId && { clientId }),
+      ...(expiresAt && { expiresAt }),
       readBy: [senderId as unknown as never],
     });
   } catch (err) {
@@ -155,6 +168,9 @@ export const sendMessageService = async (input: SendMessageInput): Promise<Messa
 
   const sentAt = message.createdAt;
   const isRequest = requestCount !== null;
+  // A chat someone deleted comes back with this message, without the old history.
+  // Their client hears of a message in a chat it doesn't have and fetches the list.
+  await unhideChat(chatId);
   const recipients = reachable(audience).filter((id) => id !== senderId);
   const [online] = await Promise.all([
     // Nobody hears whether a request arrived
@@ -238,6 +254,10 @@ export const describeSystemEvent = (
       return `${actor} is now an admin`;
     case "random_match":
       return `${actor} and ${who} were matched at random`;
+    case "timer_changed":
+      return value && value !== "0"
+        ? `${actor} set messages to disappear after ${timerLabel(Number(value))}`
+        : `${actor} turned off disappearing messages`;
   }
 };
 
@@ -272,6 +292,7 @@ export const postSystemMessage = async (
     system,
   });
   await updateChatLastMessage(chatId, message._id.toString());
+  await unhideChat(chatId);
 
   if (silent) return;
   const audience = await loadAudience(chatId);
@@ -311,8 +332,10 @@ export const editMessageService = async (
   const edited = await editMessageContent(messageId, userId, content);
   if (!edited) throw new ApiError(400, "This message can no longer be edited");
 
+  // Not to anyone who deleted it for themselves: the new text isn't theirs to get
+  const hiddenFor = new Set((message.hiddenFor ?? []).map(String));
   emitToEach(
-    whoCanSee(audience, edited.createdAt),
+    whoCanSee(audience, edited.createdAt).filter((id) => !hiddenFor.has(id)),
     (id) => toMessageDTO(edited, viewOf(audience, id)),
     (to, payload) => to.emit("message:updated", payload),
   );
@@ -325,10 +348,11 @@ export const getMessagesService = async (input: GetMessagesInput): Promise<Pagin
   const { chatId, userId, cursor, limit = 30 } = input;
 
   const view = viewOf(await requireAccess(chatId, userId), userId);
+  const since = viewStart(view);
 
   // Fetch one extra message beyond the limit to determine if more exist
   // without a separate count query on every paginated request
-  const messages = await findMessagesByChat(chatId, limit + 1, cursor, view.historyFrom);
+  const messages = await findMessagesByChat(chatId, limit + 1, cursor, since, userId);
 
   const hasMore = messages.length > limit;
 
@@ -342,7 +366,7 @@ export const getMessagesService = async (input: GetMessagesInput): Promise<Pagin
 
   // Total count is only fetched on the first load (no cursor)
   // to avoid an expensive countDocuments on every scroll
-  const total = !cursor ? await countMessagesByChat(chatId, view.historyFrom) : 0;
+  const total = !cursor ? await countMessagesByChat(chatId, since, userId) : 0;
 
   return {
     messages: trimmed.map((m) => toMessageDTO(m, view)),
@@ -352,35 +376,104 @@ export const getMessagesService = async (input: GetMessagesInput): Promise<Pagin
   };
 };
 
-// ─── Delete a message ─────────────────────────────────────────────────────────
+// ─── Delete messages ──────────────────────────────────────────────────────────
+// "everyone": the text and photo are wiped for the whole chat, and a "Message
+// deleted" note stays. Senders can always do it to their own messages, and group
+// admins to anyone's ("Removed by an admin"). The photo file goes through the
+// deletion queue (services/photoDeletion.service.ts).
+// "me": the messages are hidden from this person only, on all their devices.
 
-export const deleteMessageService = async (
-  messageId: string,
+/** Most messages one request can delete */
+export const MAX_DELETE_BATCH = 100;
+
+export interface DeleteResult {
+  chatId: string;
+  /** The messages now deleted (or hidden) */
+  messageIds: string[];
+}
+
+export const deleteMessagesService = async (
   userId: string,
-): Promise<MessageDTO> => {
-  if (!isObjectId(messageId)) throw new ApiError(404, "Message not found");
-  const message = await findMessageById(messageId);
-  if (!message) throw new ApiError(404, "Message not found");
+  messageIds: string[],
+  scope: DeleteScope,
+  { strict = false }: { strict?: boolean } = {},
+): Promise<DeleteResult> => {
+  const ids = [...new Set(messageIds)].filter(isObjectId);
+  if (ids.length === 0 || ids.length !== new Set(messageIds).size) {
+    throw new ApiError(404, "Message not found");
+  }
+  const messages = await findMessagesForDeletion(ids);
+  if (messages.length !== ids.length) throw new ApiError(404, "Message not found");
+  const chatIds = new Set(messages.map((m) => m.chat.toString()));
+  if (chatIds.size !== 1) throw new ApiError(400, "Pick messages from one chat at a time");
+  const [chatId] = chatIds;
 
-  if (message.sender.toString() !== userId) {
-    throw new ApiError(403, "You can only delete your own messages");
+  let audience: ChatAudience;
+  try {
+    audience = await requireAccess(chatId, userId);
+  } catch {
+    // Someone outside the chat learns nothing about its messages
+    throw new ApiError(404, "Message not found");
+  }
+  // Only what they can see: older history (or what they cleared) isn't theirs to touch
+  const start = historyStartOf(audience, userId);
+  if (messages.some((m) => isBeforeHistory(m.createdAt, start))) {
+    throw new ApiError(404, "Message not found");
   }
 
-  if (message.isDeleted) {
+  if (scope === "me") {
+    const hidden = await hideMessagesFor(chatId, ids, userId);
+    toUsers([userId]).emit("message:hidden", { chatId, messageIds: hidden });
+    return { chatId, messageIds: hidden };
+  }
+
+  const isAdmin = audience.type === "group" && audience.admins.includes(userId);
+  for (const m of messages) {
+    if (m.type === "system") throw new ApiError(400, "Group notices can only be deleted for you");
+    if (m.sender.toString() !== userId && !isAdmin) {
+      throw new ApiError(403, "You can only delete your own messages");
+    }
+  }
+  if (strict && messages.every((m) => m.isDeleted)) {
     throw new ApiError(400, "Message is already deleted");
   }
 
-  const deleted = await softDeleteMessage(messageId, userId);
-  // Lost a race with another delete of the same message
-  if (!deleted) throw new ApiError(400, "Message is already deleted");
-
-  const chatId = deleted.chat.toString();
-  const audience = await loadAudience(chatId);
-  if (audience) {
-    toUsers(whoCanSee(audience, deleted.createdAt)).emit("message:deleted", { messageId, chatId });
+  // Before the messages stop pointing at their files (see enqueuePhotoDeletion)
+  await enqueuePhotoDeletion(...messages.map((m) => m.image));
+  const deleted: IMessage[] = [];
+  for (const m of messages.filter((m) => !m.isDeleted)) {
+    const byAdmin = m.sender.toString() !== userId;
+    const done = await softDeleteMessage(m._id.toString(), byAdmin ? null : userId, { byAdmin });
+    if (done) deleted.push({ ...done, image: m.image } as IMessage);
   }
-  await discardPhoto(message.image);
-  return toMessageDTO(deleted, { viewerId: userId });
+  // Lost a race with another delete of the same message
+  if (strict && deleted.length === 0) throw new ApiError(400, "Message is already deleted");
+
+  for (const m of deleted) {
+    const messageId = m._id.toString();
+    toUsers(whoCanSee(audience, m.createdAt)).emit("message:deleted", {
+      messageId,
+      chatId,
+      ...(m.removedByAdmin && { removedByAdmin: true as const }),
+    });
+  }
+  await queuePhotoDeletion(...deleted.map((m) => m.image));
+  return { chatId, messageIds: deleted.map((m) => m._id.toString()) };
+};
+
+/** One message. For "everyone", returns the tombstone (null for "me"). */
+export const deleteMessageService = async (
+  messageId: string,
+  userId: string,
+  scope: DeleteScope = "everyone",
+): Promise<MessageDTO | null> => {
+  const { chatId } = await deleteMessagesService(userId, [messageId], scope, { strict: true });
+  if (scope === "me") return null;
+  const audience = await loadAudience(chatId);
+  const message = await findMessageById(messageId);
+  return message && audience
+    ? toMessageDTO(await populateMessage(message), viewOf(audience, userId))
+    : null;
 };
 
 // ─── Mark a chat as read ──────────────────────────────────────────────────────

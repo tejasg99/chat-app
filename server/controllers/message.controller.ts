@@ -5,14 +5,18 @@ import {
   deleteMessageService,
   markAsReadService,
   editMessageService,
+  deleteMessagesService,
 } from "../services/message.service.ts";
-import { discardPhoto, uploadPhotoService } from "../services/upload.service.ts";
+import { uploadPhotoService } from "../services/upload.service.ts";
+import { queuePhotoDeletion } from "../services/photoDeletion.service.ts";
 import {
   sendMessageSchema,
   messagePaginationSchema,
   clientIdSchema,
   imageMessageSchema,
   editMessageSchema,
+  deleteQuerySchema,
+  bulkDeleteSchema,
 } from "../validations/chat.validation.ts";
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
@@ -92,20 +96,36 @@ export const sendImageMessage = asyncHandler(async (req: Request, res: Response)
       image,
     });
   } catch (err) {
-    await discardPhoto(image);
+    await queuePhotoDeletion(image);
     throw err;
   }
 
   res.status(201).json(createApiResponse(201, "Image message sent", dto));
 });
 
-// ─── DELETE /api/messages/:messageId — Soft delete a message ─────────────────
+// ─── DELETE /api/messages/:messageId?scope=me|everyone ───────────────────────
+// "everyone" (the default) answers with the tombstone, "me" with nothing.
 export const deleteMessage = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = deleteQuerySchema.safeParse(req.query);
+  if (!parsed.success) throw parsed.error;
   const message = await deleteMessageService(
     req.params.messageId as string,
     req.user!._id.toString(),
+    parsed.data.scope,
   );
   res.status(200).json(createApiResponse(200, "Message deleted", message));
+});
+
+// ─── POST /api/messages/delete — Several messages of one chat ────────────────
+export const deleteMessages = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = bulkDeleteSchema.safeParse(req.body);
+  if (!parsed.success) throw parsed.error;
+  const result = await deleteMessagesService(
+    req.user!._id.toString(),
+    parsed.data.messageIds,
+    parsed.data.scope,
+  );
+  res.status(200).json(createApiResponse(200, "Messages deleted", result));
 });
 
 // ─── PATCH /api/messages/:messageId — Edit your own text message ──────────────

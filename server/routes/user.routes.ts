@@ -10,6 +10,7 @@ import {
   getUserProfile,
   getBlockedUsers,
   deleteAccount,
+  exportMyData,
 } from "../controllers/user.controller.ts";
 import { protect } from "../middlewares/auth.middleware.ts";
 import { requireVerifiedEmail } from "../middlewares/verifiedEmail.middleware.ts";
@@ -29,6 +30,7 @@ router.patch("/me", updateProfile);
 router.patch("/me/privacy", limitUser("user:privacy"), updatePrivacy);
 router.delete("/me", sensitiveRateLimiter, deleteAccount);
 router.get("/me/blocked", getBlockedUsers);
+router.get("/me/export", sensitiveRateLimiter, exportMyData);
 // Limits first, so a refused file is never read; the quota counts what was read
 router.post(
   "/me/avatar",

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { ImageIcon } from "lucide-react";
+import { ImageIcon, Trash2, X } from "lucide-react";
 
 import { IChat, IMessage } from "@/types";
 import { useAuthStore } from "@/stores/authStore";
@@ -15,6 +15,10 @@ import { MessageInput, queueImage } from "./MessageInput";
 import { TypingIndicator } from "./TypingIndicator";
 import { DetailsPanel } from "./DetailsPanel";
 import { RequestBar } from "./RequestBar";
+import { DeleteMessagesDialog } from "./DeleteMessagesDialog";
+import { Button } from "@/components/ui/button";
+import { useQueryClient } from "@tanstack/react-query";
+import { chatKeys, flattenPages, type MessagePages } from "@/lib/chatCache";
 import type { BlockState } from "./BlockedComposer";
 
 interface ChatWindowProps {
@@ -54,6 +58,10 @@ export function ChatWindow({ chat }: ChatWindowProps) {
   const [replyTo, setReplyTo] = useState<IMessage | null>(null);
   const [editing, setEditing] = useState<IMessage | null>(null);
   const [dragging, setDragging] = useState(false);
+  // Picking several messages to delete at once; null when not picking
+  const [selected, setSelected] = useState<Set<string> | null>(null);
+  const [toDelete, setToDelete] = useState<IMessage[]>([]);
+  const queryClient = useQueryClient();
   const typing = usePresenceStore((s) => s.typingUsers[chat._id] ?? NO_TYPING);
 
   const chatName = getChatDisplayName(chat, currentUser?._id ?? "");
@@ -91,6 +99,35 @@ export function ChatWindow({ chat }: ChatWindowProps) {
     };
   }, [chat._id]);
 
+  // A new chat starts with nothing picked
+  const [selectingIn, setSelectingIn] = useState(chat._id);
+  if (selectingIn !== chat._id) {
+    setSelectingIn(chat._id);
+    setSelected(null);
+    setToDelete([]);
+  }
+
+  function startSelect(message: IMessage) {
+    setSelected(new Set([message._id]));
+  }
+
+  function toggleSelect(message: IMessage) {
+    setSelected((current) => {
+      const next = new Set(current ?? []);
+      if (next.has(message._id)) next.delete(message._id);
+      else next.add(message._id);
+      return next;
+    });
+  }
+
+  function deleteSelected() {
+    if (!selected) return;
+    const loaded = flattenPages(
+      queryClient.getQueryData<MessagePages>(chatKeys.messages(chat._id)),
+    );
+    setToDelete(loaded.filter((m) => selected.has(m._id)));
+  }
+
   function startReply(message: IMessage) {
     setEditing(null);
     setReplyTo(message);
@@ -118,7 +155,10 @@ export function ChatWindow({ chat }: ChatWindowProps) {
 
   return (
     <div className="flex h-full w-full min-w-0">
-      <section className="flex h-full min-w-0 flex-1 flex-col" aria-label={chatName}>
+      <section
+        className="flex h-full min-w-0 flex-1 flex-col"
+        aria-label={chatName}
+      >
         <ChatHeader chat={chat} />
         <div
           className="bg-doodle relative flex h-full min-h-0 flex-col overflow-hidden"
@@ -140,6 +180,10 @@ export function ChatWindow({ chat }: ChatWindowProps) {
             onReply={startReply}
             onReact={readOnly ? undefined : handleReact}
             onEdit={startEdit}
+            onDelete={(message) => setToDelete([message])}
+            onStartSelect={startSelect}
+            selected={selected}
+            onToggleSelect={toggleSelect}
           />
 
           <TypingIndicator names={typing.map((t) => t.name)} />
@@ -154,7 +198,38 @@ export function ChatWindow({ chat }: ChatWindowProps) {
             </p>
           )}
 
-          {requestFrom ? (
+          {selected ? (
+            <div
+              role="toolbar"
+              aria-label="Selected messages"
+              className="flex items-center gap-2 border-t border-border bg-sidebar px-3 py-2"
+            >
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setSelected(null)}
+                aria-label="Stop selecting"
+              >
+                <X />
+              </Button>
+              <span
+                className="flex-1 text-sm text-foreground tabular-nums"
+                aria-live="polite"
+              >
+                {selected.size === 1
+                  ? "1 selected"
+                  : `${selected.size} selected`}
+              </span>
+              <Button
+                variant="destructive"
+                onClick={deleteSelected}
+                disabled={selected.size === 0}
+              >
+                <Trash2 />
+                Delete
+              </Button>
+            </div>
+          ) : requestFrom ? (
             <RequestBar chat={chat} from={requestFrom} />
           ) : (
             <MessageInput
@@ -171,7 +246,10 @@ export function ChatWindow({ chat }: ChatWindowProps) {
 
           {dragging && (
             <div className="pointer-events-none absolute inset-3 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-primary bg-background/90 text-sm font-medium text-foreground">
-              <ImageIcon aria-hidden="true" className="size-6 stroke-[1.5] text-accent-ink" />
+              <ImageIcon
+                aria-hidden="true"
+                className="size-6 stroke-[1.5] text-accent-ink"
+              />
               Drop to send
             </div>
           )}
@@ -179,6 +257,13 @@ export function ChatWindow({ chat }: ChatWindowProps) {
       </section>
 
       <DetailsPanel chat={chat} />
+
+      <DeleteMessagesDialog
+        chat={chat}
+        messages={toDelete}
+        onOpenChange={(open) => !open && setToDelete([])}
+        onDeleted={() => setSelected(null)}
+      />
     </div>
   );
 }

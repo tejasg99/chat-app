@@ -1,4 +1,5 @@
 import type { IMessage, ISystemInfo } from "@/types";
+import { timerLabel } from "@/lib/timer";
 
 /*
  * System messages record group changes as data (who did what to whom), so
@@ -58,6 +59,10 @@ export function describeSystem(
       return `${actor} removed ${targets} as admin`;
     case "admin_assigned":
       return actorIsMe ? "You're now an admin" : `${actor} is now an admin`;
+    case "timer_changed":
+      return value && value !== "0"
+        ? `${actor} set messages to disappear after ${timerLabel(Number(value))}`
+        : `${actor} turned off disappearing messages`;
     case "random_match": {
       // Worded from the reader's side: whoever isn't you
       const other = actorIsMe ? system.targets[0] : system.actor;

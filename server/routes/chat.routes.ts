@@ -15,6 +15,9 @@ import {
   declineInvite,
   addAdmin,
   removeAdmin,
+  clearChat,
+  deleteChat,
+  setChatTimer,
 } from "../controllers/chat.controller.ts";
 import {
   getMessages,
@@ -53,6 +56,9 @@ router.post("/:chatId/invite/accept", limitUser("chat:manage"), acceptInvite);
 router.delete("/:chatId/invite", limitUser("chat:manage"), declineInvite);
 router.put("/:chatId/admins/:memberId", limitUser("chat:manage"), addAdmin);
 router.delete("/:chatId/admins/:memberId", limitUser("chat:manage"), removeAdmin);
+router.post("/:chatId/clear", limitUser("chat:manage"), clearChat);
+router.delete("/:chatId", limitUser("chat:manage"), deleteChat);
+router.put("/:chatId/timer", limitUser("chat:manage"), setChatTimer);
 
 // Who may upload is settled before uploadChatImage reads the multipart body, so a
 // stranger's file is never buffered or sent to Cloudinary (S19)

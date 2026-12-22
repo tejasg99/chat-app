@@ -106,6 +106,16 @@ export const env = {
    */
   presenceGraceMs: parseInt(optional("PRESENCE_GRACE_MS") || "5000", 10),
 
+  /**
+   * How often one node clears out disappearing messages, photo deletions that are due
+   * and report evidence past its retention (services/sweeper.service.ts). 0 turns it off.
+   */
+  sweepIntervalMs: parseInt(optional("SWEEP_INTERVAL_MS") || "30000", 10),
+  /**
+   * Lets a chat's disappearing-message timer be 10 seconds, for E2E. Never in production.
+   */
+  shortTimers: nodeEnv !== "production" && optional("SHORT_TIMERS") === "on",
+
   // ── Cookies & proxies ──
   /** Secure (HTTPS-only) cookies. Defaults to on in production; override with COOKIE_SECURE. */
   cookieSecure: (optional("COOKIE_SECURE") || String(nodeEnv === "production")) === "true",

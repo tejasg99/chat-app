@@ -114,6 +114,7 @@ const userSchema = new Schema<IUser>(
           messages: { type: String, enum: PRIVACY_AUDIENCES },
           groups: { type: String, enum: PRIVACY_AUDIENCES },
           findableByEmail: { type: Boolean },
+          defaultTimer: { type: Number },
         },
         { _id: false },
       ),

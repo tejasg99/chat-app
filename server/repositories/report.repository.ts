@@ -1,5 +1,9 @@
+import type { Types } from "mongoose";
 import { Report } from "../models/report.model.ts";
-import type { IReport, ReportStatus, ReportTargetType } from "../types/index.ts";
+import type { IReport, IReportEvidence, ReportStatus, ReportTargetType } from "../types/index.ts";
+
+/** Evidence is deleted this long after a report is resolved or dismissed (S23) */
+export const EVIDENCE_RETENTION_DAYS = 90;
 
 export const createReport = async (data: Partial<IReport>): Promise<IReport> => {
   const report = new Report(data);
@@ -13,8 +17,30 @@ export const findReportById = async (reportId: string): Promise<IReport | null> 
     .lean<IReport>()
     .exec();
 
-export const isReportedMessage = async (messageId: string): Promise<boolean> =>
-  !!(await Report.exists({ targetId: messageId, targetType: "message" }).exec());
+/** The kept copy of a message, from any report that still has one (S23). */
+export const findEvidenceCopy = async (messageId: string): Promise<IReportEvidence | null> => {
+  const report = await Report.findOne({ "evidence.messageId": messageId })
+    .select("evidence")
+    .lean<Pick<IReport, "evidence">>()
+    .exec();
+  return report?.evidence?.find((e) => String(e.messageId) === messageId) ?? null;
+};
+
+/** Reports whose evidence is past its retention, with the photos the copies hold. */
+export const findExpiredEvidence = async (
+  now = new Date(),
+  limit = 100,
+): Promise<Pick<IReport, "_id" | "evidence">[]> =>
+  Report.find({ evidenceUntil: { $lte: now }, evidence: { $exists: true } })
+    .select("evidence")
+    .limit(limit)
+    .lean<Pick<IReport, "_id" | "evidence">[]>()
+    .exec();
+
+export const dropEvidence = async (reportIds: Types.ObjectId[]): Promise<void> => {
+  if (reportIds.length === 0) return;
+  await Report.updateMany({ _id: { $in: reportIds } }, { $unset: { evidence: 1 } }).exec();
+};
 
 export const findDuplicateReport = async (
   reportedBy: string,
@@ -49,14 +75,23 @@ export const updateReportStatus = async (
   reportId: string,
   status: ReportStatus,
   reviewedBy: string,
-): Promise<IReport | null> =>
-  Report.findByIdAndUpdate(
+): Promise<IReport | null> => {
+  // Plain strings only, written with $set, so no value can act as an operator
+  if (typeof status !== "string" || typeof reviewedBy !== "string") return null;
+  const update: Record<string, unknown> = { status, reviewedBy };
+  if (status === "resolved" || status === "dismissed") {
+    // Closing starts the clock on the evidence
+    update.closedAt = new Date();
+    update.evidenceUntil = new Date(Date.now() + EVIDENCE_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+  }
+  return Report.findByIdAndUpdate(
     reportId,
-    { status, reviewedBy },
+    { $set: update },
     { returnDocument: "after", runValidators: true },
   )
     .lean<IReport>()
     .exec();
+};
 
 export const findReportsByUser = async (userId: string): Promise<IReport[]> =>
   Report.find({ reportedBy: userId }).sort({ createdAt: -1 }).lean<IReport[]>().exec();

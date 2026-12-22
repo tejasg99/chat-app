@@ -98,7 +98,7 @@ export const registerChatHandlers = (_io: IoType, socket: SocketType): void => {
     const guard = await guardEvent(socket, "message:delete", payload);
     if (!guard.ok) return fail(undefined, guard.error);
     try {
-      await deleteMessageService(guard.data.messageId, userId);
+      await deleteMessageService(guard.data.messageId, userId, guard.data.scope);
     } catch (error) {
       fail(undefined, clientError("message:delete", error));
     }

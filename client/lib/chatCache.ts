@@ -33,7 +33,8 @@ export const inviteKeys = { list: ["invites"] as const };
 
 export type MessagePages = InfiniteData<PaginatedMessages, string | undefined>;
 
-const time = (iso: string | null | undefined): number => (iso ? Date.parse(iso) : 0);
+const time = (iso: string | null | undefined): number =>
+  iso ? Date.parse(iso) : 0;
 
 // ─── Chat list ────────────────────────────────────────────────────────────────
 
@@ -64,7 +65,10 @@ export function upsertChat(list: IChat[] | undefined, chat: IChat): IChat[] {
   return [...rest, merged].sort(byActivity);
 }
 
-export function removeChat(list: IChat[] | undefined, chatId: string): IChat[] | undefined {
+export function removeChat(
+  list: IChat[] | undefined,
+  chatId: string,
+): IChat[] | undefined {
   return list?.filter((c) => c._id !== chatId);
 }
 
@@ -84,8 +88,14 @@ function advanceState(
   };
   const lastReadAt = later(existing.lastReadAt, marks.read);
   // Reading something means it was delivered
-  const lastDeliveredAt = later(later(existing.lastDeliveredAt, marks.delivered), marks.read);
-  if (lastReadAt === existing.lastReadAt && lastDeliveredAt === existing.lastDeliveredAt) {
+  const lastDeliveredAt = later(
+    later(existing.lastDeliveredAt, marks.delivered),
+    marks.read,
+  );
+  if (
+    lastReadAt === existing.lastReadAt &&
+    lastDeliveredAt === existing.lastDeliveredAt
+  ) {
     return states;
   }
   return [
@@ -116,16 +126,21 @@ export function applyNewMessage(
   if (!list || !chat) return undefined;
   if (chat.lastMessage?._id === message._id) return list;
 
-  const counts = message.sender._id !== currentUserId && message.type !== "system";
+  const counts =
+    message.sender._id !== currentUserId && message.type !== "system";
   let readStates = chat.readStates ?? [];
   // Sending implies the sender has read everything before it, but working that out
   // for someone who keeps it private (a state without the field) would tell on them
   const known = readStates.find((s) => s.user === message.sender._id);
   if (!known || known.lastReadAt !== undefined) {
-    readStates = advanceState(readStates, message.sender._id, { read: message.createdAt });
+    readStates = advanceState(readStates, message.sender._id, {
+      read: message.createdAt,
+    });
   }
   for (const userId of message.deliveredTo ?? []) {
-    readStates = advanceState(readStates, userId, { delivered: message.createdAt });
+    readStates = advanceState(readStates, userId, {
+      delivered: message.createdAt,
+    });
   }
 
   const isNewer = time(message.createdAt) >= time(chat.lastMessage?.createdAt);
@@ -134,7 +149,8 @@ export function applyNewMessage(
     ...chat,
     lastMessage: isNewer ? message : chat.lastMessage,
     readStates,
-    unreadCount: (chat.unreadCount ?? 0) + (counts && !viewing && !alreadyCounted ? 1 : 0),
+    unreadCount:
+      (chat.unreadCount ?? 0) + (counts && !viewing && !alreadyCounted ? 1 : 0),
   };
   return [...list.filter((c) => c._id !== chat._id), updated].sort(byActivity);
 }
@@ -160,13 +176,20 @@ export function applyReceipt(
 }
 
 /** Someone's presence is hidden from you now: forget what the list says about it. */
-export function hidePresence(list: IChat[] | undefined, userId: string): IChat[] | undefined {
+export function hidePresence(
+  list: IChat[] | undefined,
+  userId: string,
+): IChat[] | undefined {
   return list?.map((chat) =>
-    chat.members.some((m) => m._id === userId && (m.lastSeen || m.isOnline !== undefined))
+    chat.members.some(
+      (m) => m._id === userId && (m.lastSeen || m.isOnline !== undefined),
+    )
       ? {
           ...chat,
           members: chat.members.map((m) =>
-            m._id === userId ? { ...m, isOnline: undefined, lastSeen: undefined } : m,
+            m._id === userId
+              ? { ...m, isOnline: undefined, lastSeen: undefined }
+              : m,
           ),
         }
       : chat,
@@ -175,20 +198,30 @@ export function hidePresence(list: IChat[] | undefined, userId: string): IChat[]
 
 /** Unread messages across chats. Requests don't count: strangers can't make a badge. */
 export const unreadTotal = (list: IChat[] | undefined): number =>
-  (list ?? []).reduce((n, c) => n + (c.request === "incoming" ? 0 : (c.unreadCount ?? 0)), 0);
+  (list ?? []).reduce(
+    (n, c) => n + (c.request === "incoming" ? 0 : (c.unreadCount ?? 0)),
+    0,
+  );
 
 // ─── Group invites ────────────────────────────────────────────────────────────
 
-export const upsertInvite = (list: IGroupInvite[] | undefined, invite: IGroupInvite) => [
-  invite,
-  ...(list ?? []).filter((i) => i.chatId !== invite.chatId),
-];
+export const upsertInvite = (
+  list: IGroupInvite[] | undefined,
+  invite: IGroupInvite,
+) => [invite, ...(list ?? []).filter((i) => i.chatId !== invite.chatId)];
 
-export const removeInvite = (list: IGroupInvite[] | undefined, chatId: string) =>
-  list?.filter((i) => i.chatId !== chatId);
+export const removeInvite = (
+  list: IGroupInvite[] | undefined,
+  chatId: string,
+) => list?.filter((i) => i.chatId !== chatId);
 
-export function clearUnread(list: IChat[] | undefined, chatId: string): IChat[] | undefined {
-  return list?.map((c) => (c._id === chatId && c.unreadCount ? { ...c, unreadCount: 0 } : c));
+export function clearUnread(
+  list: IChat[] | undefined,
+  chatId: string,
+): IChat[] | undefined {
+  return list?.map((c) =>
+    c._id === chatId && c.unreadCount ? { ...c, unreadCount: 0 } : c,
+  );
 }
 
 /** Turns the chat's preview into a tombstone if it was the deleted message. */
@@ -199,7 +232,10 @@ export function applyDeletedPreview(
 ): IChat[] | undefined {
   return list?.map((chat) =>
     chat._id === chatId && chat.lastMessage?._id === messageId
-      ? { ...chat, lastMessage: { ...chat.lastMessage, isDeleted: true, content: "" } }
+      ? {
+          ...chat,
+          lastMessage: { ...chat.lastMessage, isDeleted: true, content: "" },
+        }
       : chat,
   );
 }
@@ -213,7 +249,11 @@ export function applyEditedPreview(
     chat._id === message.chat && chat.lastMessage?._id === message._id
       ? {
           ...chat,
-          lastMessage: { ...chat.lastMessage, content: message.content, editedAt: message.editedAt },
+          lastMessage: {
+            ...chat.lastMessage,
+            content: message.content,
+            editedAt: message.editedAt,
+          },
         }
       : chat,
   );
@@ -233,7 +273,10 @@ const mapMessages = (
 ): MessagePages | undefined =>
   data && {
     ...data,
-    pages: data.pages.map((page) => ({ ...page, messages: page.messages.map(fn) })),
+    pages: data.pages.map((page) => ({
+      ...page,
+      messages: page.messages.map(fn),
+    })),
   };
 
 /** Adds a message to a loaded conversation, or replaces it if we have it already. */
@@ -242,8 +285,11 @@ export function addMessage(
   message: IMessage,
 ): MessagePages | undefined {
   if (!data || data.pages.length === 0) return data;
-  const known = data.pages.some((p) => p.messages.some((m) => m._id === message._id));
-  if (known) return mapMessages(data, (m) => (m._id === message._id ? message : m));
+  const known = data.pages.some((p) =>
+    p.messages.some((m) => m._id === message._id),
+  );
+  if (known)
+    return mapMessages(data, (m) => (m._id === message._id ? message : m));
 
   const [newest, ...older] = data.pages;
   // Keep newest-first order even if messages arrive out of order
@@ -258,7 +304,9 @@ export function setReactions(
   messageId: string,
   reactions: IReaction[],
 ): MessagePages | undefined {
-  return mapMessages(data, (m) => (m._id === messageId ? { ...m, reactions } : m));
+  return mapMessages(data, (m) =>
+    m._id === messageId ? { ...m, reactions } : m,
+  );
 }
 
 /** New text for an edited message, and for the quote in replies to it. */
@@ -281,10 +329,19 @@ export function applyEdited(
 export function markDeleted(
   data: MessagePages | undefined,
   messageId: string,
+  removedByAdmin = false,
 ): MessagePages | undefined {
   return mapMessages(data, (m) => {
     if (m._id === messageId) {
-      return { ...m, isDeleted: true, content: "", reactions: [], image: null };
+      return {
+        ...m,
+        isDeleted: true,
+        content: "",
+        reactions: [],
+        image: null,
+        editedAt: null,
+        ...(removedByAdmin && { removedByAdmin: true }),
+      };
     }
     if (m.replyTo?._id === messageId) {
       return { ...m, replyTo: { ...m.replyTo, isDeleted: true, content: "" } };
@@ -310,11 +367,14 @@ export function chatCache(queryClient: QueryClient) {
   return {
     getChats: () => queryClient.getQueryData<IChat[]>(chatKeys.list),
     getChat: (chatId: string) =>
-      queryClient.getQueryData<IChat[]>(chatKeys.list)?.find((c) => c._id === chatId),
+      queryClient
+        .getQueryData<IChat[]>(chatKeys.list)
+        ?.find((c) => c._id === chatId),
     setList,
     setMessages,
-    setInvites: (fn: (list: IGroupInvite[] | undefined) => IGroupInvite[] | undefined) =>
-      updateLive<IGroupInvite[]>(queryClient, inviteKeys.list, fn),
+    setInvites: (
+      fn: (list: IGroupInvite[] | undefined) => IGroupInvite[] | undefined,
+    ) => updateLive<IGroupInvite[]>(queryClient, inviteKeys.list, fn),
     upsertChat: (chat: IChat) => setList((list) => upsertChat(list, chat)),
     removeChat: (chatId: string) => {
       setList((list) => removeChat(list, chatId));
@@ -324,6 +384,36 @@ export function chatCache(queryClient: QueryClient) {
     applyEdited: (message: IMessage) => {
       setMessages(message.chat, (data) => applyEdited(data, message));
       setList((list) => applyEditedPreview(list, message));
+    },
+    /**
+     * Messages are gone for you: deleted for yourself ("deleted") or expired ("drop").
+     * Fixes the preview from what's loaded; returns true when the list should be refetched.
+     */
+    removeMessages: (
+      chatId: string,
+      messageIds: string[],
+      quote: "deleted" | "drop" = "deleted",
+    ): boolean => {
+      setMessages(chatId, (data) => removeMessages(data, messageIds, quote));
+      const remaining = flattenPages(
+        queryClient.getQueryData<MessagePages>(chatKeys.messages(chatId)),
+      );
+      const chat = queryClient
+        .getQueryData<IChat[]>(chatKeys.list)
+        ?.find((c) => c._id === chatId);
+      const previewGone =
+        !!chat?.lastMessage && messageIds.includes(chat.lastMessage._id);
+      if (!previewGone) return false;
+      const replacement = remaining.at(-1) ?? null;
+      setList((list) =>
+        applyRemovedPreview(list, chatId, messageIds, replacement),
+      );
+      // Without a loaded conversation, only the server knows what comes before
+      return replacement === null;
+    },
+    clearChat: (chatId: string, at: string) => {
+      setMessages(chatId, (data) => clearBefore(data, at));
+      setList((list) => applyClearedChat(list, chatId, at));
     },
     /** Stores a confirmed message in the conversation and the chat list. */
     addMessage: (
@@ -341,9 +431,125 @@ export function chatCache(queryClient: QueryClient) {
           }
           return next;
         },
-        (list) => applyNewMessage(list, message, { ...opts, reapplying: true }) ?? list,
+        (list) =>
+          applyNewMessage(list, message, { ...opts, reapplying: true }) ?? list,
       );
       return { knownChat };
     },
   };
+}
+
+// ─── Removing messages (M14) ──────────────────────────────────────────────────
+
+/**
+ * Takes messages out of a loaded conversation: deleted for you ("deleted": replies
+ * quote them as deleted) or expired ("drop": replies lose the quote, as the server
+ * now sends them).
+ */
+export function removeMessages(
+  data: MessagePages | undefined,
+  messageIds: string[],
+  quote: "deleted" | "drop" = "deleted",
+): MessagePages | undefined {
+  if (!data || messageIds.length === 0) return data;
+  const gone = new Set(messageIds);
+  return {
+    ...data,
+    pages: data.pages.map((page) => ({
+      ...page,
+      messages: page.messages
+        .filter((m) => !gone.has(m._id))
+        .map((m) =>
+          m.replyTo && gone.has(m.replyTo._id)
+            ? {
+                ...m,
+                replyTo:
+                  quote === "drop"
+                    ? null
+                    : { ...m.replyTo, isDeleted: true, content: "" },
+              }
+            : m,
+        ),
+    })),
+  };
+}
+
+/** Everything sent before `at` goes: you cleared the chat. */
+export function clearBefore(
+  data: MessagePages | undefined,
+  at: string,
+): MessagePages | undefined {
+  if (!data) return data;
+  const cutoff = time(at);
+  return {
+    ...data,
+    pages: data.pages.map((page) => ({
+      ...page,
+      messages: page.messages.filter((m) => time(m.createdAt) >= cutoff),
+      total: 0,
+    })),
+  };
+}
+
+/** Ids of messages whose disappearing timer has run out. */
+export function expiredIn(
+  data: MessagePages | undefined,
+  now = Date.now(),
+): string[] {
+  if (!data) return [];
+  return data.pages.flatMap((p) =>
+    p.messages
+      .filter((m) => m.expiresAt && time(m.expiresAt) <= now)
+      .map((m) => m._id),
+  );
+}
+
+/**
+ * A chat's preview was among the removed messages: it becomes `replacement` (the
+ * newest one you still have) or nothing. Returns whether the list needs a refetch
+ * to find the right one.
+ */
+export function applyRemovedPreview(
+  list: IChat[] | undefined,
+  chatId: string,
+  messageIds: string[],
+  replacement: IMessage | null,
+): IChat[] | undefined {
+  const gone = new Set(messageIds);
+  return list?.map((chat) =>
+    chat._id === chatId && chat.lastMessage && gone.has(chat.lastMessage._id)
+      ? { ...chat, lastMessage: replacement }
+      : chat,
+  );
+}
+
+/** You cleared the chat: no preview, nothing unread. */
+export function applyClearedChat(
+  list: IChat[] | undefined,
+  chatId: string,
+  at: string,
+): IChat[] | undefined {
+  return list?.map((chat) =>
+    chat._id === chatId
+      ? {
+          ...chat,
+          unreadCount: 0,
+          lastMessage:
+            chat.lastMessage && time(chat.lastMessage.createdAt) < time(at)
+              ? null
+              : chat.lastMessage,
+        }
+      : chat,
+  );
+}
+
+/** The timer changed: the header and menu show the new one. */
+export function applyTimer(
+  list: IChat[] | undefined,
+  chatId: string,
+  seconds: number,
+): IChat[] | undefined {
+  return list?.map((chat) =>
+    chat._id === chatId ? { ...chat, disappearAfter: seconds } : chat,
+  );
 }

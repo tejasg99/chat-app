@@ -86,6 +86,11 @@ const chatSchema = new Schema<IChat>(
       type: Boolean,
       default: undefined,
     },
+    // Disappearing messages: seconds each new message lives (utils/timer.ts). Missing is off.
+    disappearAfter: {
+      type: Number,
+      default: undefined,
+    },
   },
   {
     timestamps: true,

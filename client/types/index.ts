@@ -50,6 +50,8 @@ export interface PrivacySettings {
   /** Who can put you in a group without asking */
   groups: PrivacyAudience;
   findableByEmail: boolean;
+  /** Disappearing-message timer for chats you start, in seconds; 0 is off */
+  defaultTimer: number;
 }
 
 /** The signed-in user's own profile. */
@@ -123,6 +125,8 @@ export interface IChat {
   invited?: IUserSummary[];
   /** Groups: people who join see only what's sent from then on */
   hideHistory?: boolean;
+  /** Disappearing-message timer in seconds; 0 (or missing) is off */
+  disappearAfter?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -141,6 +145,9 @@ export interface IGroupInvite {
 
 export type MessageType = "text" | "image" | "system";
 
+/** "me": hide it from yourself. "everyone": wipe it for the whole chat. */
+export type DeleteScope = "me" | "everyone";
+
 export type SystemEvent =
   | "group_created"
   | "member_added"
@@ -154,7 +161,9 @@ export type SystemEvent =
   | "admin_demoted"
   | "admin_assigned"
   /** A direct chat started by random matching */
-  | "random_match";
+  | "random_match"
+  /** The disappearing-message timer changed to `value` seconds ("0" is off) */
+  | "timer_changed";
 
 /** What a system message records; names are as they were at the time */
 export interface ISystemInfo {
@@ -177,6 +186,8 @@ export interface IReplyTo {
   isDeleted: boolean;
   /** Sent before you joined the group, so the text isn't given */
   hidden?: boolean;
+  /** With `hidden`: from before you cleared the chat, not before you joined */
+  cleared?: boolean;
   sender: { _id: string; name: string };
 }
 
@@ -196,6 +207,10 @@ export interface IMessage {
   replyTo?: IReplyTo | null;
   reactions: IReaction[];
   isDeleted: boolean;
+  /** Deleted for everyone by a group admin, not the sender */
+  removedByAdmin?: boolean;
+  /** Disappearing messages: when it goes. The app removes it then (lib/expiry.ts). */
+  expiresAt?: string;
   /** When the text was last edited (missing or null if never) */
   editedAt?: string | null;
   /** System messages (group changes) */
@@ -254,11 +269,7 @@ export interface ApiResponse<T> {
 // ─── Report ──────────────────────────────────────────────────────────────────
 
 export type ReportReason =
-  | "spam"
-  | "harassment"
-  | "hate_speech"
-  | "inappropriate_content"
-  | "other";
+  "spam" | "harassment" | "hate_speech" | "inappropriate_content" | "other";
 
 export type ReportStatus = "pending" | "reviewed" | "resolved" | "dismissed";
 export type ReportTargetType = "user" | "message";
@@ -286,8 +297,7 @@ export interface ReceiptPayload {
 }
 
 export type SendMessageAck =
-  | { ok: true; message: IMessage }
-  | { ok: false; error: string };
+  { ok: true; message: IMessage } | { ok: false; error: string };
 export type MessageAck = SendMessageAck;
 /** Reply to `match:find`: paired now, or waiting for someone else to ask */
 export type MatchAck =
@@ -297,7 +307,17 @@ export type MatchAck =
 
 export interface ServerToClientEvents {
   "message:new": (message: INewMessage) => void;
-  "message:deleted": (data: { messageId: string; chatId: string }) => void;
+  "message:deleted": (data: {
+    messageId: string;
+    chatId: string;
+    removedByAdmin?: true;
+  }) => void;
+  /** You deleted these for yourself, here or on another device */
+  "message:hidden": (data: { chatId: string; messageIds: string[] }) => void;
+  /** Their disappearing timer ran out */
+  "message:expired": (data: { chatId: string; messageIds: string[] }) => void;
+  /** You cleared this chat up to `at`, here or on another device */
+  "chat:cleared": (data: { chatId: string; at: string }) => void;
   "message:updated": (message: IMessage) => void;
   "message:reaction": (data: {
     messageId: string;
@@ -308,7 +328,8 @@ export interface ServerToClientEvents {
   "chat:delivered": (data: ReceiptPayload) => void;
   "chat:new": (chat: IChat) => void;
   "chat:updated": (chat: IChat) => void;
-  "chat:removed": (data: { chatId: string }) => void;
+  /** `hidden`: you deleted it (it comes back with the next message) */
+  "chat:removed": (data: { chatId: string; hidden?: true }) => void;
   /** Someone asked for a random match while you were waiting */
   "match:found": (data: { chat: IChat }) => void;
   "invite:new": (invite: IGroupInvite) => void;
@@ -344,7 +365,11 @@ export interface ClientToServerEvents {
     },
     ack: (res: SendMessageAck) => void,
   ) => void;
-  "message:delete": (data: { messageId: string; chatId: string }) => void;
+  "message:delete": (data: {
+    messageId: string;
+    chatId: string;
+    scope?: DeleteScope;
+  }) => void;
   "message:edit": (
     data: { messageId: string; content: string },
     ack: (res: MessageAck) => void,
@@ -378,14 +403,43 @@ export interface IAdminReport {
   reportedBy: { _id: string; name: string } | null;
   targetType: ReportTargetType;
   /** The reported user, or the sender of the reported message */
-  user: { _id: string; name: string; email: string; isBanned: boolean; isDeleted: boolean } | null;
-  message: { _id: string; content: string; type: string; isDeleted: boolean } | null;
+  user: {
+    _id: string;
+    name: string;
+    email: string;
+    isBanned: boolean;
+    isDeleted: boolean;
+  } | null;
+  message: {
+    _id: string;
+    content: string;
+    type: string;
+    isDeleted: boolean;
+  } | null;
+  /** A copy of the reported message and the 5 before it, kept until 90 days after closing */
+  evidence: IReportEvidence[];
+}
+
+export interface IReportEvidence {
+  messageId: string;
+  sender: { _id: string; name: string };
+  type: string;
+  /** Text, or a photo link that works for admins; "" once the photo is gone */
+  content: string;
+  sentAt: string;
+  editedAt: string | null;
+  /** The reported message itself */
+  reported: boolean;
 }
 
 /** One entry of the append-only moderation log (GET /admin/log) */
 export interface IModerationLogEntry {
   _id: string;
-  action: "user_banned" | "user_unbanned" | "report_status_changed" | "reporter_revealed";
+  action:
+    | "user_banned"
+    | "user_unbanned"
+    | "report_status_changed"
+    | "reporter_revealed";
   actor: { _id: string; name: string };
   targetType: "user" | "report";
   targetId: string;

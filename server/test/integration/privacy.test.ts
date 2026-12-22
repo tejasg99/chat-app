@@ -260,6 +260,7 @@ describe("PATCH /users/me/privacy", () => {
       messages: "everyone",
       groups: "contacts",
       findableByEmail: true,
+      defaultTimer: 0,
     };
     expect(res.body.data.privacy).toEqual(expected);
     expect((await told).privacy).toEqual(expected);

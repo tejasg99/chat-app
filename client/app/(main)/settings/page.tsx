@@ -15,6 +15,7 @@ import { BlockedUsersSection } from "@/components/settings/BlockedUsersSection";
 import { SecuritySection } from "@/components/settings/SecuritySection";
 import { DeleteAccountSection } from "@/components/settings/DeleteAccountSection";
 import { TwoFactorSection } from "@/components/settings/TwoFactorSection";
+import { YourDataSection } from "@/components/settings/YourDataSection";
 
 export default function SettingsPage() {
   // Only GET /users/me says whether the account has a password
@@ -32,7 +33,8 @@ export default function SettingsPage() {
     const result = params.get("reauth");
     if (!result) return;
     window.history.replaceState(null, "", window.location.pathname);
-    if (result === "done") toast.success("Confirmed. You have 10 minutes to make the change");
+    if (result === "done")
+      toast.success("Confirmed. You have 10 minutes to make the change");
     else toast.error("That Google account isn't the one you're signed in with");
   }, []);
 
@@ -56,6 +58,7 @@ export default function SettingsPage() {
         <BlockedUsersSection />
         <SecuritySection hasPassword={me?.hasPassword} />
         <TwoFactorSection me={me ?? undefined} />
+        <YourDataSection />
         <DeleteAccountSection hasPassword={me?.hasPassword} />
       </div>
     </div>

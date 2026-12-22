@@ -11,6 +11,8 @@ interface ReplyPreviewProps {
   isDeleted: boolean;
   /** Sent before you joined, so there's nothing to show */
   isHidden?: boolean;
+  /** With isHidden: from before you cleared the chat */
+  isCleared?: boolean;
   /** When provided, shows a close button (the composer's "replying to" bar) */
   onClose?: () => void;
   className?: string;
@@ -22,6 +24,7 @@ export function ReplyPreview({
   messageType,
   isDeleted,
   isHidden = false,
+  isCleared = false,
   onClose,
   className,
 }: ReplyPreviewProps) {
@@ -40,11 +43,22 @@ export function ReplyPreview({
           </p>
         )}
         <p className="flex items-center gap-1 truncate text-sm text-muted-foreground">
-          {isPhoto && <ImageIcon aria-hidden="true" className="size-4 shrink-0 stroke-[1.5]" />}
+          {isPhoto && (
+            <ImageIcon
+              aria-hidden="true"
+              className="size-4 shrink-0 stroke-[1.5]"
+            />
+          )}
           <span className="truncate">
             {isHidden
-              ? "A message from before you joined"
-              : isDeleted ? "Message deleted" : isPhoto ? "Photo" : content}
+              ? isCleared
+                ? "A message you cleared"
+                : "A message from before you joined"
+              : isDeleted
+                ? "Message deleted"
+                : isPhoto
+                  ? "Photo"
+                  : content}
           </span>
         </p>
       </div>

@@ -19,6 +19,7 @@ export const DEFAULT_PRIVACY: PrivacySettings = {
   // Strangers can only invite
   groups: "contacts",
   findableByEmail: true,
+  defaultTimer: 0,
 };
 
 /** The user fields the rules need */
@@ -38,6 +39,7 @@ export const privacyOf = (user: Pick<PrivacySubject, "privacy"> | undefined): Pr
     messages: pick("messages"),
     groups: pick("groups"),
     findableByEmail: pick("findableByEmail"),
+    defaultTimer: pick("defaultTimer"),
   };
 };
 

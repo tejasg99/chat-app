@@ -21,6 +21,7 @@ import type {
   UserSummaryDTO,
 } from "../types/index.ts";
 import { photoUrl } from "./photoUrl.ts";
+import { hasExpired } from "./timer.ts";
 import {
   canSeeAvatar,
   canSeeDelivery,
@@ -130,6 +131,8 @@ export interface MessageView {
   viewerId: string;
   /** They joined later and don't see anything sent before this */
   historyFrom?: Date | null;
+  /** They cleared the chat: the same, for what came before that */
+  clearedAt?: Date | null;
   /** A request they haven't accepted: no photos until they do (S27) */
   withholdPhotos?: boolean;
 }
@@ -138,18 +141,50 @@ export interface MessageView {
 export const isBeforeHistory = (createdAt: unknown, historyFrom?: Date | null): boolean =>
   !!historyFrom && !!createdAt && new Date(createdAt as Date) < new Date(historyFrom);
 
+/** Where the viewer's history starts: the later of joining and clearing. */
+export const viewStart = ({
+  historyFrom,
+  clearedAt,
+}: Pick<MessageView, "historyFrom" | "clearedAt">) =>
+  !historyFrom
+    ? (clearedAt ?? null)
+    : !clearedAt
+      ? historyFrom
+      : historyFrom > clearedAt
+        ? historyFrom
+        : clearedAt;
+
+/** The viewer deleted it for themselves */
+const isHiddenFor = (raw: Loose, viewerId: string): boolean =>
+  Array.isArray(raw.hiddenFor) && raw.hiddenFor.some((u) => id(u) === viewerId);
+
+/** Whether this message, as stored, is one the viewer may be shown at all. */
+export const isVisibleTo = (raw: unknown, view: MessageView, now = Date.now()): boolean => {
+  const m = asLoose(raw);
+  return (
+    !isHiddenFor(m, view.viewerId) &&
+    !hasExpired(m.expiresAt, now) &&
+    !isBeforeHistory(m.createdAt, viewStart(view))
+  );
+};
+
 const toReplyTo = (raw: unknown, view: MessageView): ReplyToDTO | null => {
   // populate() yields null when the parent document no longer exists
   if (!isPopulated(raw)) return null;
   const r = asLoose(raw);
-  const isDeleted = Boolean(r.isDeleted);
-  const hidden = isBeforeHistory(r.createdAt, view.historyFrom);
+  // Deleted for them, or gone with its timer, reads like deleted: there's nothing to show
+  const isDeleted =
+    Boolean(r.isDeleted) || isHiddenFor(r, view.viewerId) || hasExpired(r.expiresAt);
+  const beforeJoining = isBeforeHistory(r.createdAt, view.historyFrom);
+  const cleared = !beforeJoining && isBeforeHistory(r.createdAt, view.clearedAt);
+  const hidden = beforeJoining || cleared;
   const sender = hidden ? { _id: "", name: "" } : toUserSummary(r.sender);
   return {
     _id: id(r._id),
     // A quoted photo is only named, so there's nothing to give away in its content
     content: isDeleted || hidden || r.type === "image" ? "" : String(r.content ?? ""),
     ...(hidden && { hidden: true as const }),
+    ...(cleared && { cleared: true as const }),
     type: (r.type as ReplyToDTO["type"]) ?? "text",
     isDeleted,
     sender: { _id: sender._id, name: sender.name },
@@ -202,6 +237,8 @@ export const toMessageDTO = (raw: unknown, view: MessageView): MessageDTO => {
     replyTo: toReplyTo(m.replyTo, view),
     reactions: isDeleted ? [] : toReactionDTOs(m.reactions),
     isDeleted,
+    ...(isDeleted && m.removedByAdmin === true && { removedByAdmin: true as const }),
+    ...(m.expiresAt ? { expiresAt: iso(m.expiresAt) } : {}),
     editedAt: !isDeleted && m.editedAt ? iso(m.editedAt) : null,
     system: m.type === "system" ? toSystemInfo(m.system) : null,
     clientId: typeof m.clientId === "string" ? m.clientId : null,
@@ -237,6 +274,11 @@ export interface ChatView {
   /** Member state documents for this chat (others are ignored) */
   readStates?: unknown[];
   unreadCount?: number;
+  /**
+   * The preview, when chat.lastMessage is one the viewer may not see (they deleted it
+   * for themselves, cleared the chat, or it expired): the newest they may. null: none.
+   */
+  lastMessage?: unknown;
 }
 
 /** Messages someone can send before their request is accepted (S27) */
@@ -265,6 +307,13 @@ export const toChatDTO = (raw: unknown, view: ChatView): ChatDTO => {
     .filter((r) => id(r.chat) === chatId && people.has(id(r.user)));
   const own = states.find((r) => id(r.user) === viewerId);
   const historyFrom = own?.historyFrom as Date | undefined;
+  const clearedAt = own?.clearedAt as Date | undefined;
+  const messageView: MessageView = {
+    viewerId,
+    historyFrom,
+    clearedAt,
+    withholdPhotos: request === "incoming",
+  };
 
   const toReadState = (r: Loose): ReadStateDTO => {
     const user = id(r.user);
@@ -279,8 +328,14 @@ export const toChatDTO = (raw: unknown, view: ChatView): ChatDTO => {
     };
   };
 
-  const last = isPopulated(c.lastMessage) ? asLoose(c.lastMessage) : null;
-  const lastVisible = last && !isBeforeHistory(last.createdAt, historyFrom);
+  const stored = isPopulated(c.lastMessage) ? asLoose(c.lastMessage) : null;
+  const last =
+    view.lastMessage !== undefined
+      ? isPopulated(view.lastMessage)
+        ? asLoose(view.lastMessage)
+        : null
+      : stored;
+  const lastVisible = last && isVisibleTo(last, messageView);
 
   return {
     _id: chatId,
@@ -296,9 +351,7 @@ export const toChatDTO = (raw: unknown, view: ChatView): ChatDTO => {
       });
     }),
     admins,
-    lastMessage: lastVisible
-      ? toMessageDTO(last, { viewerId, historyFrom, withholdPhotos: request === "incoming" })
-      : null,
+    lastMessage: lastVisible ? toMessageDTO(last, messageView) : null,
     createdBy: id(c.createdBy),
     isActive: c.isActive !== false,
     readStates: states.map(toReadState),
@@ -309,6 +362,7 @@ export const toChatDTO = (raw: unknown, view: ChatView): ChatDTO => {
       requestMessagesLeft: Math.max(0, MAX_REQUEST_MESSAGES - Number(pending!.count ?? 0)),
     }),
     ...(c.type === "group" && { hideHistory: c.hideHistory !== false }),
+    disappearAfter: Number(c.disappearAfter ?? 0) || 0,
     ...(c.type === "group" &&
       admins.includes(viewerId) && {
         invited: (Array.isArray(c.invites) ? c.invites : []).map((i) =>

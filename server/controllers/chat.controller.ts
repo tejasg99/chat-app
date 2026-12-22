@@ -9,6 +9,8 @@ import {
   updateGroupAvatarService,
   updateGroupService,
   setAdminService,
+  clearChatService,
+  setChatTimerService,
 } from "../services/chat.service.ts";
 import {
   acceptInviteService,
@@ -22,6 +24,7 @@ import {
   createDirectChatSchema,
   createGroupChatSchema,
   updateGroupSchema,
+  chatTimerSchema,
 } from "../validations/chat.validation.ts";
 import { enforceLimit } from "../middlewares/userLimit.middleware.ts";
 import { uploadImageService } from "../services/upload.service.ts";
@@ -187,4 +190,31 @@ export const updateGroupAvatarHandler = asyncHandler(async (req: Request, res: R
       chat,
     }),
   );
+});
+
+// ─── Clear and delete chat, for yourself (M14) ────────────────────────────────
+// POST   /api/chats/:chatId/clear  — Nothing sent so far is shown to you again
+// DELETE /api/chats/:chatId        — The same, and it leaves your list until the next message
+export const clearChat = asyncHandler(async (req: Request, res: Response) => {
+  const result = await clearChatService(req.params.chatId as string, req.user!._id.toString());
+  res.status(200).json(createApiResponse(200, "Chat cleared", result));
+});
+
+export const deleteChat = asyncHandler(async (req: Request, res: Response) => {
+  const result = await clearChatService(req.params.chatId as string, req.user!._id.toString(), {
+    hide: true,
+  });
+  res.status(200).json(createApiResponse(200, "Chat deleted", result));
+});
+
+// ─── PUT /api/chats/:chatId/timer — Disappearing messages (M14) ───────────────
+export const setChatTimer = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = chatTimerSchema.safeParse(req.body);
+  if (!parsed.success) throw parsed.error;
+  const chat = await setChatTimerService(
+    req.params.chatId as string,
+    req.user!._id.toString(),
+    parsed.data.seconds,
+  );
+  res.status(200).json(createApiResponse(200, "Timer changed", chat));
 });

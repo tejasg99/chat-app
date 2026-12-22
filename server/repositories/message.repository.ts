@@ -1,6 +1,24 @@
 import { Types, type PopulateOptions } from "mongoose";
 import { Message } from "../models/message.model.ts";
+import { notExpired } from "../utils/timer.ts";
 import type { IMessage } from "../types/index.ts";
+
+/**
+ * Who is reading, for the read paths that must leave out what they deleted for
+ * themselves, what they cleared or joined after, and what has expired (M14).
+ */
+export interface MessageReader {
+  viewerId: string;
+  /** Nothing sent before this: when they joined a group that hides history, or cleared */
+  since?: Date | null;
+}
+
+/** The messages a reader may be served, in any chat */
+export const visibleTo = (reader: MessageReader, now = new Date()): Record<string, unknown> => ({
+  hiddenFor: { $ne: new Types.ObjectId(reader.viewerId) },
+  ...notExpired(now),
+  ...(reader.since && { createdAt: { $gte: reader.since } }),
+});
 
 // ─── Populate shape shared by every read path ─────────────────────────────────
 // Sender summary, plus the replied-to message with its sender's name. Every
@@ -11,7 +29,8 @@ export const MESSAGE_POPULATE: PopulateOptions[] = [
   { path: "sender", select: "name avatar blockedUsers" },
   {
     path: "replyTo",
-    select: "content sender type isDeleted createdAt",
+    // hiddenFor and expiresAt decide per reader whether the quote is shown; never sent
+    select: "content sender type isDeleted createdAt hiddenFor expiresAt",
     populate: { path: "sender", select: "name" },
   },
 ];
@@ -27,8 +46,11 @@ export const createMessage = async (data: Partial<IMessage>): Promise<IMessage> 
   return populateMessage(saved);
 };
 
+/** A message, unless its disappearing timer has run out (then it's as good as gone). */
 export const findMessageById = async (messageId: string): Promise<IMessage | null> =>
-  Message.findById(messageId).lean<IMessage>().exec();
+  Message.findOne({ _id: messageId, ...notExpired() })
+    .lean<IMessage>()
+    .exec();
 
 // ─── Cursor-based paginated fetch ─────────────────────────────────────────────
 // How it works:
@@ -46,12 +68,16 @@ export const findMessagesByChat = async (
   chatId: string,
   limit: number,
   cursor?: string,
-  /** Nothing older than this, for people who joined later */
+  /** Nothing older than this, for people who joined later or cleared the chat */
   since?: Date | null,
+  /** Leaves out what this person deleted for themselves */
+  viewerId?: string,
 ): Promise<IMessage[]> => {
   const filter: Record<string, unknown> = {
     chat: chatId,
+    ...notExpired(),
     ...(since && { createdAt: { $gte: since } }),
+    ...(viewerId && { hiddenFor: { $ne: new Types.ObjectId(viewerId) } }),
   };
 
   if (cursor) {
@@ -68,17 +94,55 @@ export const findMessagesByChat = async (
 };
 
 // ─── Count total messages in a chat (for initial load metadata) ───────────────
-export const countMessagesByChat = async (chatId: string, since?: Date | null): Promise<number> =>
-  Message.countDocuments({ chat: chatId, ...(since && { createdAt: { $gte: since } }) }).exec();
+export const countMessagesByChat = async (
+  chatId: string,
+  since?: Date | null,
+  viewerId?: string,
+): Promise<number> =>
+  Message.countDocuments({
+    chat: chatId,
+    ...notExpired(),
+    ...(since && { createdAt: { $gte: since } }),
+    ...(viewerId && { hiddenFor: { $ne: new Types.ObjectId(viewerId) } }),
+  }).exec();
 
-/** Marks a message deleted and wipes what it said. Returns null if not the sender's. */
+/** The newest message in a chat that this reader may see, populated, or null. */
+export const findLatestVisible = async (
+  chatId: string,
+  reader: MessageReader,
+): Promise<IMessage | null> =>
+  Message.findOne({ chat: chatId, ...visibleTo(reader) })
+    .sort({ _id: -1 })
+    .populate(MESSAGE_POPULATE)
+    .lean<IMessage>()
+    .exec();
+
+/**
+ * Marks a message deleted and wipes what it said, and the edit history with it.
+ * `senderId`: only if it's theirs (null when a group admin removes it). Null if
+ * that doesn't apply or it's deleted already.
+ */
 export const softDeleteMessage = async (
   messageId: string,
-  userId: string,
+  senderId: string | null,
+  { byAdmin = false }: { byAdmin?: boolean } = {},
 ): Promise<IMessage | null> =>
   Message.findOneAndUpdate(
-    { _id: messageId, sender: userId, isDeleted: false },
-    { $set: { isDeleted: true, content: "", reactions: [] }, $unset: { image: 1 } },
+    {
+      _id: messageId,
+      ...(senderId && { sender: senderId }),
+      isDeleted: false,
+      type: { $ne: "system" },
+    },
+    {
+      $set: {
+        isDeleted: true,
+        content: "",
+        reactions: [],
+        ...(byAdmin && { removedByAdmin: true }),
+      },
+      $unset: { image: 1, editedAt: 1 },
+    },
     // content is required on create; a tombstone is the one place it may be empty
     { returnDocument: "after", runValidators: false },
   )
@@ -111,6 +175,25 @@ export const findMessageByClientId = async (
     .exec();
 
 /** The most recent message in a chat (deleted or not), or null if there are none. */
+/** Hides messages of the chat from one person. Returns the ids that are hidden now. */
+export const hideMessagesFor = async (
+  chatId: string,
+  messageIds: string[],
+  userId: string,
+): Promise<string[]> => {
+  const filter = { _id: { $in: messageIds }, chat: chatId };
+  await Message.updateMany(filter, { $addToSet: { hiddenFor: userId } }, { timestamps: false });
+  const found = await Message.find(filter).select("_id").lean<{ _id: Types.ObjectId }[]>().exec();
+  return found.map((m) => m._id.toString());
+};
+
+/** The chat each message is in, for those that exist */
+export const findMessagesForDeletion = async (messageIds: string[]): Promise<IMessage[]> =>
+  Message.find({ _id: { $in: messageIds }, ...notExpired() })
+    .select("chat sender type isDeleted image createdAt")
+    .lean<IMessage[]>()
+    .exec();
+
 export const findNewestMessage = async (
   chatId: string,
 ): Promise<Pick<IMessage, "_id" | "createdAt"> | null> =>
@@ -141,7 +224,17 @@ export const countUnreadByChat = async (
 
   const rows = await Message.aggregate<{ _id: Types.ObjectId; count: number }>([
     // System messages (group changes) never count as unread
-    { $match: { $or: branches, sender: { $ne: user }, isDeleted: false, type: { $ne: "system" } } },
+    {
+      $match: {
+        $or: branches,
+        sender: { $ne: user },
+        isDeleted: false,
+        type: { $ne: "system" },
+        // Nor what they deleted for themselves, or what has disappeared
+        hiddenFor: { $ne: user },
+        ...notExpired(),
+      },
+    },
     { $group: { _id: "$chat", count: { $sum: 1 } } },
   ]).exec();
 

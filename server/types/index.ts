@@ -21,6 +21,8 @@ export interface PrivacySettings {
   groups: PrivacyAudience;
   /** People who type your whole email address into search find you */
   findableByEmail: boolean;
+  /** Disappearing-message timer for chats you start, in seconds; 0 is off (utils/timer.ts) */
+  defaultTimer: number;
 }
 
 export interface IUser extends Document {
@@ -182,6 +184,8 @@ export interface IChat extends Document {
   invites?: IGroupInvite[];
   /** Groups: people who join see only what's sent from then on. Missing means on. */
   hideHistory?: boolean;
+  /** Seconds each new message lives; missing is off */
+  disappearAfter?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -205,7 +209,9 @@ export type SystemEvent =
   /** Nobody was admin any more, so the server made `actor` one */
   | "admin_assigned"
   /** A direct chat started by random matching: `actor` asked, `targets[0]` was waiting */
-  | "random_match";
+  | "random_match"
+  /** `actor` set the disappearing-message timer to `value` seconds ("0" is off) */
+  | "timer_changed";
 
 /** A user named in a system message, with their name at the time */
 export interface ISystemUser {
@@ -239,6 +245,12 @@ export interface IMessage extends Document {
   /** Legacy: only used to count unread messages in chats with no read state yet */
   readBy: Types.ObjectId[];
   isDeleted: boolean;
+  /** Deleted for everyone by a group admin */
+  removedByAdmin?: boolean;
+  /** "Delete for me": not shown to these people */
+  hiddenFor?: Types.ObjectId[];
+  /** Disappearing messages: gone after this */
+  expiresAt?: Date;
   /** When the text was last edited, null if never */
   editedAt?: Date | null;
   /** Set on type "system" */
@@ -257,6 +269,10 @@ export interface IChatMemberState extends Document {
   lastDeliveredAt: Date | null;
   /** Messages before this aren't shown to the member (they joined later) */
   historyFrom?: Date | null;
+  /** They cleared the chat: nothing before this is shown to them */
+  clearedAt?: Date | null;
+  /** They deleted the chat: out of their list until a newer message */
+  hiddenAt?: Date | null;
 }
 
 // ─── Chat Service Inputs ──────────────────────────────────────────────────────
@@ -359,6 +375,8 @@ export interface ReplyToDTO {
   isDeleted: boolean;
   /** Sent before the reader joined, so the text isn't given */
   hidden?: true;
+  /** With `hidden`: it's from before they cleared the chat, not before they joined */
+  cleared?: true;
   sender: { _id: string; name: string };
 }
 
@@ -376,6 +394,10 @@ export interface MessageDTO {
   replyTo: ReplyToDTO | null;
   reactions: ReactionDTO[];
   isDeleted: boolean;
+  /** Deleted for everyone by a group admin, not the sender */
+  removedByAdmin?: true;
+  /** Disappearing messages: ISO time it goes. Clients remove it then too. */
+  expiresAt?: string;
   /** ISO time of the last edit, null if never edited */
   editedAt: string | null;
   /** Details of a system message, null for other types */
@@ -425,6 +447,8 @@ export interface ChatDTO {
   invited?: UserSummaryDTO[];
   /** Groups: people who join see only what's sent from then on */
   hideHistory?: boolean;
+  /** Disappearing-message timer in seconds; 0 is off */
+  disappearAfter: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -469,8 +493,24 @@ export interface IReport extends Document {
   description?: string;
   status: ReportStatus;
   reviewedBy?: Types.ObjectId;
+  chat?: Types.ObjectId;
+  evidence?: IReportEvidence[];
+  closedAt?: Date;
+  evidenceUntil?: Date;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** A copy of one message, kept with a report (S23) */
+export interface IReportEvidence {
+  messageId: Types.ObjectId;
+  sender: { _id: Types.ObjectId; name: string };
+  type: MessageType;
+  content: string;
+  image?: StoredPhoto;
+  editedAt?: Date;
+  sentAt: Date;
+  reported: boolean;
 }
 
 // ─── Upload ───────────────────────────────────────────────────────────────────
@@ -511,6 +551,9 @@ export interface ReceiptPayload {
   at: string;
 }
 
+/** "me": hide it from yourself. "everyone": wipe it for the whole chat. */
+export type DeleteScope = "me" | "everyone";
+
 export type SendMessageAck = { ok: true; message: MessageDTO } | { ok: false; error: string };
 export type MessageAck = SendMessageAck;
 /** Reply to `match:find`: paired now, or waiting for someone to ask */
@@ -521,7 +564,13 @@ export type MatchAck =
 
 export interface ServerToClientEvents {
   "message:new": (message: NewMessagePayload) => void;
-  "message:deleted": (data: { messageId: string; chatId: string }) => void;
+  "message:deleted": (data: { messageId: string; chatId: string; removedByAdmin?: true }) => void;
+  /** You deleted these for yourself (on this or another device) */
+  "message:hidden": (data: { chatId: string; messageIds: string[] }) => void;
+  /** Their disappearing-message timer ran out */
+  "message:expired": (data: { chatId: string; messageIds: string[] }) => void;
+  /** You cleared this chat up to `at` (on this or another device) */
+  "chat:cleared": (data: { chatId: string; at: string }) => void;
   /** A message's text was edited */
   "message:updated": (message: MessageDTO) => void;
   "message:reaction": (data: {
@@ -538,7 +587,7 @@ export interface ServerToClientEvents {
   /** A chat you're in changed: members, admins, name or avatar */
   "chat:updated": (chat: ChatDTO) => void;
   /** You are no longer a member of this chat */
-  "chat:removed": (data: { chatId: string }) => void;
+  "chat:removed": (data: { chatId: string; hidden?: true }) => void;
   /** Someone asked for a random match while you were waiting: here's your chat */
   "match:found": (data: { chat: ChatDTO }) => void;
   /** You were asked into a group */
@@ -573,7 +622,7 @@ export interface ClientToServerEvents {
     },
     ack?: (res: SendMessageAck) => void,
   ) => void;
-  "message:delete": (data: { messageId: string; chatId: string }) => void;
+  "message:delete": (data: { messageId: string; chatId: string; scope?: DeleteScope }) => void;
   "message:edit": (
     data: { messageId: string; content: string },
     ack?: (res: MessageAck) => void,
