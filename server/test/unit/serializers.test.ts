@@ -37,9 +37,14 @@ describe("toSelfUser", () => {
 });
 
 describe("toPublicUser", () => {
-  it("omits email, role and block lists unless email is asked for", () => {
+  it("omits email, role and block lists, and presence unless asked for", () => {
     const doc = userDoc();
-    expect(toPublicUser(doc)).toEqual({
+    expect(toPublicUser(doc, { hideAvatar: true })).toEqual({
+      _id: doc._id.toString(),
+      name: "Ada",
+      avatar: "",
+    });
+    expect(toPublicUser(doc, { presence: true })).toEqual({
       _id: doc._id.toString(),
       name: "Ada",
       avatar: doc.avatar,
@@ -51,29 +56,33 @@ describe("toPublicUser", () => {
 });
 
 describe("toMessageDTO", () => {
+  const view = { viewerId: "reader" };
   const sender = { _id: oid(), name: "Ada", avatar: "" };
 
   it("flattens a populated reply including its sender's name", () => {
     const parentSender = { _id: oid(), name: "Grace" };
-    const dto = toMessageDTO({
-      _id: oid(),
-      chat: oid(),
-      sender,
-      content: "yes",
-      type: "text",
-      replyTo: {
+    const dto = toMessageDTO(
+      {
         _id: oid(),
-        content: "lunch?",
+        chat: oid(),
+        sender,
+        content: "yes",
         type: "text",
+        replyTo: {
+          _id: oid(),
+          content: "lunch?",
+          type: "text",
+          isDeleted: false,
+          sender: parentSender,
+        },
+        reactions: [{ emoji: "👍", reactedBy: [sender._id] }],
+        readBy: [sender._id],
         isDeleted: false,
-        sender: parentSender,
+        clientId: "c_abcdef12",
+        createdAt: new Date(),
       },
-      reactions: [{ emoji: "👍", reactedBy: [sender._id] }],
-      readBy: [sender._id],
-      isDeleted: false,
-      clientId: "c_abcdef12",
-      createdAt: new Date(),
-    });
+      view,
+    );
 
     expect(dto.replyTo).toMatchObject({
       content: "lunch?",
@@ -85,18 +94,21 @@ describe("toMessageDTO", () => {
   });
 
   it("clears the content of deleted messages and deleted reply targets", () => {
-    const dto = toMessageDTO({
-      _id: oid(),
-      chat: oid(),
-      sender,
-      content: "This message was deleted", // legacy tombstone text
-      type: "image",
-      image: { width: 10, height: 10 },
-      replyTo: { _id: oid(), content: "secret", type: "text", isDeleted: true, sender },
-      reactions: [{ emoji: "👍", reactedBy: [sender._id] }],
-      readBy: [],
-      isDeleted: true,
-    });
+    const dto = toMessageDTO(
+      {
+        _id: oid(),
+        chat: oid(),
+        sender,
+        content: "This message was deleted", // legacy tombstone text
+        type: "image",
+        image: { width: 10, height: 10 },
+        replyTo: { _id: oid(), content: "secret", type: "text", isDeleted: true, sender },
+        reactions: [{ emoji: "👍", reactedBy: [sender._id] }],
+        readBy: [],
+        isDeleted: true,
+      },
+      view,
+    );
 
     expect(dto.content).toBe("");
     expect(dto.image).toBeNull();
@@ -105,17 +117,47 @@ describe("toMessageDTO", () => {
     expect(dto.replyTo?.isDeleted).toBe(true);
   });
 
-  it("includes image dimensions for image messages", () => {
-    const dto = toMessageDTO({
+  it("leaves out photos in a request, and quotes from before the reader joined", () => {
+    const raw = {
       _id: oid(),
       chat: oid(),
       sender,
-      content: "https://res.cloudinary.com/x/i.png",
+      content: "Photo",
       type: "image",
-      image: { width: 800, height: 600 },
-      readBy: [],
-      isDeleted: false,
+      replyTo: {
+        _id: oid(),
+        content: "old secret",
+        type: "text",
+        sender,
+        createdAt: new Date("2026-01-01T00:00:00Z"),
+      },
+    };
+    const dto = toMessageDTO(raw, {
+      viewerId: "reader",
+      withholdPhotos: true,
+      historyFrom: new Date("2026-02-01T00:00:00Z"),
     });
+    expect(dto.content).toBe("");
+    expect(dto.replyTo).toMatchObject({ content: "", hidden: true, sender: { name: "" } });
+  });
+
+  it("includes image dimensions for image messages", () => {
+    const dto = toMessageDTO(
+      {
+        _id: oid(),
+        chat: oid(),
+        sender,
+        content: "https://res.cloudinary.com/x/i.png",
+        type: "image",
+        image: { width: 800, height: 600, publicId: "chat-app/messages/i" },
+        readBy: [],
+        isDeleted: false,
+      },
+      view,
+    );
+    // A link of the reader's own, and nothing about where the file is
+    expect(dto.content).toMatch(/^\/api\/photos\/[a-f0-9]{24}\?v=reader&/);
+    expect(JSON.stringify(dto)).not.toMatch(/cloudinary|chat-app/);
     expect(dto.image).toEqual({ width: 800, height: 600 });
     expect(dto.replyTo).toBeNull();
   });
@@ -125,23 +167,26 @@ describe("toChatDTO", () => {
   it("serializes members as public users and the last message as a DTO", () => {
     const member = userDoc();
     const chatId = oid();
-    const dto = toChatDTO({
-      _id: chatId,
-      type: "direct",
-      members: [member],
-      admins: [],
-      lastMessage: {
-        _id: oid(),
-        chat: chatId,
-        sender: { _id: member._id, name: "Ada" },
-        content: "hi",
-        type: "text",
-        readBy: [],
-        isDeleted: false,
+    const dto = toChatDTO(
+      {
+        _id: chatId,
+        type: "direct",
+        members: [member],
+        admins: [],
+        lastMessage: {
+          _id: oid(),
+          chat: chatId,
+          sender: { _id: member._id, name: "Ada" },
+          content: "hi",
+          type: "text",
+          readBy: [],
+          isDeleted: false,
+        },
+        createdBy: member._id,
+        isActive: true,
       },
-      createdBy: member._id,
-      isActive: true,
-    });
+      { viewerId: member._id.toString() },
+    );
 
     expect(dto.members[0]).not.toHaveProperty("email");
     expect(dto.members[0]._id).toBe(member._id.toString());
@@ -163,6 +208,7 @@ describe("toChatDTO", () => {
           { chat: oid(), user: ada._id, lastReadAt: at, lastDeliveredAt: at }, // other chat
         ],
         unreadCount: 3,
+        viewerId: ada._id.toString(),
       },
     );
 
@@ -171,6 +217,8 @@ describe("toChatDTO", () => {
       { user: grace._id.toString(), lastReadAt: null, lastDeliveredAt: at.toISOString() },
     ]);
     expect(dto.unreadCount).toBe(3);
-    expect(toChatDTO({ _id: chatId, members: [] })).not.toHaveProperty("unreadCount");
+    expect(toChatDTO({ _id: chatId, members: [] }, { viewerId: "x" })).not.toHaveProperty(
+      "unreadCount",
+    );
   });
 });

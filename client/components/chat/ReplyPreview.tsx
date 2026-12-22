@@ -9,6 +9,8 @@ interface ReplyPreviewProps {
   content: string;
   messageType: MessageType;
   isDeleted: boolean;
+  /** Sent before you joined, so there's nothing to show */
+  isHidden?: boolean;
   /** When provided, shows a close button (the composer's "replying to" bar) */
   onClose?: () => void;
   className?: string;
@@ -19,10 +21,11 @@ export function ReplyPreview({
   content,
   messageType,
   isDeleted,
+  isHidden = false,
   onClose,
   className,
 }: ReplyPreviewProps) {
-  const isPhoto = messageType === "image" && !isDeleted;
+  const isPhoto = messageType === "image" && !isDeleted && !isHidden;
   return (
     <div
       className={cn(
@@ -31,13 +34,17 @@ export function ReplyPreview({
       )}
     >
       <div className="min-w-0 flex-1">
-        <p className="truncate text-xs font-medium text-subtle">
-          {onClose ? `Replying to ${senderName}` : senderName}
-        </p>
+        {!isHidden && (
+          <p className="truncate text-xs font-medium text-subtle">
+            {onClose ? `Replying to ${senderName}` : senderName}
+          </p>
+        )}
         <p className="flex items-center gap-1 truncate text-sm text-muted-foreground">
           {isPhoto && <ImageIcon aria-hidden="true" className="size-4 shrink-0 stroke-[1.5]" />}
           <span className="truncate">
-            {isDeleted ? "Message deleted" : isPhoto ? "Photo" : content}
+            {isHidden
+              ? "A message from before you joined"
+              : isDeleted ? "Message deleted" : isPhoto ? "Photo" : content}
           </span>
         </p>
       </div>

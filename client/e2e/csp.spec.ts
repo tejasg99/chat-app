@@ -36,10 +36,10 @@ test("signed-out pages load with an enforced policy and no violations", { tag: "
   expect(violations).toEqual([]);
 });
 
-test("a conversation, photos and settings cause no violations", async ({ browser, request }) => {
+test("a conversation, photos and settings cause no violations", async ({ browser, request, baseURL }) => {
   const [ada, grace] = await Promise.all([createUser(request, "Ada Policy"), createUser(request, "Grace Policy")]);
   const { context, page, api } = await signIn(browser, ada);
-  await api.directChat(grace);
+  await api.directChat(grace, baseURL!);
   const violations = await recordViolations(page);
 
   await page.goto("/chats");

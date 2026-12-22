@@ -1,6 +1,7 @@
 import { rateLimit, ipKeyGenerator, type Options } from "express-rate-limit";
 import type { Request } from "express";
 import { createApiResponse } from "../utils/ApiResponse.ts";
+import { readPhotoUrl } from "../utils/photoUrl.ts";
 import { verifyAccessToken } from "../utils/token.ts";
 import { env } from "../config/env.ts";
 import { RedisRateLimitStore } from "./rateLimitStore.ts";
@@ -47,6 +48,20 @@ export const userOrIpKey = (req: Request): string => {
   return `ip:${ipKey(req)}`;
 };
 
+/**
+ * Photo links carry no token, but a signed link names its reader: counted per reader,
+ * so a page of photos doesn't use up what everyone behind one address shares.
+ */
+const photoReader = (req: Request): string | null => {
+  const messageId = /^\/photos\/([a-f0-9]{24})$/i.exec(req.path)?.[1];
+  return messageId ? (readPhotoUrl(messageId, req.query)?.viewerId ?? null) : null;
+};
+
+const generalKey = (req: Request): string => {
+  const reader = photoReader(req);
+  return reader ? `user:photos:${reader}` : userOrIpKey(req);
+};
+
 export const createLoginRateLimiter = (opts?: { skipInTests?: boolean }) =>
   make(
     "login",
@@ -66,8 +81,8 @@ export const createGeneralRateLimiter = (opts?: { skipInTests?: boolean }) =>
     {
       windowMs: 60 * 1000,
       // A chat UI is chatty: scrolling history, reactions, read receipts
-      limit: (req: Request) => (userOrIpKey(req).startsWith("user:") ? 600 : 120),
-      keyGenerator: userOrIpKey,
+      limit: (req: Request) => (generalKey(req).startsWith("user:") ? 600 : 120),
+      keyGenerator: generalKey,
     },
     opts,
   );

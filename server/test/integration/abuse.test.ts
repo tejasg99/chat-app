@@ -6,9 +6,10 @@ import { RATE_LIMITED, UPLOAD_QUOTA_REACHED } from "../../middlewares/userLimit.
 import { Message } from "../../models/message.model.ts";
 import { spendFor, USER_LIMITS, type LimitedAction } from "../../services/rateLimit.service.ts";
 import { UPLOAD_QUOTA, uploadQuotaKey } from "../../services/uploadQuota.service.ts";
-import { uploadImageService } from "../../services/upload.service.ts";
+import { uploadPhotoService } from "../../services/upload.service.ts";
 import { UNEXPECTED_ERROR } from "../../sockets/guard.ts";
 import { useTestDb } from "../helpers/db.ts";
+import { makePng } from "../helpers/images.ts";
 import { useSocketServer } from "../helpers/sockets.ts";
 import { createTestUser, makeAdmin, type TestUser } from "../helpers/auth.ts";
 import { authHeader, createDirectChat, createGroupChat } from "../helpers/chat.ts";
@@ -32,6 +33,8 @@ vi.mock("../../services/upload.service.ts", () => {
     discardImage: vi.fn(async () => {}),
     uploadAvatarService: vi.fn(stored),
     uploadImageService: vi.fn(stored),
+    uploadPhotoService: vi.fn(stored),
+    discardPhoto: vi.fn(async () => {}),
   };
 });
 
@@ -40,10 +43,7 @@ const { connect, waitFor } = useSocketServer();
 
 afterEach(() => vi.restoreAllMocks());
 
-const png = Buffer.concat([
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-  Buffer.from("rest of the image"),
-]);
+const png = makePng();
 
 /** Uses up the user's whole budget for an action, and stops the clock so none comes back. */
 const drain = async (user: TestUser, action: LimitedAction) => {
@@ -161,7 +161,7 @@ describe("REST and sockets spend one budget (S19)", () => {
       .set(authHeader(me))
       .attach("image", png, { filename: "p.png", contentType: "image/png" });
     expect(res.status).toBe(429);
-    expect(uploadImageService).not.toHaveBeenCalled();
+    expect(uploadPhotoService).not.toHaveBeenCalled();
   });
 });
 
@@ -194,18 +194,18 @@ describe("uploads (S19)", () => {
     ["the day's size is reached", { count: 1, bytes: UPLOAD_QUOTA.bytes }],
     ["this file would go over the size", { count: 1, bytes: UPLOAD_QUOTA.bytes - 1 }],
   ])("refused, and nothing stored, when %s", async (_label, used) => {
-    vi.mocked(uploadImageService).mockClear();
+    vi.mocked(uploadPhotoService).mockClear();
     await redisClient.hset(uploadQuotaKey(me._id), used);
     const res = await upload(routes[0]);
     expect([res.status, res.body.message]).toEqual([429, UPLOAD_QUOTA_REACHED]);
-    expect(uploadImageService).not.toHaveBeenCalled();
+    expect(uploadPhotoService).not.toHaveBeenCalled();
   });
 
   it("a bad reply target is refused before the photo is stored", async () => {
-    vi.mocked(uploadImageService).mockClear();
+    vi.mocked(uploadPhotoService).mockClear();
     const res = await upload(routes[0]).field("replyTo", "nope");
     expect(res.status).toBe(422);
-    expect(uploadImageService).not.toHaveBeenCalled();
+    expect(uploadPhotoService).not.toHaveBeenCalled();
   });
 });
 

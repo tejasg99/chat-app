@@ -1,6 +1,6 @@
 import type { RequestHandler } from "express";
 import { assertCanChangeGroupAvatar } from "../services/chat.service.ts";
-import { requireCanPost } from "../services/message.service.ts";
+import { requireCanSend } from "../services/message.service.ts";
 import { discardBody } from "../utils/discardBody.ts";
 
 // Access checks for the upload routes. They run after `protect` and before
@@ -20,5 +20,5 @@ const allowIf =
     next();
   };
 
-export const canPostInChat = allowIf(requireCanPost);
+export const canPostInChat = allowIf(requireCanSend);
 export const canChangeGroupPhoto = allowIf(assertCanChangeGroupAvatar);

@@ -100,6 +100,12 @@ async function main(): Promise<void> {
     body: JSON.stringify({ name: "Saturday hike", members: [s.arjun.id, s.lena.id, s.sam.id] }),
   });
   const g1 = await send(group._id, "maya", "Still on for Saturday? Forecast says clear until 3");
+  // Strangers get an invite rather than being added
+  for (const key of ["arjun", "lena", "sam"] as const) {
+    await call(`/chats/${group._id}/invite/accept`, { method: "POST", token: s[key].token }).catch(
+      () => {}, // already in: they share a chat from an earlier run
+    );
+  }
   await send(group._id, "lena", "Yes. I can drive, the car fits four");
   const g3 = await send(group._id, "sam", "I'm in. Bringing the good thermos");
   await react(g3._id, "maya", "❤️");

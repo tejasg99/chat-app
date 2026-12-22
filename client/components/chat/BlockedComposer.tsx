@@ -10,6 +10,8 @@ import type { ApiResponse } from "@/types";
 export type BlockState =
   | { kind: "byMe"; userId: string; name: string }
   | { kind: "byThem" }
+  /** You've sent as many messages as a request may have */
+  | { kind: "waiting"; name: string }
   | { kind: "gone" };
 
 /** Shown in place of the composer when sending isn't allowed. */
@@ -52,6 +54,8 @@ export function BlockedComposer({ state }: { state: BlockState }) {
           </>
         ) : state.kind === "byThem" ? (
           <span>You can&apos;t reply to this conversation</span>
+        ) : state.kind === "waiting" ? (
+          <span>You can send more once {state.name} accepts your request</span>
         ) : (
           <span>This account no longer exists</span>
         )}

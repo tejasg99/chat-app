@@ -3,12 +3,17 @@ import { Chat, directKeyFor } from "../models/chat.model.ts";
 import { MESSAGE_POPULATE } from "./message.repository.ts";
 import type { AvatarImage, IChat } from "../types/index.ts";
 
-// Members (public fields only) and the last message in the same shape as a
-// fetched message, so the chat list can render previews and reply banners.
+// Members and the last message in the same shape as a fetched message, so the
+// chat list can render previews and reply banners. `privacy` and `blockedUsers`
+// decide what each viewer gets and are never sent (utils/serializers.ts).
 const CHAT_POPULATE: PopulateOptions[] = [
-  { path: "members", select: "name avatar isOnline lastSeen deletedAt" },
+  { path: "members", select: "name avatar isOnline lastSeen deletedAt privacy blockedUsers" },
   { path: "lastMessage", populate: MESSAGE_POPULATE },
+  { path: "invites.user", select: "name avatar blockedUsers" },
 ];
+
+/** Direct chats waiting to be accepted don't make two people contacts (S27) */
+const ACCEPTED = { request: { $exists: false } };
 
 export const findDirectChat = async (userAId: string, userBId: string): Promise<IChat | null> =>
   (await Chat.findOne({ directKey: directKeyFor(userAId, userBId) })
@@ -54,7 +59,8 @@ export const findChatByIdWithMembers = async (chatId: string): Promise<IChat | n
 
 /** Chat fields the chat list renders; internal ones (directKey) stay home. */
 const CHAT_LIST_FIELDS =
-  "type name avatar members admins lastMessage createdBy isActive createdAt updatedAt";
+  "type name avatar members admins lastMessage createdBy isActive createdAt updatedAt " +
+  "request invites hideHistory";
 
 /**
  * A user's active chats, newest activity first. Uses the
@@ -68,6 +74,13 @@ export const findChatsByUserId = async (
   const query = Chat.find({
     members: userId,
     isActive: true,
+    // Someone who only opened a chat, or whose request was deleted, isn't shown
+    $nor: [
+      {
+        "request.to": userId,
+        $or: [{ "request.count": 0 }, { "request.declinedAt": { $exists: true } }],
+      },
+    ],
     ...(before && { updatedAt: { $lt: before } }),
   })
     .select(CHAT_LIST_FIELDS)
@@ -98,33 +111,187 @@ export const findChatIdsByUserId = async (userId: string): Promise<string[]> => 
   return chats.map((c) => c._id.toString());
 };
 
-/** Everyone who shares at least one active chat with the user (not the user). */
+/** Everyone who shares at least one active, accepted chat with the user (not the user). */
 export const findContactIds = async (userId: string): Promise<string[]> => {
   const ids: Types.ObjectId[] = await Chat.distinct("members", {
     members: userId,
     isActive: true,
+    ...ACCEPTED,
   }).exec();
   return ids.map(String).filter((id) => id !== userId);
 };
 
-/** Member ids of an active chat, or null if it doesn't exist. */
-export const findChatMemberIds = async (chatId: string): Promise<string[] | null> => {
-  const chat = await Chat.findOne({ _id: chatId, isActive: true })
+/** The ones among `ids` who are contacts of the user. */
+export const contactsAmong = async (userId: string, ids: string[]): Promise<Set<string>> => {
+  if (ids.length === 0) return new Set();
+  const chats = await Chat.find({
+    $and: [{ members: userId }, { members: { $in: ids } }],
+    isActive: true,
+    ...ACCEPTED,
+  })
     .select("members")
-    .lean<{ members: Types.ObjectId[] }>()
+    .lean<{ members: Types.ObjectId[] }[]>()
     .exec();
-  return chat ? chat.members.map(String) : null;
+  const shared = new Set(chats.flatMap((c) => c.members.map(String)));
+  return new Set(ids.filter((id) => id !== userId && shared.has(id)));
 };
 
-/** Type and member ids of an active chat, or null if it doesn't exist. */
-export const findChatAccess = async (
-  chatId: string,
-): Promise<{ type: IChat["type"]; members: string[] } | null> => {
-  const chat = await Chat.findOne({ _id: chatId, isActive: true })
-    .select("type members")
-    .lean<{ type: IChat["type"]; members: Types.ObjectId[] }>()
+export const areContacts = async (a: string, b: string): Promise<boolean> =>
+  (await contactsAmong(a, [b])).has(b);
+
+/** What deciding who gets an event takes, for active chats */
+export type ChatGate = Pick<IChat, "_id" | "type" | "members" | "request">;
+
+export const findChatGates = async (chatIds: string[]): Promise<ChatGate[]> =>
+  Chat.find({ _id: { $in: chatIds }, isActive: true })
+    .select("type members request")
+    .lean<ChatGate[]>()
     .exec();
-  return chat ? { type: chat.type, members: chat.members.map(String) } : null;
+
+/** Active chats both people are in, populated like the chat list. */
+export const findSharedChats = async (a: string, b: string): Promise<IChat[]> =>
+  Chat.find({ members: { $all: [a, b] }, isActive: true })
+    .populate(CHAT_POPULATE)
+    .lean<IChat[]>()
+    .exec();
+
+// ─── Message requests (S27) ───────────────────────────────────────────────────
+
+/**
+ * Counts one more message towards a pending request, unless `max` are sent already.
+ * Returns the new count, or null when the limit is reached or it isn't pending any more.
+ */
+export const countRequestMessage = async (
+  chatId: string,
+  fromId: string,
+  max: number,
+): Promise<number | null> => {
+  const chat = await Chat.findOneAndUpdate(
+    { _id: chatId, "request.from": fromId, "request.count": { $lt: max } },
+    { $inc: { "request.count": 1 } },
+    { returnDocument: "after", timestamps: false },
+  )
+    .select("request")
+    .lean<Pick<IChat, "request">>()
+    .exec();
+  return chat?.request?.count ?? null;
+};
+
+/** Takes one back, for a message that couldn't be saved. */
+export const uncountRequestMessage = async (chatId: string): Promise<void> => {
+  await Chat.updateOne(
+    { _id: chatId, "request.count": { $gt: 0 } },
+    { $inc: { "request.count": -1 } },
+    { timestamps: false },
+  ).exec();
+};
+
+/** Turns the request into an ordinary chat. Null if `userId` has none to accept here. */
+export const acceptRequest = async (chatId: string, userId: string): Promise<IChat | null> =>
+  Chat.findOneAndUpdate(
+    { _id: chatId, isActive: true, "request.to": userId },
+    { $unset: { request: 1 } },
+    { returnDocument: "after", timestamps: false },
+  )
+    .populate(CHAT_POPULATE)
+    .lean<IChat>()
+    .exec();
+
+/** Hides the request from the person it was for. False if there was none to hide. */
+export const declineRequest = async (chatId: string, userId: string): Promise<boolean> => {
+  const result = await Chat.updateOne(
+    { _id: chatId, "request.to": userId, "request.declinedAt": { $exists: false } },
+    { $set: { "request.declinedAt": new Date() } },
+    { timestamps: false },
+  ).exec();
+  return result.modifiedCount === 1;
+};
+
+/** Pending requests from `fromId`, only those to `toId` when given. */
+export const findRequestsFrom = async (
+  fromId: string,
+  toId?: string,
+): Promise<{ chatId: string; to: string }[]> => {
+  const chats = await Chat.find({
+    members: fromId,
+    isActive: true,
+    "request.from": fromId,
+    ...(toId && { "request.to": toId }),
+  })
+    .select("request")
+    .lean<Pick<IChat, "_id" | "request">[]>()
+    .exec();
+  return chats.map((c) => ({ chatId: c._id.toString(), to: c.request!.to.toString() }));
+};
+
+// ─── Group invites (S27) ──────────────────────────────────────────────────────
+
+const withInviters = { path: "invites.by", select: "name avatar blockedUsers" };
+
+/** Groups the user is invited to, newest group first, with who invited them. */
+export const findGroupsInvitingUser = async (userId: string): Promise<IChat[]> =>
+  Chat.find({ "invites.user": userId, isActive: true })
+    .select("name avatar members invites")
+    .populate(withInviters)
+    .sort({ _id: -1 })
+    .lean<IChat[]>()
+    .exec();
+
+/** Adds invites, skipping anyone who has one or is a member. Returns the group. */
+export const addGroupInvites = async (
+  chatId: string,
+  userIds: string[],
+  byId: string,
+): Promise<void> => {
+  const at = new Date();
+  for (const user of userIds) {
+    await Chat.updateOne(
+      { _id: chatId, "invites.user": { $ne: user }, members: { $ne: user } },
+      { $push: { invites: { user, by: byId, at } } },
+    ).exec();
+  }
+};
+
+/** Swaps the user's invite for membership. Null if they weren't invited. */
+export const acceptGroupInvite = async (chatId: string, userId: string): Promise<IChat | null> =>
+  Chat.findOneAndUpdate(
+    { _id: chatId, isActive: true, "invites.user": userId },
+    { $pull: { invites: { user: userId } }, $addToSet: { members: userId } },
+    { returnDocument: "after" },
+  )
+    .populate(CHAT_POPULATE)
+    .lean<IChat>()
+    .exec();
+
+/** Null if they weren't invited. */
+export const removeGroupInvite = async (chatId: string, userId: string): Promise<IChat | null> =>
+  Chat.findOneAndUpdate(
+    { _id: chatId, "invites.user": userId },
+    { $pull: { invites: { user: userId } } },
+    { returnDocument: "after", timestamps: false },
+  )
+    .populate(CHAT_POPULATE)
+    .lean<IChat>()
+    .exec();
+
+/** Invites to `user`, by `by`, or both. */
+export const findGroupInvites = async (match: {
+  user?: string;
+  by?: string;
+}): Promise<{ chatId: string; user: string }[]> => {
+  const chats = await Chat.find({ invites: { $elemMatch: match } })
+    .select("invites")
+    .lean<Pick<IChat, "_id" | "invites">[]>()
+    .exec();
+  return chats.flatMap((c) =>
+    (c.invites ?? [])
+      .filter(
+        (i) =>
+          (!match.user || i.user.toString() === match.user) &&
+          (!match.by || i.by.toString() === match.by),
+      )
+      .map((i) => ({ chatId: c._id.toString(), user: i.user.toString() })),
+  );
 };
 
 /** Active group chats a user belongs to. */
@@ -169,7 +336,10 @@ export const addMembersToGroup = async (
 ): Promise<IChat | null> =>
   Chat.findByIdAndUpdate(
     chatId,
-    { $addToSet: { members: { $each: memberIds } } },
+    {
+      $addToSet: { members: { $each: memberIds } },
+      $pull: { invites: { user: { $in: memberIds } } },
+    },
     { returnDocument: "after" },
   )
     .populate(CHAT_POPULATE)
@@ -211,8 +381,10 @@ const updateGroup = async (
     .lean<IChat>()
     .exec();
 
-export const renameGroup = async (chatId: string, name: string): Promise<IChat | null> =>
-  updateGroup(chatId, { name });
+export const updateGroupSettings = async (
+  chatId: string,
+  settings: { name?: string; hideHistory?: boolean },
+): Promise<IChat | null> => updateGroup(chatId, { $set: settings });
 
 export const addGroupAdmin = async (chatId: string, memberId: string): Promise<IChat | null> =>
   updateGroup(chatId, { $addToSet: { admins: memberId } });
@@ -222,5 +394,8 @@ export const removeGroupAdmin = async (chatId: string, memberId: string): Promis
 
 /** An empty group is closed rather than deleted, so its history stays intact. */
 export const deactivateChat = async (chatId: string): Promise<void> => {
-  await Chat.updateOne({ _id: chatId }, { isActive: false }).exec();
+  await Chat.updateOne(
+    { _id: chatId },
+    { $set: { isActive: false }, $unset: { invites: 1 } },
+  ).exec();
 };

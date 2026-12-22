@@ -50,6 +50,8 @@ export const USER_LIMITS = {
   /** Renames, photos, admin changes and removals: each posts a message to the whole group */
   "chat:manage": { capacity: 20, perSecond: 0.5 },
   "user:block": { capacity: 10, perSecond: 0.5 },
+  /** Each change can tell every contact */
+  "user:privacy": { capacity: 20, perSecond: 0.5 },
   "report:create": { capacity: 10, perSecond: perHour(10) },
   /** Search runs as people type */
   "user:search": { capacity: 30, perSecond: 1 },

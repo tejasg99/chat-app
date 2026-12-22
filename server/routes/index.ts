@@ -5,6 +5,7 @@ import chatRoutes from "./chat.routes.ts";
 import messageRoutes from "./message.routes.ts";
 import reportRoutes from "./report.routes.ts";
 import adminRoutes from "./admin.routes.ts";
+import { getPhoto } from "../controllers/photo.controller.ts";
 import { env } from "../config/env.ts";
 import { requireAllowedOrigin } from "../middlewares/origin.middleware.ts";
 import { readFromMemory } from "../services/memoryUpload.service.ts";
@@ -19,6 +20,8 @@ router.use("/chats", chatRoutes);
 router.use("/messages", messageRoutes);
 router.use("/reports", reportRoutes);
 router.use("/admin", adminRoutes);
+// Message photos. Not behind `protect`: the signed link is the check (S18)
+router.get("/photos/:messageId", getPhoto);
 
 // UPLOAD_DRIVER=memory only (never in production, see config/env.ts)
 if (env.uploadDriver === "memory") {

@@ -12,6 +12,7 @@ import { findMessageById } from "../repositories/message.repository.ts";
 import { findUserById } from "../repositories/auth.repository.ts";
 import { User } from "../models/user.model.ts";
 import { Message } from "../models/message.model.ts";
+import { photoUrl } from "../utils/photoUrl.ts";
 import { recordModeration } from "./moderationLog.service.ts";
 import type {
   IReport,
@@ -57,7 +58,7 @@ const userSummary = (u: LeanUser | undefined) =>
     : null;
 
 /** Adds reporter, reported user and reported message to each report. */
-const toAdminReports = async (reports: IReport[]): Promise<AdminReportDTO[]> => {
+const toAdminReports = async (reports: IReport[], adminId: string): Promise<AdminReportDTO[]> => {
   const messageIds = reports.filter((r) => r.targetType === "message").map((r) => r.targetId);
   const messages = await Message.find({ _id: { $in: messageIds } })
     .select("content type isDeleted sender")
@@ -94,7 +95,16 @@ const toAdminReports = async (reports: IReport[]): Promise<AdminReportDTO[]> => 
       message: message
         ? {
             _id: String(message._id),
-            content: message.isDeleted ? "" : message.content,
+            // A photo is a link that works for this admin, while the report exists (S18)
+            content: message.isDeleted
+              ? ""
+              : message.type === "image"
+                ? photoUrl({
+                    messageId: String(message._id),
+                    viewerId: adminId,
+                    scope: "report",
+                  })
+                : message.content,
             type: message.type,
             isDeleted: message.isDeleted,
           }
@@ -152,13 +162,14 @@ export const createReportService = async (input: {
 // ─── Get all reports (admin only) ─────────────────────────────────────────────
 
 export const getAllReportsService = async (
+  adminId: string,
   status?: ReportStatus,
   page?: number,
   limit?: number,
 ): Promise<{ reports: AdminReportDTO[]; total: number; totalPages: number }> => {
   const { reports, total } = await findAllReports(status, page, limit);
   const totalPages = Math.ceil(total / (limit ?? 20));
-  return { reports: await toAdminReports(reports), total, totalPages };
+  return { reports: await toAdminReports(reports, adminId), total, totalPages };
 };
 
 // ─── Update report status (admin only) ───────────────────────────────────────

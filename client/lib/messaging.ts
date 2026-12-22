@@ -54,7 +54,9 @@ export function confirmMessage(message: IMessage): void {
     currentUserId: userId,
     viewing: true, // your own message never counts as unread
   });
-  if (!knownChat) refetchLatest(queryClient, chatKeys.list);
+  // For a request, the server says how many messages are left
+  const request = chatCache(queryClient).getChat(message.chat)?.request;
+  if (!knownChat || request === "outgoing") refetchLatest(queryClient, chatKeys.list);
   const { clientId } = message;
   if (clientId && useOutboxStore.getState().find(clientId)) {
     // Mark it done now (so a late timeout can't flag it failed), and remove it

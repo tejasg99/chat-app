@@ -1,6 +1,8 @@
 import { Request, Response } from "express";
 import {
   getProfileService,
+  getUserProfileService,
+  updatePrivacyService,
   updateProfileService,
   setAvatarService,
   blockUserService,
@@ -13,18 +15,19 @@ import {
 import { uploadAvatarService } from "../services/upload.service.ts";
 import {
   updateProfileSchema,
+  updatePrivacySchema,
   searchUsersSchema,
   deleteAccountSchema,
   banSchema,
   unbanSchema,
 } from "../validations/user.validation.ts";
 import { userHasPassword } from "../repositories/user.repository.ts";
-import { clearSessionCookies } from "../utils/authCookies.ts";
+import { clearSessionCookies, clearSiteData } from "../utils/authCookies.ts";
 import { isRecentlyAuthenticated } from "../services/session.service.ts";
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
 import { ApiError } from "../utils/ApiError.ts";
-import { toPublicUser, toSelfUser, toUserProfile } from "../utils/serializers.ts";
+import { toSelfUser } from "../utils/serializers.ts";
 
 export const getProfile = asyncHandler(async (req: Request, res: Response) => {
   const userId = req.user!._id.toString();
@@ -40,10 +43,18 @@ export const getProfile = asyncHandler(async (req: Request, res: Response) => {
 
 export const getUserProfile = asyncHandler(async (req: Request, res: Response) => {
   const userId = req.params.userId as string;
-  const user = await getProfileService(userId);
+  // Never email, block list or role (S1), and less for strangers (S21)
+  const profile = await getUserProfileService(userId, req.user!._id.toString());
+  res.status(200).json(createApiResponse(200, "Profile fetched", profile));
+});
 
-  // Public fields and join date only: never email, block list or role (S1)
-  res.status(200).json(createApiResponse(200, "Profile fetched", toUserProfile(user)));
+// ─── PATCH /api/users/me/privacy — Who can see and reach you ─────────────────
+export const updatePrivacy = asyncHandler(async (req: Request, res: Response) => {
+  const parsed = updatePrivacySchema.safeParse(req.body ?? {});
+  if (!parsed.success) throw parsed.error;
+
+  const privacy = await updatePrivacyService(req.user!._id.toString(), parsed.data);
+  res.status(200).json(createApiResponse(200, "Privacy settings updated", { privacy }));
 });
 
 export const updateProfile = asyncHandler(async (req: Request, res: Response) => {
@@ -101,6 +112,7 @@ export const deleteAccount = asyncHandler(async (req: Request, res: Response) =>
   }
   await deleteAccountService(userId, parsed.data.password);
   clearSessionCookies(res);
+  clearSiteData(res);
   res.status(200).json(createApiResponse(200, "Account deleted"));
 });
 
@@ -117,11 +129,8 @@ export const banUser = setBan(true);
 export const unbanUser = setBan(false);
 
 // ─── GET /api/users/search?q=&limit= ─────────────────────────────────────────
-// Searches users by name or email
+// Searches by name, or by email when the whole address is typed.
 // Excludes: self, blocked users, system-blocked accounts
-// Returns public fields only. The email is included only when it's exactly
-// what was searched for (so you can confirm whom you found, but browsing by
-// name doesn't reveal anyone's address).
 export const searchUsers = asyncHandler(async (req: Request, res: Response) => {
   const parsed = searchUsersSchema.safeParse(req.query);
   if (!parsed.success) throw parsed.error;
@@ -132,13 +141,5 @@ export const searchUsers = asyncHandler(async (req: Request, res: Response) => {
     parsed.data.limit,
   );
 
-  res.status(200).json(
-    createApiResponse(
-      200,
-      "Search results",
-      users.map((u) =>
-        toPublicUser(u, { includeEmail: u.email?.toLowerCase() === parsed.data.q.toLowerCase() }),
-      ),
-    ),
-  );
+  res.status(200).json(createApiResponse(200, "Search results", users));
 });

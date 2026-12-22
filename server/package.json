@@ -26,6 +26,8 @@
     "migrate:indexes:prod": "node dist/scripts/sync-indexes.js",
     "migrate:avatars": "tsx scripts/clean-avatars.ts",
     "migrate:avatars:prod": "node dist/scripts/clean-avatars.js",
+    "migrate:photos": "tsx scripts/make-photos-private.ts",
+    "migrate:photos:prod": "node dist/scripts/make-photos-private.js",
     "migrate:legacy-tokens": "tsx scripts/clear-legacy-refresh-tokens.ts",
     "migrate:legacy-tokens:prod": "node dist/scripts/clear-legacy-refresh-tokens.js"
   },

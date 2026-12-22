@@ -7,15 +7,21 @@ import {
   addMembersService,
   removeMemberService,
   updateGroupAvatarService,
-  renameGroupService,
+  updateGroupService,
   setAdminService,
 } from "../services/chat.service.ts";
+import {
+  acceptInviteService,
+  declineInviteService,
+  getInvitesService,
+} from "../services/invite.service.ts";
+import { acceptRequestService, declineRequestService } from "../services/request.service.ts";
 import {
   addMembersSchema,
   chatListQuerySchema,
   createDirectChatSchema,
   createGroupChatSchema,
-  renameGroupSchema,
+  updateGroupSchema,
 } from "../validations/chat.validation.ts";
 import { enforceLimit } from "../middlewares/userLimit.middleware.ts";
 import { uploadImageService } from "../services/upload.service.ts";
@@ -89,7 +95,7 @@ export const addMembers = asyncHandler(async (req: Request, res: Response) => {
 });
 
 // ─── DELETE /api/chats/:chatId/members/:memberId — Remove a member / leave ────
-// data is null when the last member left and the group closed
+// data is null when you left yourself, or the last member did and the group closed
 export const removeMember = asyncHandler(async (req: Request, res: Response) => {
   const chat = await removeMemberService(
     req.params.chatId as string,
@@ -99,17 +105,49 @@ export const removeMember = asyncHandler(async (req: Request, res: Response) => 
   res.status(200).json(createApiResponse(200, "Member removed", chat));
 });
 
-// ─── PATCH /api/chats/:chatId — Rename a group (admins) ──────────────────────
+// ─── PATCH /api/chats/:chatId — Name and settings of a group (admins) ────────
 export const updateGroup = asyncHandler(async (req: Request, res: Response) => {
-  const parsed = renameGroupSchema.safeParse(req.body);
+  const parsed = updateGroupSchema.safeParse(req.body);
   if (!parsed.success) throw parsed.error;
 
-  const chat = await renameGroupService(
+  const chat = await updateGroupService(
     req.params.chatId as string,
     req.user!._id.toString(),
-    parsed.data.name,
+    parsed.data,
   );
   res.status(200).json(createApiResponse(200, "Group updated", chat));
+});
+
+// ─── Message requests (S27) ───────────────────────────────────────────────────
+// POST   /api/chats/:chatId/accept   — The person it was for says yes
+// DELETE /api/chats/:chatId/request  — ...or deletes it. The sender isn't told.
+export const acceptRequest = asyncHandler(async (req: Request, res: Response) => {
+  const chat = await acceptRequestService(req.params.chatId as string, req.user!._id.toString());
+  res.status(200).json(createApiResponse(200, "Request accepted", chat));
+});
+
+export const declineRequest = asyncHandler(async (req: Request, res: Response) => {
+  await declineRequestService(req.params.chatId as string, req.user!._id.toString());
+  res.status(200).json(createApiResponse(200, "Request deleted"));
+});
+
+// ─── Group invites (S27) ──────────────────────────────────────────────────────
+// GET    /api/chats/invites                — Groups you're invited to
+// POST   /api/chats/:chatId/invite/accept  — Join
+// DELETE /api/chats/:chatId/invite         — Turn it down
+export const getInvites = asyncHandler(async (req: Request, res: Response) => {
+  const invites = await getInvitesService(req.user!._id.toString());
+  res.status(200).json(createApiResponse(200, "Invites fetched", invites));
+});
+
+export const acceptInvite = asyncHandler(async (req: Request, res: Response) => {
+  const chat = await acceptInviteService(req.params.chatId as string, req.user!._id.toString());
+  res.status(200).json(createApiResponse(200, "Joined the group", chat));
+});
+
+export const declineInvite = asyncHandler(async (req: Request, res: Response) => {
+  await declineInviteService(req.params.chatId as string, req.user!._id.toString());
+  res.status(200).json(createApiResponse(200, "Invite declined"));
 });
 
 // ─── PUT / DELETE /api/chats/:chatId/admins/:memberId — Promote / demote ─────

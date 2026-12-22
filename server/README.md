@@ -141,6 +141,7 @@ response body instead of a cookie.
 | POST   | /users/me/avatar       | ✅    | `multipart/form-data → avatar` | Upload avatar            |
 | POST   | /users/block/:targetId | ✅    | —                              | Block a user             |
 | DELETE | /users/block/:targetId | ✅    | —                              | Unblock a user           |
+| PATCH  | /users/me/privacy      | ✅    | any of `{ lastSeen, messages, groups, readReceipts, typing, findableByEmail }` | Who can see and reach you |
 
 ---
 
@@ -154,6 +155,12 @@ response body instead of a cookie.
 | POST   | /chats/group                     | ✅    | `{ name, members[], avatar? }` | Create group chat        |
 | POST   | /chats/:chatId/members           | ✅    | `{ members[] }`                | Add members              |
 | DELETE | /chats/:chatId/members/:memberId | ✅    | —                              | Remove member            |
+| PATCH  | /chats/:chatId                   | ✅    | `{ name?, hideHistory? }`      | Change a group (admins)  |
+| POST   | /chats/:chatId/accept            | ✅    | —                              | Accept a message request |
+| DELETE | /chats/:chatId/request           | ✅    | —                              | Delete a message request |
+| GET    | /chats/invites                   | ✅    | —                              | Your group invites       |
+| POST   | /chats/:chatId/invite/accept     | ✅    | —                              | Join the group           |
+| DELETE | /chats/:chatId/invite            | ✅    | —                              | Decline the invite       |
 
 ---
 
@@ -167,6 +174,8 @@ response body instead of a cookie.
 | PATCH  | /chats/:chatId/messages/read   | ✅    | —                              | Mark as read    |
 | DELETE | /messages/:messageId           | ✅    | —                              | Soft delete     |
 | POST   | /messages/:messageId/reactions | ✅    | `{ emoji }`                    | Toggle reaction |
+| GET    | /messages/:messageId/photo     | ✅    | —                              | New link for a photo |
+| GET    | /photos/:messageId             | link  | signed query from the message  | The photo itself |
 
 #### Message Pagination
 
@@ -249,6 +258,9 @@ Clients never join or leave rooms. On connect the server subscribes each socket 
 | `chat:new` | chat | You were added to (or created) a chat |
 | `chat:updated` | chat | Members, admins or avatar changed |
 | `chat:removed` | `{ chatId }` | You're no longer in the chat |
+| `invite:new` / `invite:removed` | invite / `{ chatId }` | You were asked into a group / the invite is gone |
+| `user:hidden` | `{ userId }` | You can't see this person's presence any more |
+| `user:privacy` | `{ privacy }` | Your privacy settings changed on another device |
 | `presence:snapshot` | `{ online }` | Your online contacts, sent on every connect |
 | `user:online` / `user:offline` | `{ userId, lastSeen? }` | A contact came online / went offline |
 | `typing:start` / `typing:stop` | `{ chatId, userId, name? }` | Typing indicator |

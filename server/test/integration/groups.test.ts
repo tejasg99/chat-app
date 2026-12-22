@@ -5,7 +5,7 @@ import { Chat } from "../../models/chat.model.ts";
 import { User } from "../../models/user.model.ts";
 import { useTestDb } from "../helpers/db.ts";
 import { createTestUser, type TestUser } from "../helpers/auth.ts";
-import { authHeader, createGroupChat, listMessages } from "../helpers/chat.ts";
+import { allowGroupAdds, authHeader, createGroupChat, listMessages } from "../helpers/chat.ts";
 import { useSocketServer } from "../helpers/sockets.ts";
 import type { ChatDTO, NewMessagePayload } from "../../types/index.ts";
 
@@ -75,6 +75,7 @@ describe("adding members", () => {
       .send({ members: ["64b000000000000000000000"] })
       .expect(400);
 
+    await allowGroupAdds(d);
     await request(app)
       .post(`/api/chats/${group._id}/members`)
       .set(authHeader(a))
@@ -212,7 +213,10 @@ describe("removing and leaving (B14)", () => {
       .delete(`/api/chats/${group._id}/members/${a._id}`)
       .set(authHeader(a))
       .expect(200);
-    expect(res.body.data.admins).toEqual([b._id]);
+    // They left, so it's not theirs to see any more
+    expect(res.body.data).toBeNull();
+    const list = await request(app).get("/api/chats").set(authHeader(c)).expect(200);
+    expect(list.body.data[0].admins).toEqual([b._id]);
 
     const messages = await listMessages(b, group._id);
     expect(messages.map((m) => m.system?.event)).toEqual([

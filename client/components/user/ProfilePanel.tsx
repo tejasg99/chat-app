@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { format } from "date-fns";
 import { toast } from "sonner";
@@ -24,6 +24,7 @@ interface ProfilePanelProps {
 export function ProfilePanel({ userId }: ProfilePanelProps) {
   const currentUser = useAuthStore((s) => s.user);
   const updateUser = useAuthStore((s) => s.updateUser);
+  const queryClient = useQueryClient();
   // Profiles open from chats, so this is a contact: live presence is authoritative
   const online = usePresenceStore((s) => s.onlineUsers.has(userId));
   const [showReport, setShowReport] = useState(false);
@@ -63,6 +64,8 @@ export function ProfilePanel({ userId }: ProfilePanelProps) {
         ? await api.delete<ApiResponse<{ blockedUsers: string[] }>>(url)
         : await api.post<ApiResponse<{ blockedUsers: string[] }>>(url);
       if (data.data) updateUser({ blockedUsers: data.data.blockedUsers });
+      // A block hides last seen both ways
+      void queryClient.invalidateQueries({ queryKey: ["user-profile", userId] });
     } catch (err: unknown) {
       const message =
         (err as { response?: { data?: { message?: string } } })?.response?.data
@@ -97,14 +100,15 @@ export function ProfilePanel({ userId }: ProfilePanelProps) {
                 {profile.name}
                 {isSelf && <span className="font-sans text-sm font-normal text-muted-foreground"> (you)</span>}
               </h3>
-              {!isSelf && (
+              {/* Nothing when it's private: "Offline" could be wrong */}
+              {!isSelf && (online || profile.lastSeen) && (
                 <p className="mt-0.5 text-sm text-muted-foreground">
                   {online ? "Online" : "Offline"}
                 </p>
               )}
             </div>
 
-            <dl className="mt-6 divide-y divide-border rounded-xl border border-border">
+            <dl className="mt-6 divide-y divide-border rounded-xl border border-border empty:hidden">
               {!isSelf && !online && profile.lastSeen && (
                 <div className="px-3 py-2.5">
                   <dt className="text-xs text-muted-foreground">Last seen</dt>
@@ -113,12 +117,14 @@ export function ProfilePanel({ userId }: ProfilePanelProps) {
                   </dd>
                 </div>
               )}
-              <div className="px-3 py-2.5">
-                <dt className="text-xs text-muted-foreground">Member since</dt>
-                <dd className="text-sm text-foreground">
-                  {format(new Date(profile.createdAt), "MMMM yyyy")}
-                </dd>
-              </div>
+              {profile.createdAt && (
+                <div className="px-3 py-2.5">
+                  <dt className="text-xs text-muted-foreground">Member since</dt>
+                  <dd className="text-sm text-foreground">
+                    {format(new Date(profile.createdAt), "MMMM yyyy")}
+                  </dd>
+                </div>
+              )}
             </dl>
 
             {!isSelf && (

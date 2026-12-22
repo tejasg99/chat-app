@@ -19,6 +19,8 @@ interface PresenceState {
 
   setOnline: (userId: string) => void;
   setOffline: (userId: string, lastSeen?: string) => void;
+  /** You can't see this person's presence any more: forget what we knew */
+  hide: (userId: string) => void;
   setInitialPresence: (userIds: string[]) => void;
   addTyping: (chatId: string, userId: string, name: string) => void;
   removeTyping: (chatId: string, userId: string) => void;
@@ -46,6 +48,15 @@ export const usePresenceStore = create<PresenceState>()((set, get) => ({
         onlineUsers,
         ...(lastSeen && { lastSeen: { ...state.lastSeen, [userId]: lastSeen } }),
       };
+    }),
+
+  hide: (userId) =>
+    set((state) => {
+      const onlineUsers = new Set(state.onlineUsers);
+      onlineUsers.delete(userId);
+      const lastSeen = { ...state.lastSeen };
+      delete lastSeen[userId];
+      return { onlineUsers, lastSeen };
     }),
 
   setInitialPresence: (userIds) => set({ onlineUsers: new Set(userIds) }),

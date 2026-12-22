@@ -4,6 +4,7 @@ import app from "../../app.ts";
 import { useTestDb } from "../helpers/db.ts";
 import { createTestUser, type TestUser } from "../helpers/auth.ts";
 import { createDirectChat, createGroupChat } from "../helpers/chat.ts";
+import { makeGif, makePng } from "../helpers/images.ts";
 import { User } from "../../models/user.model.ts";
 
 // Pretend Cloudinary is configured and stub the upload itself.
@@ -23,22 +24,23 @@ vi.mock("../../services/upload.service.ts", () => ({
     height: 400,
   })),
   uploadImageService: vi.fn(async () => ({
-    url: "https://res.cloudinary.com/demo/messages/photo.png",
+    url: "https://res.cloudinary.com/demo/group.png",
+    publicId: "group-avatars/photo",
+  })),
+  uploadPhotoService: vi.fn(async () => ({
     publicId: "messages/photo",
     width: 1200,
     height: 800,
   })),
+  discardPhoto: vi.fn(async () => {}),
 }));
 
 useTestDb();
 
 const auth = (u: TestUser) => ({ Authorization: `Bearer ${u.accessToken}` });
 // Real signatures: the upload middleware checks the bytes, not the declared type
-const png = Buffer.concat([
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-  Buffer.from("rest of the image"),
-]);
-const gif = Buffer.from("GIF89a rest of the image");
+const png = makePng();
+const gif = makeGif();
 const notAnImage = Buffer.from("<script>alert(1)</script>");
 
 describe("POST /users/me/avatar (B3)", () => {
@@ -77,7 +79,7 @@ describe("POST /chats/:chatId/messages/image (B2, B19)", () => {
     expect(res.status).toBe(201);
     expect(res.body.data).toMatchObject({
       type: "image",
-      content: "https://res.cloudinary.com/demo/messages/photo.png",
+      content: expect.stringMatching(/^\/api\/photos\//),
       image: { width: 1200, height: 800 },
       replyTo: { _id: parent.body.data._id, sender: { name: b.name } },
     });
@@ -186,26 +188,26 @@ describe("who may upload is checked before the file is read (S19)", () => {
       createTestUser(),
     ]);
     const chat = await createDirectChat(a, b);
-    const { uploadImageService } = await import("../../services/upload.service.ts");
-    vi.mocked(uploadImageService).mockClear();
+    const { uploadPhotoService } = await import("../../services/upload.service.ts");
+    vi.mocked(uploadPhotoService).mockClear();
 
     expect((await sendPhoto(stranger, chat._id)).status).toBe(403);
     expect((await sendPhoto(stranger, chat._id, notAnImage)).status).toBe(403);
     expect((await sendPhoto(stranger, chat._id, tooBig)).status).toBe(403);
     expect((await sendPhoto(stranger, "not-an-id")).status).toBe(404);
-    expect(uploadImageService).not.toHaveBeenCalled();
+    expect(uploadPhotoService).not.toHaveBeenCalled();
   });
 
   it("refuses both sides of a blocked chat without uploading", async () => {
     const [a, b] = await Promise.all([createTestUser(), createTestUser()]);
     const chat = await createDirectChat(a, b);
     await request(app).post(`/api/users/block/${b._id}`).set(auth(a)).expect(200);
-    const { uploadImageService } = await import("../../services/upload.service.ts");
-    vi.mocked(uploadImageService).mockClear();
+    const { uploadPhotoService } = await import("../../services/upload.service.ts");
+    vi.mocked(uploadPhotoService).mockClear();
 
     expect((await sendPhoto(a, chat._id)).status).toBe(403);
     expect((await sendPhoto(b, chat._id)).status).toBe(403);
-    expect(uploadImageService).not.toHaveBeenCalled();
+    expect(uploadPhotoService).not.toHaveBeenCalled();
   });
 
   it("refuses a group photo from a non-admin before reading the file", async () => {

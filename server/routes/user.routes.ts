@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   getProfile,
   updateProfile,
+  updatePrivacy,
   uploadAvatar,
   blockUserHandler,
   unblockUserHandler,
@@ -25,6 +26,7 @@ checkIdParams(router, { userId: "User not found", targetId: "User not found" });
 
 router.get("/me", getProfile);
 router.patch("/me", updateProfile);
+router.patch("/me/privacy", limitUser("user:privacy"), updatePrivacy);
 router.delete("/me", sensitiveRateLimiter, deleteAccount);
 router.get("/me/blocked", getBlockedUsers);
 // Limits first, so a refused file is never read; the quota counts what was read

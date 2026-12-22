@@ -1,5 +1,6 @@
 import type { IChat, IMessage } from "@/types";
 import { systemText } from "@/lib/systemMessage";
+import { useDeviceStore } from "@/stores/deviceStore";
 
 /*
  * Browser notifications for messages in chats you aren't looking at.
@@ -39,8 +40,9 @@ export function showMessageNotification(
   // Group notices aren't worth an interruption
   if (notificationPermission() !== "granted" || message.type === "system") return;
   const title = chatTitle(chat, currentUserId);
-  const body =
-    chat?.type === "group"
+  const body = useDeviceStore.getState().hideNotificationText
+    ? "New message"
+    : chat?.type === "group"
       ? `${message.sender.name}: ${messagePreview(message)}`
       : messagePreview(message);
   try {

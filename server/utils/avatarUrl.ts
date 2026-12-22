@@ -21,6 +21,25 @@ const ownPath = (url: string, cloudName: string): string | null => {
 };
 
 /**
+ * A message photo from before Milestone 13, when they were public and the message
+ * held their address: that address and its Cloudinary id. Null for anything that
+ * isn't in our message folder.
+ */
+export const ownMessagePhoto = (
+  url: string,
+  cloudName: string,
+): { url: string; publicId: string } | null => {
+  const path = ownPath(url, cloudName);
+  const start = path?.indexOf("chat-app/messages/") ?? -1;
+  if (!path || start === -1) return null;
+  const publicId = path.slice(start).replace(/\.[a-z0-9]+$/i, "");
+  // Rebuilt without the query, and never a path with escapes in it
+  return /^[\w/-]+$/.test(publicId)
+    ? { url: new URL(url).origin + new URL(url).pathname, publicId }
+    : null;
+};
+
+/**
  * True for an avatar the app itself could have set: uploaded to our Cloudinary
  * cloud, kept in memory (development), or a Google profile photo. Anything else
  * was typed in by someone, back when the API accepted a URL (S13).

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import api from "@/lib/axios";
 import { endSession } from "@/lib/auth";
+import { keepDeviceChoices } from "@/lib/deviceChoices";
 import { apiErrorMessage, hasErrorCode } from "@/lib/errors";
 import { ConfirmItsYouDialog } from "./ConfirmItsYouDialog";
 import { Input } from "@/components/ui/input";
@@ -46,7 +47,9 @@ export function DeleteAccountSection({
     if (!ready) return;
     setDeleting(true);
     try {
-      await api.delete("/users/me", { data: hasPassword ? { password } : {} });
+      await keepDeviceChoices(() =>
+        api.delete("/users/me", { data: hasPassword ? { password } : {} }),
+      );
       endSession();
       window.location.href = "/login";
     } catch (error) {

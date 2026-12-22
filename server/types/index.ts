@@ -5,6 +5,24 @@ import { Document, Types } from "mongoose";
 
 export type UserRole = "user" | "admin";
 
+/** Who a privacy setting lets in. A contact is someone you share a chat with. */
+export type PrivacyAudience = "everyone" | "contacts" | "nobody";
+
+export interface PrivacySettings {
+  /** Who sees when you're online and were last seen. "nobody" also hides others' from you. */
+  lastSeen: PrivacyAudience;
+  /** Off: nobody sees what you've read, and you don't see what they have */
+  readReceipts: boolean;
+  /** Off: nobody sees you typing */
+  typing: boolean;
+  /** Who can start a direct chat with you */
+  messages: PrivacyAudience;
+  /** Who can put you in a group; anyone else's add becomes an invite */
+  groups: PrivacyAudience;
+  /** People who type your whole email address into search find you */
+  findableByEmail: boolean;
+}
+
 export interface IUser extends Document {
   _id: Types.ObjectId;
   name: string;
@@ -37,6 +55,8 @@ export interface IUser extends Document {
   /** Banned by a moderator, or the account was deleted: can't sign in */
   isBlocked: boolean;
   blockedUsers: Types.ObjectId[];
+  /** Missing (or partly missing) on older accounts: read it with privacyOf() */
+  privacy?: Partial<PrivacySettings>;
   /** Set when the owner deleted the account (the document stays, anonymised) */
   deletedAt?: Date | null;
   createdAt: Date;
@@ -125,6 +145,24 @@ export interface AvatarImage {
 
 export type ChatType = "direct" | "group";
 
+/** A first direct message to someone who shares no chat with the sender (S27) */
+export interface IMessageRequest {
+  from: Types.ObjectId;
+  /** Who has to accept */
+  to: Types.ObjectId;
+  /** Messages sent so far; capped until it's accepted */
+  count: number;
+  /** `to` deleted it: hidden from them, and `from` isn't told */
+  declinedAt?: Date;
+}
+
+/** Someone asked into a group who has to accept first */
+export interface IGroupInvite {
+  user: Types.ObjectId;
+  by: Types.ObjectId;
+  at: Date;
+}
+
 export interface IChat extends Document {
   _id: Types.ObjectId;
   type: ChatType;
@@ -138,6 +176,12 @@ export interface IChat extends Document {
   isActive: boolean;
   /** Direct chats: sorted "userA:userB", unique (see chat.model.ts) */
   directKey?: string;
+  /** Set while a direct chat waits to be accepted; gone once it is */
+  request?: IMessageRequest;
+  /** Groups: people invited who haven't answered */
+  invites?: IGroupInvite[];
+  /** Groups: people who join see only what's sent from then on. Missing means on. */
+  hideHistory?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -150,6 +194,8 @@ export type MessageType = "text" | "image" | "system";
 export type SystemEvent =
   | "group_created"
   | "member_added"
+  /** Accepted an invite */
+  | "member_joined"
   | "member_left"
   | "member_removed"
   | "group_renamed"
@@ -187,8 +233,8 @@ export interface IMessage extends Document {
   content: string;
   type: MessageType;
   replyTo?: Types.ObjectId;
-  /** Pixel size of an image message, from the upload provider */
-  image?: { width: number; height: number };
+  /** An image message's photo. `content` holds nothing useful for these. */
+  image?: StoredPhoto;
   reactions: IReaction[];
   /** Legacy: only used to count unread messages in chats with no read state yet */
   readBy: Types.ObjectId[];
@@ -209,6 +255,8 @@ export interface IChatMemberState extends Document {
   user: Types.ObjectId;
   lastReadAt: Date | null;
   lastDeliveredAt: Date | null;
+  /** Messages before this aren't shown to the member (they joined later) */
+  historyFrom?: Date | null;
 }
 
 // ─── Chat Service Inputs ──────────────────────────────────────────────────────
@@ -218,12 +266,15 @@ export interface CreateDirectChatInput {
   targetUserId: string;
   /** Runs only when a new chat is about to be created; throwing stops it (rate limits) */
   beforeCreate?: () => Promise<void>;
+  /** Both asked for a random match, so neither has to accept the other */
+  matched?: boolean;
 }
 
 export interface CreateGroupChatInput {
   name: string;
   members: string[];
   createdBy: string;
+  hideHistory?: boolean;
 }
 
 export interface SendMessageInput {
@@ -232,7 +283,7 @@ export interface SendMessageInput {
   content: string;
   type?: MessageType;
   replyTo?: string;
-  image?: { width: number; height: number };
+  image?: StoredPhoto;
   /** Client-made id that makes retries idempotent */
   clientId?: string;
 }
@@ -261,14 +312,16 @@ export interface UserSummaryDTO {
 }
 
 export interface PublicUserDTO extends UserSummaryDTO {
-  isOnline: boolean;
-  lastSeen: string;
+  /** Both missing when the person's privacy settings (or a block) hide them */
+  isOnline?: boolean;
+  lastSeen?: string;
   /** The account was deleted */
   deleted?: true;
   email?: string;
 }
 
 export interface SelfUserDTO extends PublicUserDTO {
+  privacy: PrivacySettings;
   email: string;
   /** False until the owner follows the link we email them (or signs in with Google) */
   emailVerified: boolean;
@@ -282,9 +335,9 @@ export interface SelfUserDTO extends PublicUserDTO {
   updatedAt: string;
 }
 
-/** Another user's profile: public fields plus when they joined. Never the email. */
+/** Another user's profile: public fields, plus when they joined for contacts. Never the email. */
 export interface UserProfileDTO extends PublicUserDTO {
-  createdAt: string;
+  createdAt?: string;
 }
 
 export interface SystemInfoDTO {
@@ -304,6 +357,8 @@ export interface ReplyToDTO {
   content: string;
   type: MessageType;
   isDeleted: boolean;
+  /** Sent before the reader joined, so the text isn't given */
+  hidden?: true;
   sender: { _id: string; name: string };
 }
 
@@ -311,6 +366,10 @@ export interface MessageDTO {
   _id: string;
   chat: string;
   sender: UserSummaryDTO;
+  /**
+   * The text. For photos a signed URL that only works for the reader, and not for
+   * long (GET /messages/:id/photo gives a new one); empty in a request they haven't accepted.
+   */
   content: string;
   type: MessageType;
   image: { width: number; height: number } | null;
@@ -329,13 +388,17 @@ export interface MessageDTO {
 
 /** A live message, plus which recipients had a device online to receive it */
 export interface NewMessagePayload extends MessageDTO {
+  /** Part of a message request the receiver hasn't accepted: don't notify */
+  request?: true;
+  /** Filled in for the sender only */
   deliveredTo: string[];
 }
 
 export interface ReadStateDTO {
   user: string;
-  lastReadAt: string | null;
-  lastDeliveredAt: string | null;
+  /** null: nothing yet. Missing: they (or you) keep this private. */
+  lastReadAt?: string | null;
+  lastDeliveredAt?: string | null;
 }
 
 export interface ChatDTO {
@@ -350,12 +413,30 @@ export interface ChatDTO {
   isActive: boolean;
   /** Read/delivery progress of each member, for receipts */
   readStates: ReadStateDTO[];
-  /** Messages from others the requesting user hasn't read. Absent on broadcasts to many users. */
+  /** Messages from others the requesting user hasn't read. Absent on broadcasts. */
   unreadCount?: number;
-  /** Direct chats: the other person blocked the requesting user. Absent on broadcasts. */
+  /** Direct chats only: the other person blocked the requesting user */
   blockedByOther?: boolean;
+  /** Direct chats waiting to be accepted: by you ("incoming") or by them ("outgoing") */
+  request: "incoming" | "outgoing" | null;
+  /** Outgoing requests: how many more messages you can send before they accept */
+  requestMessagesLeft?: number;
+  /** Groups, for admins: people who haven't answered their invite */
+  invited?: UserSummaryDTO[];
+  /** Groups: people who join see only what's sent from then on */
+  hideHistory?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+/** A group you've been asked into. No members or messages until you accept. */
+export interface GroupInviteDTO {
+  chatId: string;
+  name: string;
+  avatar: string;
+  memberCount: number;
+  invitedBy: UserSummaryDTO;
+  at: string;
 }
 
 // ─── Reaction ─────────────────────────────────────────────────────────────────
@@ -394,7 +475,19 @@ export interface IReport extends Document {
 
 // ─── Upload ───────────────────────────────────────────────────────────────────
 
+/** Where a message's photo is kept. Never sent to clients. */
+export interface StoredPhoto {
+  /** Missing when the upload didn't report a size */
+  width?: number;
+  height?: number;
+  /** Missing on photos from before Milestone 13 that migrate:photos hasn't moved yet */
+  publicId?: string;
+  format?: string;
+  version?: number;
+}
+
 export interface UploadResult {
+  version?: number;
   url: string;
   publicId: string;
   width?: number;
@@ -448,7 +541,15 @@ export interface ServerToClientEvents {
   "chat:removed": (data: { chatId: string }) => void;
   /** Someone asked for a random match while you were waiting: here's your chat */
   "match:found": (data: { chat: ChatDTO }) => void;
+  /** You were asked into a group */
+  "invite:new": (invite: GroupInviteDTO) => void;
+  /** An invite is gone: answered on another device, or taken back */
+  "invite:removed": (data: { chatId: string }) => void;
   "user:online": (data: { userId: string }) => void;
+  /** You can't see this person's presence any more. Says nothing about where they are. */
+  "user:hidden": (data: { userId: string }) => void;
+  /** Your privacy settings changed (from this or another device) */
+  "user:privacy": (data: { privacy: PrivacySettings }) => void;
   "user:offline": (data: { userId: string; lastSeen: string }) => void;
   /** Sent once on connect: which of your contacts are online right now */
   "presence:snapshot": (data: { online: string[] }) => void;

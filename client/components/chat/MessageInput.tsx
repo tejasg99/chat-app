@@ -57,7 +57,7 @@ export function MessageInput({
 }: MessageInputProps) {
   // Starts from this chat's saved draft (the input is keyed per chat)
   const [content, setContent] = useState(
-    () => useDraftStore.getState().drafts[chatId] ?? "",
+    () => useDraftStore.getState().getDraft(chatId),
   );
   const [saving, setSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -82,7 +82,7 @@ export function MessageInput({
     setContent(
       editing
         ? editing.content
-        : (useDraftStore.getState().drafts[chatId] ?? ""),
+        : useDraftStore.getState().getDraft(chatId),
     );
   }
   useEffect(() => {

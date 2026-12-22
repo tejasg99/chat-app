@@ -2,6 +2,7 @@ import multer from "multer";
 import type { NextFunction, Request, Response } from "express";
 import { ApiError } from "../utils/ApiError.ts";
 import { detectImageType, type ImageKind } from "../utils/imageType.ts";
+import { BadImageError, stripMetadata } from "../utils/stripMetadata.ts";
 import { requireFeature } from "./feature.middleware.ts";
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
@@ -21,7 +22,8 @@ const describe = (kinds: ImageKind[]) => kinds.map((k) => LABEL[k]).join(", ");
  * Multer (memory storage: the buffer goes straight to Cloudinary) for one
  * image in `field`. Two checks: the declared MIME type, cheaply, before the
  * body is buffered; then the file's real bytes once it has been, because the
- * declared type is whatever the client says.
+ * declared type is whatever the client says. What passes loses its metadata here,
+ * so no upload route can forget to do it.
  */
 const imageUpload = (field: string, kinds: ImageKind[]) => {
   const allowedMimes = kinds.flatMap((k) => MIME_OF[k]);
@@ -42,8 +44,15 @@ const imageUpload = (field: string, kinds: ImageKind[]) => {
   const verifyContent = (req: Request, _res: Response, next: NextFunction) => {
     if (!req.file) return next();
     const actual = detectImageType(req.file.buffer);
-    if (!actual || !kinds.includes(actual)) {
-      return next(new ApiError(415, `That file isn't a valid image. Allowed: ${describe(kinds)}`));
+    const refuse = () =>
+      next(new ApiError(415, `That file isn't a valid image. Allowed: ${describe(kinds)}`));
+    if (!actual || !kinds.includes(actual)) return refuse();
+    try {
+      // Location, camera and the like never leave this process (S18)
+      req.file.buffer = stripMetadata(req.file.buffer);
+    } catch (err) {
+      if (err instanceof BadImageError) return refuse();
+      return next(err);
     }
     next();
   };

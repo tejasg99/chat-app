@@ -191,12 +191,15 @@ describe("socket rate limits (S3)", () => {
     const sb = await connect(b);
     const seen = record(sb, "typing:start");
 
+    const started = Date.now();
     for (let i = 0; i < 100; i++) sa.emit("typing:start", { chatId: chat._id });
     // Wait for delivery rather than a fixed time (slow under load), then let stragglers land
     await vi.waitFor(() => expect(seen.length).toBeGreaterThan(0), { timeout: 5000 });
     await sleep(300);
-    const { capacity } = USER_LIMITS["typing:start"];
-    expect(seen.length).toBeLessThanOrEqual(capacity + 2); // + refill during the run
+    const { capacity, perSecond } = USER_LIMITS["typing:start"];
+    // What came back meanwhile is allowed too; on a busy machine that takes a while
+    const refilled = Math.ceil(((Date.now() - started) / 1000) * perSecond);
+    expect(seen.length).toBeLessThanOrEqual(capacity + refilled);
   });
 });
 

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import request from "supertest";
 import app from "../../app.ts";
+import { makePng } from "../helpers/images.ts";
 import { useTestDb } from "../helpers/db.ts";
 import { createTestUser, type TestUser } from "../helpers/auth.ts";
 import { authHeader, createGroupChat } from "../helpers/chat.ts";
@@ -43,10 +44,7 @@ beforeEach(() => destroy.mockClear());
 
 const urlOf = (publicId: string) =>
   `https://res.cloudinary.com/demo/image/upload/v1/${publicId}.png`;
-const png = Buffer.concat([
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-  Buffer.from("rest of the image"),
-]);
+const png = makePng();
 
 const upload = async (user: TestUser): Promise<string> => {
   const res = await request(app)

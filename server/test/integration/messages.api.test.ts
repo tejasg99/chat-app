@@ -3,7 +3,7 @@ import request from "supertest";
 import app from "../../app.ts";
 import { useTestDb } from "../helpers/db.ts";
 import { createTestUser, type TestUser } from "../helpers/auth.ts";
-import { createDirectChat } from "../helpers/chat.ts";
+import { allowGroupAdds, createDirectChat } from "../helpers/chat.ts";
 import { deleteMessageService, markAsReadService } from "../../services/message.service.ts";
 
 useTestDb();
@@ -62,6 +62,7 @@ describe("chat responses", () => {
       .set(auth(a))
       .send({ name: "Team", members: [b._id, c._id] });
     expect(group.status).toBe(201);
+    await allowGroupAdds(d);
 
     const res = await request(app)
       .post(`/api/chats/${group.body.data._id}/members`)

@@ -64,6 +64,7 @@ import {
   OAUTH_STATE_COOKIE,
   setSessionCookies,
   clearSessionCookies,
+  clearSiteData,
   setOAuthStateCookie,
   clearOAuthStateCookie,
   ensureDeviceCookie,
@@ -282,6 +283,7 @@ export const logout = asyncHandler(async (req: Request, res: Response) => {
   }
 
   clearSessionCookies(res);
+  clearSiteData(res);
   res.status(200).json(createApiResponse(200, "Logged out successfully"));
 });
 
@@ -290,6 +292,7 @@ export const logoutAll = asyncHandler(async (req: Request, res: Response) => {
   const ended = await endAllSessions(req.user!._id.toString(), "logout_all");
   disconnectSessions(ended);
   clearSessionCookies(res);
+  clearSiteData(res);
   res
     .status(200)
     .json(createApiResponse(200, "Logged out on all devices", { sessionsEnded: ended.length }));
@@ -305,7 +308,10 @@ export const deleteSession = asyncHandler(async (req: Request, res: Response) =>
   const sessionId = String(req.params.sessionId);
   await revokeOwnSession(req.user!._id.toString(), sessionId);
   disconnectSessions([sessionId]);
-  if (sessionId === req.sessionId) clearSessionCookies(res);
+  if (sessionId === req.sessionId) {
+    clearSessionCookies(res);
+    clearSiteData(res);
+  }
 
   res.status(200).json(createApiResponse(200, "Session ended"));
 });

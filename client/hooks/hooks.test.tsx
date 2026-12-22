@@ -9,7 +9,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
 
 import { queryClient } from "@/lib/queryClient";
-import { chatKeys, flattenPages, type MessagePages } from "@/lib/chatCache";
+import { chatKeys, flattenPages, inviteKeys, type MessagePages } from "@/lib/chatCache";
 import { useAuthStore } from "@/stores/authStore";
 import { useChatStore } from "@/stores/chatStore";
 import { usePresenceStore } from "@/stores/presenceStore";
@@ -67,7 +67,7 @@ import { useReactions } from "./useReactions";
 import { useMessages } from "./useMessages";
 import { useChat, useChats } from "./useChats";
 import { useLastSeen, useOnlinePresence } from "./useOnlinePresence";
-import { setUnreadTitle } from "@/lib/notifications";
+import { setUnreadTitle, showMessageNotification } from "@/lib/notifications";
 
 const wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -244,6 +244,85 @@ describe("useRealtime", () => {
     expect(list()[0].unreadCount).toBe(0);
   });
 
+  describe("message requests (S27)", () => {
+    const request = () => makeChat({ createdBy: grace._id, request: "incoming", unreadCount: 1 });
+
+    it("arrive without a toast, a notification or a number in the title", () => {
+      queryClient.setQueryData(chatKeys.list, []);
+      mount();
+      act(() => fake.socket.serverSends("chat:new", request()));
+      act(() => fake.socket.serverSends("message:new", { ...makeMessage(), request: true }));
+      expect(list()[0]).toMatchObject({ request: "incoming", unreadCount: 2 });
+      expect(fake.toast.message).not.toHaveBeenCalled();
+      expect(showMessageNotification).not.toHaveBeenCalled();
+      expect(setUnreadTitle).toHaveBeenLastCalledWith(0);
+    });
+
+    it("go quietly when deleted, and refetch their messages once accepted elsewhere", () => {
+      queryClient.setQueryData(chatKeys.list, [request()]);
+      const spy = vi.spyOn(queryClient, "invalidateQueries");
+      mount();
+      act(() => fake.socket.serverSends("chat:updated", { ...request(), request: null }));
+      expect(spy).toHaveBeenCalledWith({ queryKey: chatKeys.messages("c-1") });
+
+      queryClient.setQueryData(chatKeys.list, [request()]);
+      useChatStore.setState({ activeChatId: "c-1" });
+      act(() => fake.socket.serverSends("chat:removed", { chatId: "c-1" }));
+      expect(fake.push).toHaveBeenCalledWith("/chats");
+      expect(fake.toast.message).not.toHaveBeenCalled();
+      useChatStore.setState({ activeChatId: null });
+    });
+  });
+
+  it("keeps group invites current, and doesn't announce a group you joined yourself", () => {
+    const invite = (chatId: string) => ({
+      chatId,
+      name: "Hike",
+      avatar: "",
+      memberCount: 3,
+      invitedBy: { ...grace },
+      at: "2026-01-01T00:00:00.000Z",
+    });
+    queryClient.setQueryData(chatKeys.list, []);
+    queryClient.setQueryData(inviteKeys.list, [invite("g-1")]);
+    mount();
+    act(() => fake.socket.serverSends("invite:new", invite("g-2")));
+    act(() => fake.socket.serverSends("invite:new", invite("g-2")));
+    act(() => fake.socket.serverSends("invite:removed", { chatId: "g-1" }));
+    expect(queryClient.getQueryData(inviteKeys.list)).toEqual([invite("g-2")]);
+
+    const group = (id: string) =>
+      makeChat({ _id: id, type: "group", name: "Hike", createdBy: grace._id });
+    act(() => fake.socket.serverSends("chat:new", group("g-2")));
+    expect(fake.toast.message).not.toHaveBeenCalled();
+    act(() => fake.socket.serverSends("chat:new", group("g-3")));
+    expect(fake.toast.message).toHaveBeenCalledWith("You were added to Hike");
+  });
+
+  it("forgets everything about someone whose presence is hidden (S20)", () => {
+    const seen = "2026-01-02T00:00:00.000Z";
+    queryClient.setQueryData(chatKeys.list, [makeChat()]);
+    mount();
+    act(() => fake.socket.serverSends("user:offline", { userId: grace._id, lastSeen: seen }));
+    act(() => fake.socket.serverSends("user:online", { userId: grace._id }));
+    act(() => fake.socket.serverSends("user:hidden", { userId: grace._id }));
+    expect(usePresenceStore.getState().isOnline(grace._id)).toBe(false);
+    expect(usePresenceStore.getState().lastSeen).toEqual({});
+    const member = list()[0].members.find((m) => m._id === grace._id)!;
+    expect([member.isOnline, member.lastSeen]).toEqual([undefined, undefined]);
+  });
+
+  it("takes privacy settings changed on another device, and what they change", () => {
+    queryClient.setQueryData(chatKeys.list, [makeChat()]);
+    const spy = vi.spyOn(queryClient, "invalidateQueries");
+    mount();
+    spy.mockClear();
+    const privacy = { ...me.privacy, readReceipts: false };
+    act(() => fake.socket.serverSends("user:privacy", { privacy }));
+    expect(useAuthStore.getState().user?.privacy).toEqual(privacy);
+    expect(spy).toHaveBeenCalledWith({ queryKey: chatKeys.list });
+  });
+
   it("catches up on every connect, the first one included", () => {
     fake.socket.connected = false;
     const spy = vi.spyOn(queryClient, "invalidateQueries");
@@ -252,9 +331,10 @@ describe("useRealtime", () => {
 
     for (let connects = 1; connects <= 2; connects++) {
       act(() => fake.socket.serverSends("connect"));
-      expect(spy).toHaveBeenCalledTimes(connects * 2);
+      expect(spy).toHaveBeenCalledTimes(connects * 3);
       expect(spy).toHaveBeenCalledWith({ queryKey: chatKeys.list });
       expect(spy).toHaveBeenCalledWith({ queryKey: chatKeys.allMessages });
+      expect(spy).toHaveBeenCalledWith({ queryKey: inviteKeys.list });
     }
   });
 

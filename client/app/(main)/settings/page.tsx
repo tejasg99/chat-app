@@ -10,6 +10,7 @@ import api from "@/lib/axios";
 import type { ApiResponse, IUser } from "@/types";
 import { ProfileSection } from "@/components/settings/ProfileSection";
 import { PreferencesSection } from "@/components/settings/PreferencesSection";
+import { PrivacySection } from "@/components/settings/PrivacySection";
 import { BlockedUsersSection } from "@/components/settings/BlockedUsersSection";
 import { SecuritySection } from "@/components/settings/SecuritySection";
 import { DeleteAccountSection } from "@/components/settings/DeleteAccountSection";
@@ -51,6 +52,7 @@ export default function SettingsPage() {
 
         <ProfileSection />
         <PreferencesSection />
+        <PrivacySection />
         <BlockedUsersSection />
         <SecuritySection hasPassword={me?.hasPassword} />
         <TwoFactorSection me={me ?? undefined} />

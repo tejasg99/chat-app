@@ -41,7 +41,10 @@ export function AddMembersModal({
   const [adding, setAdding] = useState(false);
   const [debouncedSearch] = useDebounce(search, 350);
 
-  const existingMemberIds = new Set(chat.members.map((m) => m._id));
+  // Including people already invited
+  const existingMemberIds = new Set(
+    [...chat.members, ...(chat.invited ?? [])].map((m) => m._id),
+  );
 
   // ── Search users ──────────────────────────────────────────────────────────
   const { data: searchResults = [], isFetching } = useQuery({
@@ -116,7 +119,8 @@ export function AddMembersModal({
         <DialogHeader>
           <DialogTitle>Add members</DialogTitle>
           <DialogDescription>
-            {chat.name ?? "This group"} has {chat.members.length} of 50 people
+            {chat.name ?? "This group"} has {chat.members.length} of 50 people. Some
+            people choose to get an invite first
           </DialogDescription>
         </DialogHeader>
 
@@ -129,7 +133,7 @@ export function AddMembersModal({
           ) : filteredResults.length === 0 && !isFetching ? (
             <ResultsNote>
               {searchResults.length > 0 ? (
-                "Everyone who matches is already here"
+                "Everyone who matches is already here or invited"
               ) : (
                 <>No one matches &ldquo;{debouncedSearch.trim()}&rdquo;</>
               )}

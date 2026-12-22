@@ -9,8 +9,9 @@ export interface IPublicUser {
   _id: string;
   name: string;
   avatar?: string;
-  isOnline: boolean;
-  lastSeen: string;
+  /** Both missing when their privacy settings, yours, or a block hide them */
+  isOnline?: boolean;
+  lastSeen?: string;
   /** The account was deleted */
   deleted?: boolean;
 }
@@ -25,7 +26,8 @@ export interface ISearchUser extends IPublicUser {
 
 /** Another user's profile, as shown in the profile panel (never their email). */
 export interface IUserProfile extends IPublicUser {
-  createdAt: string;
+  /** Only for people you share a chat with */
+  createdAt?: string;
 }
 
 /** Just enough to show someone in a list (e.g. the blocked list) */
@@ -35,8 +37,24 @@ export interface IUserSummary {
   avatar: string;
 }
 
+/** Who a privacy setting lets in. A contact is someone you share a chat with. */
+export type PrivacyAudience = "everyone" | "contacts" | "nobody";
+
+export interface PrivacySettings {
+  /** Who sees when you're online and were last seen */
+  lastSeen: PrivacyAudience;
+  readReceipts: boolean;
+  typing: boolean;
+  /** Who can start a direct chat with you */
+  messages: PrivacyAudience;
+  /** Who can put you in a group without asking */
+  groups: PrivacyAudience;
+  findableByEmail: boolean;
+}
+
 /** The signed-in user's own profile. */
 export interface IUser extends IPublicUser {
+  privacy: PrivacySettings;
   email: string;
   /** False until they follow the link we emailed (or sign in with Google) */
   emailVerified: boolean;
@@ -72,11 +90,14 @@ export interface ISession {
 
 export type ChatType = "direct" | "group";
 
-/** How far a member has read / received a chat. ISO times, null = unknown. */
+/**
+ * How far a member has read / received a chat. ISO times. null: nothing yet.
+ * Missing: private (their settings or yours), so nothing may be inferred either.
+ */
 export interface IReadState {
   user: string;
-  lastReadAt: string | null;
-  lastDeliveredAt: string | null;
+  lastReadAt?: string | null;
+  lastDeliveredAt?: string | null;
 }
 
 export interface IChat {
@@ -94,8 +115,26 @@ export interface IChat {
   unreadCount?: number;
   /** Direct chats: the other person has blocked you. Missing on broadcasts. */
   blockedByOther?: boolean;
+  /** Direct chats waiting to be accepted: by you ("incoming") or by them ("outgoing") */
+  request: "incoming" | "outgoing" | null;
+  /** Outgoing requests: how many more messages you can send before they accept */
+  requestMessagesLeft?: number;
+  /** Groups, for admins: people who haven't answered their invite */
+  invited?: IUserSummary[];
+  /** Groups: people who join see only what's sent from then on */
+  hideHistory?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+/** A group you've been asked into. No members or messages until you accept. */
+export interface IGroupInvite {
+  chatId: string;
+  name: string;
+  avatar: string;
+  memberCount: number;
+  invitedBy: IUserSummary;
+  at: string;
 }
 
 // ─── Message ─────────────────────────────────────────────────────────────────
@@ -105,6 +144,8 @@ export type MessageType = "text" | "image" | "system";
 export type SystemEvent =
   | "group_created"
   | "member_added"
+  /** Accepted an invite */
+  | "member_joined"
   | "member_left"
   | "member_removed"
   | "group_renamed"
@@ -134,6 +175,8 @@ export interface IReplyTo {
   content: string;
   type: MessageType;
   isDeleted: boolean;
+  /** Sent before you joined the group, so the text isn't given */
+  hidden?: boolean;
   sender: { _id: string; name: string };
 }
 
@@ -141,7 +184,11 @@ export interface IMessage {
   _id: string;
   chat: string;
   sender: Pick<IPublicUser, "_id" | "name" | "avatar">;
-  /** Text, or the image URL for image messages. Empty for deleted messages. */
+  /**
+   * Text, or a photo's URL (lib/config.ts photoSrc). Photo URLs are yours alone and
+   * run out; GET /messages/:id/photo gives a new one. Empty for deleted messages,
+   * and for photos in a request you haven't accepted.
+   */
   content: string;
   type: MessageType;
   /** Pixel size of image messages (missing on older messages) */
@@ -161,6 +208,8 @@ export interface IMessage {
 
 /** A live message, plus the recipients who had a device online to receive it */
 export interface INewMessage extends IMessage {
+  /** Part of a message request you haven't accepted: no notification */
+  request?: boolean;
   deliveredTo?: string[];
 }
 
@@ -262,7 +311,14 @@ export interface ServerToClientEvents {
   "chat:removed": (data: { chatId: string }) => void;
   /** Someone asked for a random match while you were waiting */
   "match:found": (data: { chat: IChat }) => void;
+  "invite:new": (invite: IGroupInvite) => void;
+  /** An invite is gone: answered on another device, or taken back */
+  "invite:removed": (data: { chatId: string }) => void;
   "user:online": (data: { userId: string }) => void;
+  /** You can't see this person's presence any more */
+  "user:hidden": (data: { userId: string }) => void;
+  /** Your privacy settings changed (this or another device) */
+  "user:privacy": (data: { privacy: PrivacySettings }) => void;
   "user:offline": (data: { userId: string; lastSeen: string }) => void;
   "presence:snapshot": (data: { online: string[] }) => void;
   /** Your block list changed (this or another device) */

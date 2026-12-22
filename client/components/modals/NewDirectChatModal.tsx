@@ -92,7 +92,7 @@ export function NewDirectChatModal({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>New message</DialogTitle>
-          <DialogDescription>Find someone by name or email</DialogDescription>
+          <DialogDescription>Find someone by name, or by their full email address</DialogDescription>
         </DialogHeader>
 
         <PeopleSearch value={search} onChange={setSearch} loading={isFetching} autoFocus />

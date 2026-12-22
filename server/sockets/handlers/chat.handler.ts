@@ -4,10 +4,10 @@ import {
   deleteMessageService,
   markAsReadService,
   editMessageService,
+  typingAudience,
 } from "../../services/message.service.ts";
 import { toggleReactionService } from "../../services/reaction.service.ts";
-import { toReactionDTOs } from "../../utils/serializers.ts";
-import { chatRoom, toChat } from "../realtime.ts";
+import { chatRoom, toUsers } from "../realtime.ts";
 import { guardEvent, ackOf, clientError } from "../guard.ts";
 import { logger } from "../../utils/logger.ts";
 import type {
@@ -37,7 +37,7 @@ const splitArgs = (args: unknown[]): { payload: unknown; ack: unknown } => {
  * Chat rooms are joined on connect and kept in sync by the server when
  * membership changes (see sockets/realtime.ts), so clients never join or
  * leave rooms themselves. Being in a chat's room is also how these handlers
- * check membership for cheap events (typing, read), with no DB round trip.
+ * turn away events for chats the user isn't in with no DB round trip.
  *
  * Every event is rate limited per user and validated (sockets/guard.ts)
  * before anything else happens.
@@ -123,17 +123,10 @@ export const registerChatHandlers = (_io: IoType, socket: SocketType): void => {
     const guard = await guardEvent(socket, "message:react", payload);
     if (!guard.ok) return fail(undefined, guard.error);
     try {
-      const { message, reactions } = await toggleReactionService({
+      await toggleReactionService({
         messageId: guard.data.messageId,
         userId,
         emoji: guard.data.emoji,
-      });
-      // The message's real chat, not whatever the client claimed
-      const chatId = message.chat.toString();
-      toChat(chatId).emit("message:reaction", {
-        messageId: message._id.toString(),
-        chatId,
-        reactions: toReactionDTOs(reactions),
       });
     } catch (error) {
       fail(undefined, clientError("message:react", error));
@@ -141,18 +134,28 @@ export const registerChatHandlers = (_io: IoType, socket: SocketType): void => {
   });
 
   // ─── Typing indicators ────────────────────────────────────────────────────
-  // Dropped quietly when malformed, over the limit or not a member.
+  // Dropped quietly when malformed, over the limit or not a member. Goes only to
+  // members who may see it: settings and blocks are read each time, so a change
+  // holds from the next keystroke.
+  const sendTyping = async (chatId: string, event: "typing:start" | "typing:stop") => {
+    try {
+      const to = toUsers(await typingAudience(chatId, userId));
+      if (event === "typing:start") to.emit(event, { chatId, userId, name: socket.data.name });
+      else to.emit(event, { chatId, userId });
+    } catch (error) {
+      logger.error({ error }, `${event} error`);
+    }
+  };
+
   socket.on("typing:start", async (payload: unknown) => {
     const guard = await guardEvent(socket, "typing:start", payload);
     if (!guard.ok || !inChat(guard.data.chatId)) return;
-    const { chatId } = guard.data;
-    socket.to(chatRoom(chatId)).emit("typing:start", { chatId, userId, name: socket.data.name });
+    await sendTyping(guard.data.chatId, "typing:start");
   });
 
   socket.on("typing:stop", async (payload: unknown) => {
     const guard = await guardEvent(socket, "typing:stop", payload);
     if (!guard.ok || !inChat(guard.data.chatId)) return;
-    const { chatId } = guard.data;
-    socket.to(chatRoom(chatId)).emit("typing:stop", { chatId, userId });
+    await sendTyping(guard.data.chatId, "typing:stop");
   });
 };

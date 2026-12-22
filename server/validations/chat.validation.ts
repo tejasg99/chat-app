@@ -15,6 +15,7 @@ export const createGroupChatSchema = z.object({
     .array(objectIdSchema)
     .min(2, "A group must have at least 2 other members")
     .max(49, "A group cannot exceed 50 members"),
+  hideHistory: z.boolean().optional(),
 });
 
 const groupName = z
@@ -23,7 +24,9 @@ const groupName = z
   .min(2, "Group name must be at least 2 characters")
   .max(100, "Group name cannot exceed 100 characters");
 
-export const renameGroupSchema = z.object({ name: groupName });
+export const updateGroupSchema = z
+  .object({ name: groupName.optional(), hideHistory: z.boolean().optional() })
+  .refine((s) => s.name !== undefined || s.hideHistory !== undefined, "Group name is required");
 
 export const addMembersSchema = z.object({
   members: z

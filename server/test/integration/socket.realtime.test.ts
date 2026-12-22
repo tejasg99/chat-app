@@ -9,7 +9,7 @@ import { redisClient } from "../../config/redis.ts";
 import { presenceKey } from "../../services/presence.service.ts";
 import { useTestDb } from "../helpers/db.ts";
 import { createTestUser, type TestUser } from "../helpers/auth.ts";
-import { createDirectChat } from "../helpers/chat.ts";
+import { allowGroupAdds, createDirectChat } from "../helpers/chat.ts";
 import type {
   ChatDTO,
   NewMessagePayload,
@@ -77,6 +77,7 @@ const send = (socket: Socket, data: Record<string, unknown>): Promise<SendMessag
 const auth = (user: TestUser) => ({ Authorization: `Bearer ${user.accessToken}` });
 
 const createGroup = async (owner: TestUser, members: TestUser[]): Promise<ChatDTO> => {
+  await allowGroupAdds(...members);
   const res = await request(app)
     .post("/api/chats/group")
     .set(auth(owner))
@@ -131,9 +132,13 @@ describe("chat lifecycle events (B10)", () => {
     const [a, b] = await Promise.all([createTestUser(), createTestUser()]);
     const [sa, sb] = await Promise.all([connect(a), connect(b)]);
 
+    // Between strangers it appears with the first message (test/integration/requests.test.ts)
+    const joined = waitFor<ChatDTO>(sb, "chat:new");
+    await createGroup(a, [b, await createTestUser()]);
+    await joined;
     const announced = waitFor<ChatDTO>(sb, "chat:new");
     const chat = await createDirectChat(a, b);
-    expect(await announced).toMatchObject({ _id: chat._id, unreadCount: 0 });
+    expect(await announced).toMatchObject({ _id: chat._id, unreadCount: 0, request: null });
 
     const delivered = waitFor<NewMessagePayload>(sb, "message:new");
     sa.emit("message:send", { chatId: chat._id, content: "hello" });
@@ -174,6 +179,7 @@ describe("chat lifecycle events (B10)", () => {
     expect((await created).map((c) => c._id)).toEqual([group._id, group._id]);
 
     // Add: the newcomer gets the chat, the others get the new member list
+    await allowGroupAdds(late);
     const added = waitFor<ChatDTO>(sl, "chat:new");
     const updated = waitFor<ChatDTO>(s1, "chat:updated");
     await request(app)
@@ -264,6 +270,7 @@ describe("unread counts", () => {
     const group = await createGroup(owner, [m1, m2]);
     const so = await connect(owner);
     await send(so, { chatId: group._id, content: "before you joined" });
+    await allowGroupAdds(late);
 
     await request(app)
       .post(`/api/chats/${group._id}/members`)
@@ -281,9 +288,11 @@ describe("delivery receipts", () => {
     const group = await createGroup(a, [b, c]);
     const [sa, sb] = await Promise.all([connect(a), connect(b)]); // c is offline
 
-    const live = waitFor<NewMessagePayload>(sb, "message:new");
+    const [own, live] = [sa, sb].map((s) => waitFor<NewMessagePayload>(s, "message:new"));
     await send(sa, { chatId: group._id, content: "hi" });
-    expect((await live).deliveredTo).toEqual([b._id]);
+    expect((await own).deliveredTo).toEqual([b._id]);
+    // It's the sender's to know
+    expect((await live).deliveredTo).toEqual([]);
   });
 
   it("marks everything delivered when a recipient comes online", async () => {

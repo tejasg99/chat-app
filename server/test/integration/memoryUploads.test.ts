@@ -3,6 +3,7 @@ import request from "supertest";
 import { useTestDb } from "../helpers/db.ts";
 import { createTestUser } from "../helpers/auth.ts";
 import { createDirectChat } from "../helpers/chat.ts";
+import { makePng } from "../helpers/images.ts";
 import { readImageSize } from "../../services/memoryUpload.service.ts";
 
 // config/env.ts reads this once at import, so set it before the app loads
@@ -13,14 +14,7 @@ const { default: app } = await import("../../app.ts");
 
 useTestDb();
 
-/** A real 3×2 PNG header: signature, IHDR length and type, then width and height. */
-const png = Buffer.concat([
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-  Buffer.from([0, 0, 0, 13]),
-  Buffer.from("IHDR"),
-  Buffer.from([0, 0, 0, 3, 0, 0, 0, 2]),
-  Buffer.from("rest of the image"),
-]);
+const png = makePng(3, 2);
 
 describe("UPLOAD_DRIVER=memory", () => {
   it("reads PNG and GIF sizes, and nothing for other formats", () => {
@@ -41,7 +35,7 @@ describe("UPLOAD_DRIVER=memory", () => {
 
     expect(res.status).toBe(201);
     const url: string = res.body.data.content;
-    expect(url).toMatch(/^\/api\/uploads\/memory\/[\w-]+$/);
+    expect(url).toMatch(new RegExp(`^/api/photos/${res.body.data._id}\\?`));
     expect(res.body.data).toMatchObject({ type: "image" });
 
     const image = await request(app).get(url);

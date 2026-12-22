@@ -1,13 +1,12 @@
 import { ApiError } from "../utils/ApiError.ts";
+import { contactsAmong } from "../repositories/chat.repository.ts";
 import { findUserGates, type UserGate } from "../repositories/user.repository.ts";
+import { allows, hasBlocked, privacyOf } from "../utils/privacy.ts";
 
 // ─── Who may talk to whom ─────────────────────────────────────────────────────
 // Blocking works both ways: if either person blocked the other, neither can
 // start a direct chat or send in an existing one, and the blocker can't add
 // the other to a group. Banned and deleted accounts can't be reached at all.
-
-const hasBlocked = (user: UserGate, otherId: string): boolean =>
-  (user.blockedUsers ?? []).some((id) => id.toString() === otherId);
 
 const isGone = (user: UserGate | undefined): boolean => !user || user.isBlocked || !!user.deletedAt;
 
@@ -31,24 +30,49 @@ export const pairBlockState = async (a: string, b: string): Promise<PairBlockSta
   };
 };
 
-/** Throws unless `senderId` may send to `otherId` in a direct chat. */
-export const assertCanMessageDirectly = async (
+/** Throws unless `sender` may send to `other` in a direct chat they share. */
+export const assertCanMessage = (
+  sender: UserGate | undefined,
+  other: UserGate | undefined,
+): void => {
+  if (!sender || !other || isGone(other))
+    throw new ApiError(403, "This account is no longer available");
+  if (hasBlocked(sender, other._id))
+    throw new ApiError(403, "You blocked this person. Unblock them to send messages.");
+  if (hasBlocked(other, sender._id))
+    throw new ApiError(403, "You can't send messages to this person");
+};
+
+/**
+ * Whether a first message from `senderId` lands in the chat list or in Requests.
+ * Throws if the other person doesn't take messages from them at all.
+ */
+export const firstMessageGoesTo = async (
   senderId: string,
   otherId: string,
-): Promise<void> => {
-  const state = await pairBlockState(senderId, otherId);
-  if (state.bGone) throw new ApiError(403, "This account is no longer available");
-  if (state.aBlockedB)
-    throw new ApiError(403, "You blocked this person. Unblock them to send messages.");
-  if (state.bBlockedA) throw new ApiError(403, "You can't send messages to this person");
+): Promise<"chat" | "requests"> => {
+  const [gates, contacts] = await Promise.all([
+    findUserGates([otherId]),
+    contactsAmong(senderId, [otherId]),
+  ]);
+  const isContact = contacts.has(otherId);
+  if (!allows(privacyOf(gates[0]).messages, isContact)) {
+    throw new ApiError(403, "This person doesn't accept messages from you");
+  }
+  return isContact ? "chat" : "requests";
 };
 
 /**
  * Throws unless every id is a reachable account that has no block either way
- * with the person adding them.
+ * with the person adding them. Splits them into those who can be added straight
+ * away and those whose settings mean they get an invite.
  */
-export const assertCanAddToGroup = async (requesterId: string, ids: string[]): Promise<void> => {
-  if (ids.length === 0) return;
+export const sortGroupAdditions = async (
+  requesterId: string,
+  ids: string[],
+): Promise<{ add: string[]; invite: string[] }> => {
+  if (ids.length === 0) return { add: [], invite: [] };
+  const contacts = await contactsAmong(requesterId, ids);
   const gates = await findUserGates([requesterId, ...ids]);
   const byId = new Map(gates.map((u) => [u._id.toString(), u]));
   const requester = byId.get(requesterId);
@@ -67,4 +91,7 @@ export const assertCanAddToGroup = async (requesterId: string, ids: string[]): P
       `${refused.map((u) => u.name).join(", ")} can't be added to this group`,
     );
   }
+
+  const canAdd = (id: string) => allows(privacyOf(byId.get(id)).groups, contacts.has(id));
+  return { add: ids.filter(canAdd), invite: ids.filter((id) => !canAdd(id)) };
 };

@@ -8,6 +8,11 @@ import {
   removeMember,
   updateGroupAvatarHandler,
   updateGroup,
+  acceptRequest,
+  declineRequest,
+  getInvites,
+  acceptInvite,
+  declineInvite,
   addAdmin,
   removeAdmin,
 } from "../controllers/chat.controller.ts";
@@ -32,6 +37,8 @@ checkIdParams(router, { chatId: "Chat not found", memberId: "That person isn't i
 
 // ─── Chat Routes ──────────────────────────────────────────────────────────────
 router.get("/", getUserChats);
+// Before /:chatId, which would take "invites" for an id
+router.get("/invites", getInvites);
 router.get("/:chatId", getChatById);
 // Reaching new people needs a verified email (S11). The controllers limit how many
 // chats someone starts and people they add, once they know the number (S19)
@@ -40,6 +47,10 @@ router.post("/group", requireVerifiedEmail, createGroupChat);
 router.post("/:chatId/members", requireVerifiedEmail, addMembers);
 router.delete("/:chatId/members/:memberId", limitUser("chat:manage"), removeMember);
 router.patch("/:chatId", limitUser("chat:manage"), updateGroup);
+router.post("/:chatId/accept", limitUser("chat:manage"), acceptRequest);
+router.delete("/:chatId/request", limitUser("chat:manage"), declineRequest);
+router.post("/:chatId/invite/accept", limitUser("chat:manage"), acceptInvite);
+router.delete("/:chatId/invite", limitUser("chat:manage"), declineInvite);
 router.put("/:chatId/admins/:memberId", limitUser("chat:manage"), addAdmin);
 router.delete("/:chatId/admins/:memberId", limitUser("chat:manage"), removeAdmin);
 

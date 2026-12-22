@@ -64,10 +64,17 @@ const BODIES: [Method, string, Record<string, unknown>, string, number][] = [
   ["post", "/auth/change-password", { currentPassword: "password123" }, "newPassword", 422],
   ["patch", "/users/me", {}, "name", 422],
   ["delete", "/users/me", {}, "password", 422],
+  ["patch", "/users/me/privacy", {}, "lastSeen", 422],
+  ["patch", "/users/me/privacy", {}, "readReceipts", 422],
+  ["patch", "/users/me/privacy", {}, "typing", 422],
+  ["patch", "/users/me/privacy", {}, "messages", 422],
+  ["patch", "/users/me/privacy", {}, "groups", 422],
+  ["patch", "/users/me/privacy", {}, "findableByEmail", 422],
   ["post", "/chats/direct", {}, "targetUserId", 422],
   ["post", "/chats/group", { name: "Team" }, "members", 422],
   ["post", "/chats/group", { members: ["a", "b"] }, "name", 422],
   ["patch", "/chats/:group", {}, "name", 422],
+  ["patch", "/chats/:group", {}, "hideHistory", 422],
   ["post", "/chats/:group/members", {}, "members", 422],
   ["post", "/chats/:direct/messages", {}, "content", 422],
   ["post", "/chats/:direct/messages", { content: "hi" }, "replyTo", 422],
@@ -139,6 +146,9 @@ describe("query operators in query strings (S24)", () => {
     ["/chats/:direct/messages?cursor=a&cursor=b", 422],
     ["/chats?before[$ne]=x", 200],
     ["/reports?status[$ne]=x", 200],
+    // Photo links are read before anyone is signed in
+    ["/photos/:message?v[$ne]=x&e[$gt]=0&s[$ne]=x", 404],
+    ["/photos/:message?v=a&v=b&e=9999999999&s=x", 404],
   ])("GET %s answers %i", async (path, status) => {
     const res = await request(app)
       .get(`/api${fill(path)}`)

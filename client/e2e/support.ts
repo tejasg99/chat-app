@@ -8,6 +8,7 @@ import { createHmac } from "node:crypto";
 import { resolve } from "node:path";
 import {
   expect,
+  request as playwrightRequest,
   type APIRequestContext,
   type Browser,
   type BrowserContext,
@@ -182,6 +183,20 @@ export async function newSignedInUser(browser: Browser, request: APIRequestConte
   return signIn(browser, await createUser(request, name));
 }
 
+/** Runs API calls as someone who isn't signed in to a browser, without touching other sessions. */
+export async function asUser<T>(user: User, baseURL: string, run: (api: Api) => Promise<T>): Promise<T> {
+  const context = await playwrightRequest.newContext({ baseURL });
+  try {
+    const res = await context.post("/api/auth/login", {
+      data: { email: user.email, password: user.password },
+    });
+    expect(res.status(), await res.text()).toBe(200);
+    return await run(new Api(context, (await res.json()).data.accessToken));
+  } finally {
+    await context.dispose();
+  }
+}
+
 /** Thin REST client, authenticated as one user. */
 export class Api {
   constructor(
@@ -208,8 +223,25 @@ export class Api {
     return (await res.json()).data as T;
   }
 
-  directChat(with_: User) {
-    return this.call<{ _id: string }>("post", "/chats/direct", { targetUserId: with_._id });
+  requestChat(with_: User) {
+    return this.call<{ _id: string; request: string | null }>("post", "/chats/direct", {
+      targetUserId: with_._id,
+    });
+  }
+
+  /** A direct chat both are in: strangers' chats start as a request, so the other one accepts. */
+  async directChat(with_: User, baseURL: string) {
+    const chat = await this.requestChat(with_);
+    if (chat.request) await asUser(with_, baseURL, (them) => them.accept(chat._id));
+    return chat;
+  }
+
+  accept(chatId: string) {
+    return this.call<{ _id: string }>("post", `/chats/${chatId}/accept`);
+  }
+
+  setPrivacy(settings: Record<string, unknown>) {
+    return this.call("patch", "/users/me/privacy", settings);
   }
 
   groupChat(name: string, members: User[]) {

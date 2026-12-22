@@ -40,6 +40,7 @@ export const getAllReports = asyncHandler(async (req: Request, res: Response) =>
   const validStatuses = ["pending", "reviewed", "resolved", "dismissed"];
 
   const result = await getAllReportsService(
+    req.user!._id.toString(),
     validStatuses.includes(status as string)
       ? (status as "pending" | "reviewed" | "resolved" | "dismissed")
       : undefined,

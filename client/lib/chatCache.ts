@@ -2,6 +2,7 @@ import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { updateLive } from "@/lib/liveQuery";
 import type {
   IChat,
+  IGroupInvite,
   IMessage,
   INewMessage,
   IReaction,
@@ -13,6 +14,7 @@ import type {
 /*
  * Server data lives in the TanStack Query cache:
  *   ["chats"]             IChat[], newest activity first
+ *   ["invites"]           IGroupInvite[], group invites waiting for an answer
  *   ["messages", chatId]  infinite query; pages[0] is the newest page and each
  *                         page lists messages newest-first, as the API sends them
  *
@@ -25,6 +27,9 @@ export const chatKeys = {
   messages: (chatId: string) => ["messages", chatId] as const,
   allMessages: ["messages"] as const,
 };
+
+/** IGroupInvite[], newest first */
+export const inviteKeys = { list: ["invites"] as const };
 
 export type MessagePages = InfiniteData<PaginatedMessages, string | undefined>;
 
@@ -69,7 +74,7 @@ function advanceState(
   userId: string,
   marks: { read?: string; delivered?: string },
 ): IReadState[] {
-  const later = (current: string | null, next?: string) =>
+  const later = (current: string | null | undefined, next?: string) =>
     next && time(next) > time(current) ? next : current;
 
   const existing = states.find((s) => s.user === userId) ?? {
@@ -112,10 +117,13 @@ export function applyNewMessage(
   if (chat.lastMessage?._id === message._id) return list;
 
   const counts = message.sender._id !== currentUserId && message.type !== "system";
-  let readStates = advanceState(chat.readStates ?? [], message.sender._id, {
-    // Sending implies the sender has read everything before it
-    read: message.createdAt,
-  });
+  let readStates = chat.readStates ?? [];
+  // Sending implies the sender has read everything before it, but working that out
+  // for someone who keeps it private (a state without the field) would tell on them
+  const known = readStates.find((s) => s.user === message.sender._id);
+  if (!known || known.lastReadAt !== undefined) {
+    readStates = advanceState(readStates, message.sender._id, { read: message.createdAt });
+  }
   for (const userId of message.deliveredTo ?? []) {
     readStates = advanceState(readStates, userId, { delivered: message.createdAt });
   }
@@ -150,6 +158,34 @@ export function applyReceipt(
     return { ...chat, readStates, ...(clearsBadge && { unreadCount: 0 }) };
   });
 }
+
+/** Someone's presence is hidden from you now: forget what the list says about it. */
+export function hidePresence(list: IChat[] | undefined, userId: string): IChat[] | undefined {
+  return list?.map((chat) =>
+    chat.members.some((m) => m._id === userId && (m.lastSeen || m.isOnline !== undefined))
+      ? {
+          ...chat,
+          members: chat.members.map((m) =>
+            m._id === userId ? { ...m, isOnline: undefined, lastSeen: undefined } : m,
+          ),
+        }
+      : chat,
+  );
+}
+
+/** Unread messages across chats. Requests don't count: strangers can't make a badge. */
+export const unreadTotal = (list: IChat[] | undefined): number =>
+  (list ?? []).reduce((n, c) => n + (c.request === "incoming" ? 0 : (c.unreadCount ?? 0)), 0);
+
+// ─── Group invites ────────────────────────────────────────────────────────────
+
+export const upsertInvite = (list: IGroupInvite[] | undefined, invite: IGroupInvite) => [
+  invite,
+  ...(list ?? []).filter((i) => i.chatId !== invite.chatId),
+];
+
+export const removeInvite = (list: IGroupInvite[] | undefined, chatId: string) =>
+  list?.filter((i) => i.chatId !== chatId);
 
 export function clearUnread(list: IChat[] | undefined, chatId: string): IChat[] | undefined {
   return list?.map((c) => (c._id === chatId && c.unreadCount ? { ...c, unreadCount: 0 } : c));
@@ -277,6 +313,8 @@ export function chatCache(queryClient: QueryClient) {
       queryClient.getQueryData<IChat[]>(chatKeys.list)?.find((c) => c._id === chatId),
     setList,
     setMessages,
+    setInvites: (fn: (list: IGroupInvite[] | undefined) => IGroupInvite[] | undefined) =>
+      updateLive<IGroupInvite[]>(queryClient, inviteKeys.list, fn),
     upsertChat: (chat: IChat) => setList((list) => upsertChat(list, chat)),
     removeChat: (chatId: string) => {
       setList((list) => removeChat(list, chatId));

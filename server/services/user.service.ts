@@ -5,6 +5,8 @@ import {
   findUserByIdFull,
   replaceUserAvatar,
   updateUserById,
+  updateUserPrivacy,
+  findUserByFullEmail,
   setUserOnlineStatus,
   blockUser,
   unblockUser,
@@ -14,16 +16,35 @@ import {
   setUserBanned,
 } from "../repositories/user.repository.ts";
 import { findUserById, findUserByIdWithPassword } from "../repositories/auth.repository.ts";
-import { findDirectChatsByUserId, findGroupIdsByUserId } from "../repositories/chat.repository.ts";
+import {
+  areContacts,
+  contactsAmong,
+  declineRequest,
+  findDirectChatsByUserId,
+  findGroupIdsByUserId,
+  findRequestsFrom,
+} from "../repositories/chat.repository.ts";
 import { getCache, setCache, CACHE_TTL, userProfileCacheKey } from "../config/redis.ts";
-import { refreshDirectChatFor, removeMemberService } from "./chat.service.ts";
+import { refreshSharedChats, removeMemberService } from "./chat.service.ts";
+import { sendChatUpdate } from "./chatView.service.ts";
+import { removeInvitesMatching } from "./invite.service.ts";
+import { presencePrivacyChanged, syncPresenceBetween } from "./presence.service.ts";
 import { endAllSessions } from "./session.service.ts";
-import { disconnectUser, toChat, toUsers } from "../sockets/realtime.ts";
-import { toChatDTO, toUserSummary } from "../utils/serializers.ts";
+import { disconnectUser, toUsers } from "../sockets/realtime.ts";
+import { toPublicUser, toUserProfile, toUserSummary } from "../utils/serializers.ts";
+import { canSeeAvatar, canSeePresence, privacyOf } from "../utils/privacy.ts";
 import { logger } from "../utils/logger.ts";
 import { discardImage } from "./upload.service.ts";
 import { recordModeration } from "./moderationLog.service.ts";
-import type { AvatarImage, IUser, UpdateProfileInput, UserSummaryDTO } from "../types/index.ts";
+import type {
+  AvatarImage,
+  IUser,
+  PrivacySettings,
+  PublicUserDTO,
+  UpdateProfileInput,
+  UserProfileDTO,
+  UserSummaryDTO,
+} from "../types/index.ts";
 
 // The profile cache is cleared by the User model itself on every write
 // (see models/user.model.ts), so no code path has to remember to bust it.
@@ -41,6 +62,43 @@ export const getProfileService = async (userId: string): Promise<IUser> => {
   await setCache(userCacheKey(userId), user, CACHE_TTL.USER_PROFILE);
 
   return user;
+};
+
+/** Someone's profile as `viewerId` may see it: name and photo, more for contacts (S21). */
+export const getUserProfileService = async (
+  userId: string,
+  viewerId: string,
+): Promise<UserProfileDTO> => {
+  const [user, viewer, isContact] = await Promise.all([
+    getProfileService(userId),
+    getProfileService(viewerId),
+    areContacts(viewerId, userId),
+  ]);
+  const isSelf = userId === viewerId;
+  const blocked = [[user, viewerId] as const, [viewer, userId] as const].some(([who, other]) =>
+    (who.blockedUsers ?? []).some((id) => String(id) === other),
+  );
+  return toUserProfile(user, {
+    presence: canSeePresence(viewer, user, isContact),
+    hideAvatar: !canSeeAvatar(viewer, user),
+    isContact: isSelf || (isContact && !blocked),
+  });
+};
+
+// ─── Privacy settings ─────────────────────────────────────────────────────────
+
+export const updatePrivacyService = async (
+  userId: string,
+  settings: Partial<PrivacySettings>,
+): Promise<PrivacySettings> => {
+  const before = privacyOf(await getProfileService(userId));
+  const user = await updateUserPrivacy(userId, settings);
+  if (!user) throw new ApiError(404, "User not found");
+  const privacy = privacyOf(user);
+
+  toUsers([userId]).emit("user:privacy", { privacy });
+  if (privacy.lastSeen !== before.lastSeen) await presencePrivacyChanged(userId);
+  return privacy;
 };
 
 export const updateProfileService = async (
@@ -65,12 +123,13 @@ export const setOnlineStatusService = async (userId: string, isOnline: boolean):
   await setUserOnlineStatus(userId, isOnline);
 };
 
-/** After a block list changes: the blocker's tabs, and both sides' direct chat. */
+/** After a block list changes: the blocker's tabs, and what each side now sees of the other. */
 const announceBlockChange = async (userId: string, targetId: string): Promise<string[]> => {
   const user = await findUserById(userId);
   const blockedUsers = (user?.blockedUsers ?? []).map(String);
   toUsers([userId]).emit("user:blocks", { blockedUsers });
-  await refreshDirectChatFor(userId, targetId);
+  await refreshSharedChats(userId, targetId);
+  await syncPresenceBetween(userId, targetId);
   return blockedUsers;
 };
 
@@ -82,6 +141,12 @@ export const blockUserService = async (userId: string, targetId: string): Promis
   if (!target) throw new ApiError(404, "User to block not found");
 
   await blockUser(userId, targetId);
+  // Whatever they were waiting on from each other is settled too
+  for (const { chatId } of await findRequestsFrom(targetId, userId)) {
+    if (await declineRequest(chatId, userId)) toUsers([userId]).emit("chat:removed", { chatId });
+  }
+  await removeInvitesMatching({ user: userId, by: targetId });
+  await removeInvitesMatching({ user: targetId, by: userId });
   return announceBlockChange(userId, targetId);
 };
 
@@ -92,7 +157,7 @@ export const unblockUserService = async (userId: string, targetId: string): Prom
 };
 
 export const getBlockedUsersService = async (userId: string): Promise<UserSummaryDTO[]> =>
-  (await findBlockedUsersOf(userId)).map(toUserSummary);
+  (await findBlockedUsersOf(userId)).map((u) => toUserSummary(u, userId));
 
 // ─── Delete account ───────────────────────────────────────────────────────────
 // Leaves every group (so admin hand-over and "X left" happen as usual),
@@ -118,6 +183,12 @@ export const deleteAccountService = async (userId: string, password?: string): P
     }
   }
 
+  await removeInvitesMatching({ user: userId });
+  await removeInvitesMatching({ by: userId });
+  for (const { chatId, to } of await findRequestsFrom(userId)) {
+    if (await declineRequest(chatId, to)) toUsers([to]).emit("chat:removed", { chatId });
+  }
+
   await anonymiseUser(userId);
   await discardImage(user.avatarPublicId);
   await endAllSessions(userId, "account_deleted");
@@ -125,7 +196,7 @@ export const deleteAccountService = async (userId: string, password?: string): P
 
   // The other side of each direct chat now sees "Deleted account"
   for (const chat of await findDirectChatsByUserId(userId)) {
-    toChat(chat._id.toString()).emit("chat:updated", toChatDTO(chat));
+    await sendChatUpdate(chat);
   }
 };
 
@@ -160,16 +231,35 @@ export const setBanService = async (
 };
 
 // ─── Search ───────────────────────────────────────────────────────────────────
+// By name, or by email when the whole address is typed (S22). Results carry the
+// email only in that case: it's what was typed, so it tells the searcher nothing new.
+const FULL_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export const searchUsersService = async (
   query: string,
   currentUserId: string,
   limit: number,
-): Promise<IUser[]> => {
+): Promise<PublicUserDTO[]> => {
   // Fetch the current user's blocked list to exclude from results
   const currentUser = await findUserByIdFull(currentUserId);
   if (!currentUser) throw new ApiError(404, "User not found");
 
   const blockedIds = currentUser.blockedUsers.map((id) => id.toString());
 
-  return searchUsers(query, currentUserId, blockedIds, limit);
+  const byEmail = FULL_EMAIL.test(query);
+  const found = byEmail
+    ? [await findUserByFullEmail(query, currentUserId, blockedIds)].filter((u) => u !== null)
+    : await searchUsers(query, currentUserId, blockedIds, limit);
+
+  const contacts = await contactsAmong(
+    currentUserId,
+    found.map((u) => u._id.toString()),
+  );
+  return found.map((u) =>
+    toPublicUser(u, {
+      presence: canSeePresence(currentUser, u, contacts.has(u._id.toString())),
+      hideAvatar: !canSeeAvatar(currentUser, u),
+      includeEmail: byEmail,
+    }),
+  );
 };

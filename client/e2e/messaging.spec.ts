@@ -17,7 +17,9 @@ test("two users start a DM and see each other's messages, typing, presence and r
   await ana.page.getByRole("button", { name: new RegExp(ben.user.email) }).click();
   await expect(ana.page.getByRole("region", { name: "Ben Live" })).toBeVisible();
 
-  // Presence: Ben has the app open
+  // They're strangers, so it's a request (privacy.spec.ts). Presence shows once Ben accepts
+  await expect(ana.page.getByRole("region", { name: "Ben Live" }).getByText("Request sent")).toBeVisible();
+  await ben.api.accept(new URL(ana.page.url()).pathname.split("/").pop()!);
   await expect(ana.page.getByRole("region", { name: "Ben Live" }).getByText("Online")).toBeVisible();
 
   await sendMessage(ana.page, "Hi Ben, lunch at one?");
@@ -53,10 +55,11 @@ test("two users start a DM and see each other's messages, typing, presence and r
 test("reply, react and delete, and a reply to a deleted message shows it was deleted", { tag: "@smoke" }, async ({
   browser,
   request,
+  baseURL,
 }) => {
   const cleo = await createUser(request, "Cleo Reply");
   const dan = await newSignedInUser(browser, request, "Dan Reply");
-  const chat = await dan.api.directChat(cleo);
+  const chat = await dan.api.directChat(cleo, baseURL!);
   await dan.api.send(chat._id, "Did you water the plants?");
 
   const cleoIn = await signIn(browser, cleo);

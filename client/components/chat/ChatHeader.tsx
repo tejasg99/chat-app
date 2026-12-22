@@ -85,7 +85,11 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
         ? "Online"
         : lastSeen
           ? lastSeenText(lastSeen)
-          : "Offline";
+          : chat.request === "incoming"
+            ? "Message request"
+            : chat.request === "outgoing"
+              ? "Request sent"
+              : null; // Private: saying "Offline" could be wrong
 
   async function toggleBlock() {
     if (!otherMember) return;
@@ -137,9 +141,11 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
             <span className="block truncate text-sm font-medium text-foreground">
               {name}
             </span>
-            <span className="block truncate text-xs text-muted-foreground">
-              {status}
-            </span>
+            {status && (
+              <span className="block truncate text-xs text-muted-foreground">
+                {status}
+              </span>
+            )}
           </span>
         </button>
 

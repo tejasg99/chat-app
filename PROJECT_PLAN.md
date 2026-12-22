@@ -360,7 +360,7 @@ See section 5. Fill in coverage gaps, add the E2E suite to CI, and make the chec
 - **S19.** One set of buckets (`rateLimit.service.ts`), spent by REST and sockets alike. New ones: opening a DM 10 then 30 an hour (an existing DM is free), groups 5 then 10 an hour, people added 150 then 150 an hour, reports 10 then 10 an hour, search 30 then 1 a second, uploads 20 then 1 every 5 s, plus 200 uploads and 250 MB a day. REST answers 429 with `Retry-After`. `express-rate-limit` uses our own small Redis store instead of a new package.
 - **S28.** As planned, plus a limit on reconnects per user. Sockets reach the API without passing Vercel, so they have their own hop count, `SOCKET_TRUST_PROXY`, and `LOG_CLIENT_IP` also logs handshakes. The 11th tab or device is refused with "Too many connections" and tries again every 30 s. With Redis down, each instance counts in memory.
 - **S30.** `utils/objectId.ts` checks ids: 404 for a bad id in the path, 422 for one in a body or cursor.
-- **S36.** The web app needs `CLOUDINARY_CLOUD_NAME` on Vercel (`none` without uploads); a hosted build fails without it. Only `chat-app/messages` photos go through the optimizer.
+- **S36.** The web app needs `CLOUDINARY_CLOUD_NAME` on Vercel (`none` without uploads); a hosted build fails without it. Only `chat-app/messages` photos go through the optimizer. (Since M13 it takes no remote photos at all.)
 - **S35.** As planned. The secret scan is gitleaks over the whole history. Its "looks random" rule is off in `server/test/`, where the values are made up.
 - **Release:** see "Milestone 12 only" in `docs/deployment.md`.
 - **Found here, fixed right after:** two older races in the web app's live updates. A chat created between the first chat-list load and the first socket connection didn't appear until a reload: every connect now refetches, the first one included. A message sent while a conversation (or an older page of it) was loading could vanish from view: live updates made during a request are applied again on top of its response (`client/lib/liveQuery.ts`).
@@ -379,6 +379,20 @@ See section 5. Fill in coverage gaps, add the E2E suite to CI, and make the chec
 
 **Tests:** a matrix test of viewer (stranger, contact, blocked) against field (last seen, online, typing, receipt, avatar) over REST and sockets. Component tests for the settings page. E2E for a message request.
 **Exit:** two accounts that blocked each other can't learn anything new about each other. A photo URL stops working after it expires and after its message is deleted.
+
+**Built (2026-12-22), with these choices:**
+- **Settings.** Defaults: last seen and group adds for contacts, messages from everyone (strangers land in Requests), receipts, typing and email search on. A contact is someone you share an active chat with; an unanswered request doesn't count, or writing to someone would be a way in. The rules are pure functions in `server/utils/privacy.ts`, and REST and sockets both go through them. "Nobody" for last seen also hides others' from you. Typing isn't mutual.
+- **Private is not "offline".** A field someone keeps private is left out of the response instead of sent empty, and the web app then shows nothing. Delivery ticks count as presence, since being delivered to means being online.
+- **S20.** Applies both ways, in shared groups too. Group messages still flow between two people who blocked each other; receipts, typing, presence and the blocked person's view of the photo don't. The person who blocked still sees the other's photo, to know who they blocked. Someone already connected loses what they could see at once (`user:hidden`).
+- **S21.** A stranger's profile is name and photo. The join date is for contacts.
+- **Requests (S27).** The chat appears for the other person with the first message, not when it's opened. They can't reply or react before accepting. Deleting a request isn't reported to the sender, whose limit of 3 stays used up; writing to that person later accepts it. The limit is counted in one atomic update, so parallel sends can't pass it. Requests make no toast, notification or number in the tab title.
+- **Invites (S27).** Shown in Requests too, with the group's name, photo, size and who asked. Admins see who hasn't answered and can cancel. A block between the two, a closed group or a deleted inviter takes the invite back. "Hide earlier messages" is a switch in the group's details. What a member could already see stays visible when it's turned on later. Quotes of older messages say "A message from before you joined".
+- **S22.** Until `migrate:indexes` has run, the old index with emails stays in use, so run it with the release.
+- **S18.** Photos are stored as `authenticated` and served by our own API at `/api/photos/:id`, not by a Cloudinary URL. The link is signed for one reader, lasts 15 to 30 minutes, and every request checks again that the reader may see the message, so leaving, removal, a ban or deleting the message stops it at once. Browsers keep a copy but must ask before using it. The cost: photo traffic now passes through the API, and photos aren't resized. Admins get links only for reported messages.
+- **Metadata (S18).** `server/utils/stripMetadata.ts` rewrites JPEG, PNG, WebP and GIF files before they're stored, avatars included. Only the JPEG orientation and colour profile are kept. A file that doesn't hold together is refused.
+- **S34.** Signing out sends `Clear-Site-Data: "cache", "storage"`. The theme and other device settings are put back, since they say nothing about the account.
+- **Not done here:** retrying a photo deletion that failed at Cloudinary, and photos of messages deleted before this release (both M14). `Clear-Site-Data` works over https and on localhost only.
+- **Release:** see "Milestone 13 only" in `docs/deployment.md`.
 
 ### Milestone 14: Deleting and disappearing messages (M–L)
 **Goal:** when someone removes a message it is really gone, and they choose for whom.
@@ -554,7 +568,7 @@ _Audit method: unslop by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)),
 7. **What "encrypted" should mean** (M15): end-to-end, so not even you can read chats (recommended, and what the milestone assumes), or encrypted in the database only, which is far smaller but leaves the server able to read everything. End-to-end means people can lose their history, and moderators see only what's reported.
 8. **Encryption on by default or opt-in** (M15). Recommended: on for every new DM once it's proven, with no mix of modes inside one chat.
 9. **Delete for everyone** (M14): keep it unlimited as today (recommended), or a time window such as 48 hours.
-10. **Message requests** (M13): on by default (recommended), or only when the person chooses.
+10. **Message requests** (M13): on by default (recommended), or only when the person chooses. **Built as recommended.**
 
 ## 7. Suggested order
 M0 → M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8 → M9 → M10 → M11 → M12 → M13 → M14 → M15 → M16. M5 items can be pulled forward into M3/M4 where they touch the same files (socket validation goes well with M3). M6 can begin with the visual review and tokens while M4 is in progress, since those don't depend on each other.
@@ -581,23 +595,23 @@ Severity here: 🔴 exploitable now with real harm, fix first · 🟠 real weakn
 | S13 | 🟠 | **Tracking through avatars.** The same field, and the avatar on group creation, accepts any address, including plain `http://`. Everyone who sees that avatar sends their IP address to its owner. | `user.validation.ts`, `chat.validation.ts`, `UserAvatar.tsx` | Probed | M10 ✓ |
 | S16 | 🟠 | **Scripts can get the refresh token.** Sending `X-Client-Type: mobile` to `/auth/refresh-token` returns the token from the httpOnly cookie in the body. Any XSS could take a 7-day session, which the cookie is there to prevent. | `auth.controller.ts` `sessionResponse` | Probed | M10 ✓ |
 | S17 | 🟠 | **No Content Security Policy.** No XSS was found (React escapes everything, no raw HTML), but nothing would contain one. HSTS is left to the host. | `client/next.config.ts` | Code | M12 ✓ |
-| S18 | 🟠 | **Photos are public links that never die.** Anyone with the URL can open a chat photo without signing in, and it stays on Cloudinary after the message or the account is deleted. | `upload.service.ts`, `message.service.ts` | Probed | M13, M14 |
+| S18 | 🟠 | **Photos are public links that never die.** Anyone with the URL can open a chat photo without signing in, and it stays on Cloudinary after the message or the account is deleted. | `upload.service.ts`, `message.service.ts` | Probed | M13 ✓, M14 |
 | S19 | 🟠 | **REST skips the socket limits.** Sends are held to 2 a second over the socket but 600 a minute over REST, and starting DMs, reports and 5 MB uploads have no limit of their own. Someone outside a chat can still make the server upload to Cloudinary: the file is stored, then the 403 is sent. | `routes/*`, `message.controller.ts` `sendImageMessage` | Probed (upload), Code | M10 ✓, M12 ✓ |
-| S20 | 🟠 | **Blocking leaks.** A blocked person can still react to your messages, and a "reaction" can be any text up to 10 characters, so it works as a message. They also still see you online, last seen, typing and reading. | `reaction.service.ts`, `chat.handler.ts`, `presence.service.ts` | Probed (reaction, last seen), Code | M10 ✓, M13 |
-| S21 | 🟠 | **No privacy settings.** Any signed-in user can read anyone's online state, last seen and join date. Receipts and typing can't be turned off. | `user.controller.ts` `getUserProfile` | Probed | M13 |
-| S22 | 🟠 | **Search reveals emails by halves.** The text index includes `email`, so searching "acme" finds `jane@acme-corp.com`. The address is hidden but the match gives it away. | `user.model.ts`, `user.repository.ts` | Probed | M13 |
+| S20 | 🟠 | **Blocking leaks.** A blocked person can still react to your messages, and a "reaction" can be any text up to 10 characters, so it works as a message. They also still see you online, last seen, typing and reading. | `reaction.service.ts`, `chat.handler.ts`, `presence.service.ts` | Probed (reaction, last seen), Code | M10 ✓, M13 ✓ |
+| S21 | 🟠 | **No privacy settings.** Any signed-in user can read anyone's online state, last seen and join date. Receipts and typing can't be turned off. | `user.controller.ts` `getUserProfile` | Probed | M13 ✓ |
+| S22 | 🟠 | **Search reveals emails by halves.** The text index includes `email`, so searching "acme" finds `jane@acme-corp.com`. The address is hidden but the match gives it away. | `user.model.ts`, `user.repository.ts` | Probed | M13 ✓ |
 | S23 | 🟠 | **Deleting beats reporting.** A report stores only the message id. Delete the message and the moderator sees nothing. Separately, someone outside the chat can report a message if they know its id. | `report.service.ts` | Probed | M14 |
 | S24 | 🟠 | **The NoSQL-injection guard does nothing, and fixing it breaks the app.** Installed Mongoose 9.3.3 ignores `sanitizeFilter` when set on the connection (GHSA-gg4r-jv3p-qx3c). No injectable route was found, since inputs go through Zod or are strings. The danger is the upgrade: see M10. | `config/db.ts` | Probed | M10 ✓ |
 | S25 | 🟠 | **You can tell who has an account.** Sign-in takes about 245 ms for a known email and 5 ms for an unknown one. Sign-up says "Email already in use", and Google-only accounts get their own message. | `auth.service.ts` | Probed | M11 |
 | S26 | 🟠 | **Weak passwords, no way back in.** 6 characters is enough, "password" is accepted, and nothing past 72 bytes is checked although 100 characters are allowed. There's no password reset and no second factor, not even for admins. | `auth.validation.ts` | Probed (72 bytes), Code | M11 |
-| S27 | 🟠 | **Strangers can reach you without asking.** Anyone can DM anyone or add them to a group, and new members can read the group's whole history. | `chat.service.ts` | Probed (groups) | M13 |
+| S27 | 🟠 | **Strangers can reach you without asking.** Anyone can DM anyone or add them to a group, and new members can read the group's whole history. | `chat.service.ts` | Probed (groups) | M13 ✓ |
 | S28 | 🟠 | **Sockets are loosely bounded.** 1 MB messages (the default), no cap on sockets per user or handshakes per IP. Someone removed from a group while their socket is connecting stays in its room until they reconnect. | `sockets/index.ts` | Code | M12 ✓ |
 | S32 | 🟠 | **The server can read everything.** Messages are plain text in MongoDB, so a database leak, the host or an admin exposes all of them. | `message.model.ts` | Code | M15, M16 |
 | S29 | 🟡 | **Login CSRF.** The API accepts form posts from any site, so a page can sign a visitor into the attacker's account, where what they type can be read. | `app.ts` `express.urlencoded` | Probed (the API accepts it) | M11 |
 | S30 | 🟡 | **Internal errors reach clients.** Malformed ids give 500s, and socket acks return raw database error text, in production too. | `message.repository.ts`, `chat.handler.ts` `errorMessage` | Probed (500s), Code | M12 ✓ |
 | S31 | 🟡 | **Session gaps.** A session used weekly never ends. A Google-only account can be deleted from an open tab with no check. No alert for new sign-ins. The access token carries the email address, and the JWT algorithm isn't pinned. The mobile sign-in code has no PKCE, so another app claiming the same link scheme could take it. | `session.service.ts`, `user.service.ts`, `token.ts` | Code | M11 |
 | S33 | 🟡 | **No trail of admin actions.** Bans leave no record of who did it or why. Admins see reporters' emails. | `user.service.ts` `setBanService` | Code | M11 |
-| S34 | 🟡 | **Text left on the device.** Drafts sit in `localStorage` until sign-out, and notifications always show the message. | `draftStore.ts`, `notifications.ts` | Code | M13 |
+| S34 | 🟡 | **Text left on the device.** Drafts sit in `localStorage` until sign-out, and notifications always show the message. | `draftStore.ts`, `notifications.ts` | Code | M13 ✓ |
 | S35 | 🟡 | **Build pipeline.** Actions are pinned to tags, not commits. No token permissions set, no dependency audit, no secret scanning, and `main` deploys itself. | `.github/workflows/*` | Code | M12 ✓ |
 | S36 | 🟡 | **Open image optimizer.** `/_next/image` fetches from any Cloudinary account, so others can use it at our cost, and it widens the Next.js image holes in S14. | `client/next.config.ts` | Code | M12 ✓ |
 | S37 | 🟡 | **Data rights.** No export, no retention limits, no privacy page. Deleting an account keeps its messages and photos (the messages part is shown to the user, the photos part isn't). | `user.service.ts` | Code | M14 |
@@ -619,6 +633,6 @@ Checked and found sound, so later milestones should keep it:
 
 ### 8.3 Not covered
 - The live deployment and the Atlas, Upstash, Render, Vercel, Cloudinary and Google consoles (access lists, backups, two-step sign-in on those accounts).
-- Whether Cloudinary strips GPS data from photos. M13 tests it.
+- Whether Cloudinary strips GPS data from photos. It no longer matters: M13 removes it before the upload.
 - The native app, which isn't built. `native_app_plan.md` still describes tokens in deep links, which M2 replaced; correct it before anyone builds from it.
 - An outside penetration test. Worth having after M12, and needed for M15.

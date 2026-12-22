@@ -23,6 +23,9 @@ test("group life cycle: create, add, remove, rename, last admin leaves", async (
   );
   for (const s of [giaIn, halIn, ivyIn, joIn]) s.page.on("dialog", (d) => void d.accept());
 
+  // Strangers would get an invite instead (privacy.spec.ts); these three take anyone's
+  for (const s of [halIn, ivyIn, joIn]) await s.api.setPrivacy({ groups: "everyone" });
+
   // Gia creates "Pottery night" with Hal and Ivy
   await giaIn.page.getByRole("button", { name: "New chat" }).click();
   await giaIn.page.getByRole("menuitem", { name: "New group" }).click();
