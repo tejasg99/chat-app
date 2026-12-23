@@ -9,6 +9,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useOnlinePresence } from "@/hooks/useOnlinePresence";
 import { messagePreview } from "@/lib/notifications";
+import { useReadable } from "@/hooks/useReadable";
 import { shortAge } from "@/lib/dates";
 
 interface ChatListItemProps {
@@ -38,6 +39,7 @@ export function ChatListItem({ chat }: ChatListItemProps) {
     currentUser?._id ?? "",
   );
   const otherOnline = useOnlinePresence(otherMember);
+  const lastMsg = useReadable(chat.lastMessage);
 
   if (!currentUser) return null;
 
@@ -46,7 +48,6 @@ export function ChatListItem({ chat }: ChatListItemProps) {
   const unreadCount = chat.unreadCount ?? 0;
   const unread = unreadCount > 0;
 
-  const lastMsg = chat.lastMessage;
   const isPhoto = lastMsg?.type === "image" && !lastMsg.isDeleted;
   const mine = lastMsg?.sender?._id === currentUser._id && lastMsg.type !== "system";
   const preview = lastMsg ? messagePreview(lastMsg, currentUser._id) : null;

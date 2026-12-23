@@ -11,6 +11,7 @@ import { ReasonDialog, type ReasonRequest } from "./ReasonDialog";
 import { moderationLogKey } from "./ModerationLog";
 import { cn } from "@/lib/utils";
 import { photoSrc } from "@/lib/config";
+import { openPhoto } from "@/components/chat/SealedImage";
 import { buttonVariants } from "@/components/ui/button";
 import type { ApiResponse, IAdminReport, ReportStatus } from "@/types";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -36,6 +37,35 @@ const REASONS: Record<IAdminReport["reason"], string> = {
 const reportsKey = (filter: Filter) => ["admin", "reports", filter] as const;
 
 const button = buttonVariants({ variant: "ghost", size: "sm" });
+
+/** A reported photo from an encrypted chat: opened here, with the key the reporter gave */
+function SealedPhoto({
+  link,
+  photoKey,
+}: {
+  link: string;
+  photoKey: { info: string; mime: string };
+}) {
+  const [url, setUrl] = useState<string | null>(null);
+  if (url) {
+    // A blob made here, so next/image adds nothing
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={url} alt="Reported photo" className="max-h-72 rounded-md" />;
+  }
+  return (
+    <button
+      type="button"
+      className="underline"
+      onClick={() =>
+        openPhoto(link, photoKey)
+          .then((blob) => setUrl(URL.createObjectURL(blob)))
+          .catch(() => toast.error("Couldn't open the photo. Try again"))
+      }
+    >
+      Show photo
+    </button>
+  );
+}
 
 /** Review reports, close them, and ban the people they're about. */
 export function ReportsAdmin() {
@@ -255,6 +285,11 @@ export function ReportsAdmin() {
                               ? "Deleted since. The copy below is kept for this report."
                               : "Deleted"}
                           </span>
+                        ) : report.evidence.at(-1)?.photoKey ? (
+                          <SealedPhoto
+                            link={report.message.content}
+                            photoKey={report.evidence.at(-1)!.photoKey!}
+                          />
                         ) : report.message.type === "image" ? (
                           <a
                             href={photoSrc(report.message.content)}
@@ -293,8 +328,18 @@ export function ReportsAdmin() {
                                 {e.reported && " · reported"}
                               </span>
                               <div className="whitespace-pre-wrap break-words text-foreground">
-                                {e.type === "image" ? (
-                                  e.content ? (
+                                {e.type === "encrypted" ? (
+                                  <span className="text-muted-foreground">
+                                    Encrypted. The reporter&apos;s device
+                                    didn&apos;t show it
+                                  </span>
+                                ) : e.type === "image" ? (
+                                  e.content && e.photoKey ? (
+                                    <SealedPhoto
+                                      link={e.content}
+                                      photoKey={e.photoKey}
+                                    />
+                                  ) : e.content ? (
                                     <a
                                       href={photoSrc(e.content)}
                                       target="_blank"

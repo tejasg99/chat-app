@@ -11,6 +11,7 @@ import {
   setAdminService,
   clearChatService,
   setChatTimerService,
+  turnOnEncryptionService,
 } from "../services/chat.service.ts";
 import {
   acceptInviteService,
@@ -217,4 +218,10 @@ export const setChatTimer = asyncHandler(async (req: Request, res: Response) => 
     parsed.data.seconds,
   );
   res.status(200).json(createApiResponse(200, "Timer changed", chat));
+});
+
+// ─── POST /api/chats/:chatId/encryption — Encrypt this direct chat, for good (M15) ─
+export const turnOnEncryption = asyncHandler(async (req: Request, res: Response) => {
+  const chat = await turnOnEncryptionService(req.params.chatId as string, req.user!._id.toString());
+  res.status(200).json(createApiResponse(200, "Encryption is on", chat));
 });

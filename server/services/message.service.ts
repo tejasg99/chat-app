@@ -9,6 +9,7 @@ import {
   countMessagesByChat,
   softDeleteMessage,
   editMessageContent,
+  editEncryptedMessage,
   populateMessage,
   findMessagesForDeletion,
   hideMessagesFor,
@@ -46,6 +47,7 @@ import { isBeforeHistory, viewStart } from "../utils/serializers.ts";
 import { expiryFor, timerLabel } from "../utils/timer.ts";
 import type {
   DeleteScope,
+  EncryptedBody,
   IMessage,
   ISystemInfo,
   MessageDTO,
@@ -109,6 +111,21 @@ const spendRequestMessage = async (
   return null;
 };
 
+/**
+ * An encrypted chat takes only encrypted messages, and other chats none: a client that
+ * doesn't know can't slip readable text into a chat people believe is private (M15).
+ */
+const requireRightMode = (audience: ChatAudience, encrypted: boolean): void => {
+  if (audience.encrypted && !encrypted) {
+    throw new ApiError(409, "This chat is encrypted. Reload the app to write here", [
+      "encryption_required",
+    ]);
+  }
+  if (!audience.encrypted && encrypted) {
+    throw new ApiError(409, "This chat isn't encrypted", ["not_encrypted"]);
+  }
+};
+
 // ─── Send a message ───────────────────────────────────────────────────────────
 // Saves the message and delivers it live to every member's sockets (the
 // sender's other tabs included). Used by the socket handler and REST routes.
@@ -117,9 +134,11 @@ const spendRequestMessage = async (
 // succeeded returns the saved message and broadcasts nothing new.
 
 export const sendMessageService = async (input: SendMessageInput): Promise<MessageDTO> => {
-  const { chatId, senderId, content, type = "text", replyTo, image, clientId } = input;
+  const { chatId, senderId, content, replyTo, image, clientId, encrypted } = input;
+  const type = encrypted ? "encrypted" : (input.type ?? "text");
 
   const audience = await requireCanPost(chatId, senderId);
+  requireRightMode(audience, !!encrypted);
   const ownView = viewOf(audience, senderId);
 
   if (clientId) {
@@ -151,7 +170,8 @@ export const sendMessageService = async (input: SendMessageInput): Promise<Messa
       content,
       type,
       ...(replyTo && { replyTo: replyTo as unknown as never }),
-      ...(type === "image" && image && { image }),
+      ...((type === "image" || encrypted) && image && { image }),
+      ...(encrypted && { encrypted }),
       ...(clientId && { clientId }),
       ...(expiresAt && { expiresAt }),
       readBy: [senderId as unknown as never],
@@ -258,6 +278,10 @@ export const describeSystemEvent = (
       return value && value !== "0"
         ? `${actor} set messages to disappear after ${timerLabel(Number(value))}`
         : `${actor} turned off disappearing messages`;
+    case "encryption_on":
+      return `${actor} turned on encryption. New messages can only be read by the people here`;
+    case "keys_changed":
+      return `${actor}'s security number changed`;
   }
 };
 
@@ -311,7 +335,7 @@ export const postSystemMessage = async (
 export const editMessageService = async (
   messageId: string,
   userId: string,
-  content: string,
+  { content = "", encrypted }: { content?: string; encrypted?: EncryptedBody },
 ): Promise<MessageDTO> => {
   if (!isObjectId(messageId)) throw new ApiError(404, "Message not found");
   const message = await findMessageById(messageId);
@@ -320,16 +344,24 @@ export const editMessageService = async (
     throw new ApiError(403, "You can only edit your own messages");
   }
   if (message.isDeleted) throw new ApiError(400, "Deleted messages can't be edited");
-  if (message.type !== "text") throw new ApiError(400, "Only text messages can be edited");
+  const isText = message.type === "text" || (message.type === "encrypted" && !message.image);
+  if (!isText) throw new ApiError(400, "Only text messages can be edited");
 
   const audience = await requireCanPost(message.chat.toString(), userId);
+  requireRightMode(audience, !!encrypted);
+  // Its old text has been here in the open; an encrypted edit would only look private
+  if (encrypted && message.type === "text") {
+    throw new ApiError(400, "Messages from before encryption can't be edited");
+  }
 
   // Nothing changed: no "edited" mark, no broadcast
-  if (message.content === content) {
+  if (!encrypted && message.content === content) {
     return toMessageDTO(await populateMessage(message), viewOf(audience, userId));
   }
 
-  const edited = await editMessageContent(messageId, userId, content);
+  const edited = encrypted
+    ? await editEncryptedMessage(messageId, userId, encrypted)
+    : await editMessageContent(messageId, userId, content);
   if (!edited) throw new ApiError(400, "This message can no longer be edited");
 
   // Not to anyone who deleted it for themselves: the new text isn't theirs to get

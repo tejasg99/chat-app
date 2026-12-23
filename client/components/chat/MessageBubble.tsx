@@ -12,17 +12,21 @@ import {
   Flag,
   ImageIcon,
   MoreHorizontal,
+  Lock,
   Pencil,
   Reply,
+  ShieldQuestion,
   SmilePlus,
   Trash2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-import { IMessage, IOutgoingMessage } from "@/types";
+import { IMessage, IOutgoingMessage, IReplyTo } from "@/types";
 import type { Receipt } from "@/lib/receipts";
 import { discardMessage, retryMessage } from "@/lib/messaging";
 import { systemText } from "@/lib/systemMessage";
+import { UNREADABLE_TEXT } from "@/lib/encryption";
+import { useReadable } from "@/hooks/useReadable";
 import {
   Popover,
   PopoverContent,
@@ -50,11 +54,14 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { ImageMessage } from "./ImageMessage";
+import { SealedImage } from "./SealedImage";
 import { bubble } from "./bubble";
 
 interface MessageBubbleProps {
   message: IMessage;
   chatId: string;
+  /** The chat is encrypted, but this message was sent before that */
+  notEncrypted?: boolean;
   /** Same sender as the message before (within the grouping window) */
   isGrouped: boolean;
   /** Same sender as the message after: the time and receipt wait for the last one */
@@ -110,8 +117,24 @@ function SeenBy({ receipt }: { receipt: Receipt }) {
   );
 }
 
+/** The quote above a reply, opened on this device when it's encrypted */
+function Quote({ chatId, replyTo }: { chatId: string; replyTo: IReplyTo }) {
+  const quote = useReadable({ ...replyTo, chat: chatId });
+  return (
+    <ReplyPreview
+      senderName={quote.sender?.name || "Unknown"}
+      content={quote.unreadable ? UNREADABLE_TEXT[quote.unreadable] : quote.content}
+      messageType={quote.type}
+      isDeleted={quote.isDeleted}
+      isHidden={quote.hidden}
+      isCleared={quote.cleared}
+    />
+  );
+}
+
 export function MessageBubble({
-  message,
+  message: given,
+  notEncrypted = false,
   isGrouped,
   groupedWithNext = false,
   showSender = true,
@@ -125,6 +148,9 @@ export function MessageBubble({
   onStartSelect,
   selection,
 }: MessageBubbleProps) {
+  // From here on an encrypted message this device can open is like any other
+  const message = useReadable(given);
+  const { unreadable, photoKey } = message;
   const currentUser = useAuthStore((s) => s.user);
   const [showReport, setShowReport] = useState(false);
 
@@ -194,12 +220,21 @@ export function MessageBubble({
         </span>
       ) : isImage ? (
         <>
-          <ImageMessage
-            messageId={message._id}
-            src={message.content}
-            size={message.image}
-            senderName={message.sender.name}
-          />
+          {photoKey ? (
+            <SealedImage
+              messageId={message._id}
+              src={message.content}
+              photo={photoKey}
+              senderName={message.sender.name}
+            />
+          ) : (
+            <ImageMessage
+              messageId={message._id}
+              src={message.content}
+              size={message.image}
+              senderName={message.sender.name}
+            />
+          )}
           {uploading !== null && (
             <div
               className="absolute inset-x-3 bottom-3 h-1 overflow-hidden rounded-full bg-black/30"
@@ -223,6 +258,11 @@ export function MessageBubble({
             className="size-4 shrink-0 stroke-[1.5]"
           />
           Photo. Accept the request to see it
+        </span>
+      ) : unreadable ? (
+        <span className="flex items-center gap-2 text-sm">
+          <Lock aria-hidden="true" className="size-4 shrink-0 stroke-[1.5]" />
+          {UNREADABLE_TEXT[unreadable]}
         </span>
       ) : (
         <p className="whitespace-pre-wrap">{message.content}</p>
@@ -303,14 +343,7 @@ export function MessageBubble({
 
           {message.replyTo && !isDeleted && (
             <div className="mb-1 max-w-full">
-              <ReplyPreview
-                senderName={message.replyTo.sender?.name || "Unknown"}
-                content={message.replyTo.content}
-                messageType={message.replyTo.type}
-                isDeleted={message.replyTo.isDeleted}
-                isHidden={message.replyTo.hidden}
-                isCleared={message.replyTo.cleared}
-              />
+              <Quote chatId={message.chat} replyTo={message.replyTo} />
             </div>
           )}
 
@@ -360,7 +393,7 @@ export function MessageBubble({
                       Copy text
                     </ContextMenuItem>
                   )}
-                  {isOwn && message.type === "text" && onEdit && (
+                  {isOwn && message.type === "text" && onEdit && !notEncrypted && (
                     <ContextMenuItem onSelect={() => onEdit(message)}>
                       <Pencil />
                       Edit
@@ -446,7 +479,7 @@ export function MessageBubble({
                         Copy text
                       </DropdownMenuItem>
                     )}
-                    {isOwn && message.type === "text" && onEdit && (
+                    {isOwn && message.type === "text" && onEdit && !notEncrypted && (
                       <DropdownMenuItem onClick={() => onEdit(message)}>
                         <Pencil />
                         Edit
@@ -574,6 +607,16 @@ export function MessageBubble({
                       edited
                     </span>
                   )}
+                  {notEncrypted && <span>Not encrypted</span>}
+                  {message.senderUnknown && !isOwn && (
+                    <span title="The keys for this message came from your backup, so this device can't confirm who sent it">
+                      <ShieldQuestion
+                        role="img"
+                        aria-label="Sender can't be confirmed"
+                        className="size-3.5 stroke-[1.5]"
+                      />
+                    </span>
+                  )}
                   {receipt && showSeenBy && !isDeleted && (
                     <SeenBy receipt={receipt} />
                   )}
@@ -590,6 +633,7 @@ export function MessageBubble({
         targetType="message"
         targetId={message._id}
         targetLabel={`Message from ${message.sender.name}`}
+        message={given}
       />
     </>
   );

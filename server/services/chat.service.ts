@@ -20,10 +20,12 @@ import {
   addGroupAdmin,
   removeGroupAdmin,
   deactivateChat,
+  setChatEncrypted,
   setChatTimer,
 } from "../repositories/chat.repository.ts";
 import { findUserById } from "../repositories/auth.repository.ts";
-import { findUserNames } from "../repositories/user.repository.ts";
+import { findUserGates, findUserNames } from "../repositories/user.repository.ts";
+import { env } from "../config/env.ts";
 import { firstMessageGoesTo, pairBlockState, sortGroupAdditions } from "./block.service.ts";
 import { chatDTOFor, chatDTOsFor, memberIdsOf, sendChatUpdate } from "./chatView.service.ts";
 import { announceInvites, removeInvite } from "./invite.service.ts";
@@ -63,6 +65,12 @@ const defaultTimerOf = async (userId: string): Promise<number> => {
 const announceTimer = async (chatId: string, userId: string, seconds: number): Promise<void> => {
   const [actor] = await people([userId]);
   await postSystemMessage(chatId, "timer_changed", actor, [], String(seconds), { silent: true });
+};
+
+/** Whether everyone given has encrypted chats set up */
+const allHaveE2ee = async (ids: string[]): Promise<boolean> => {
+  const gates = await findUserGates(ids);
+  return gates.length === ids.length && gates.every((u) => u.e2ee === true && !u.deletedAt);
 };
 
 /** Names for system messages, in the order given. */
@@ -166,13 +174,18 @@ export const getOrCreateDirectChatService = async (
   const goesTo = matched ? "chat" : await firstMessageGoesTo(currentUserId, targetUserId);
   await beforeCreate?.();
 
-  const timer = await defaultTimerOf(currentUserId);
+  const [timer, encrypt] = await Promise.all([
+    defaultTimerOf(currentUserId),
+    // A new chat starts encrypted whenever both people can read it that way (M15)
+    env.encryptNewDms && allHaveE2ee([currentUserId, targetUserId]),
+  ]);
   const { chat, created } = await createDirectChatOnce({
     type: "direct",
     members: [currentUserId, targetUserId],
     admins: [],
     createdBy: currentUserId as unknown as never,
     ...(timer > 0 && { disappearAfter: timer }),
+    ...(encrypt && { encryptedAt: new Date() }),
     ...(goesTo === "requests" && {
       request: {
         from: currentUserId as unknown as never,
@@ -186,6 +199,12 @@ export const getOrCreateDirectChatService = async (
   if (!created) {
     const theirs = await findChatByIdWithMembers(chat._id.toString());
     return { chat: await chatDTOFor(currentUserId, theirs!), isNew: false };
+  }
+  if (encrypt) {
+    const [actor] = await people([currentUserId]);
+    await postSystemMessage(chat._id.toString(), "encryption_on", actor, [], undefined, {
+      silent: true,
+    });
   }
   if (timer > 0) await announceTimer(chat._id.toString(), currentUserId, timer);
   const populated = await findChatByIdWithMembers(chat._id.toString());
@@ -520,4 +539,28 @@ export const setChatTimerService = async (
   const [actor] = await people([userId]);
   await postSystemMessage(chatId, "timer_changed", actor, [], String(seconds));
   return { ...dto, disappearAfter: seconds };
+};
+
+// ─── Encryption (M15) ─────────────────────────────────────────────────────────
+// Either person turns it on for a direct chat once both have it set up. It can't be
+// turned off: messages sent before stay as they were, and none after can be readable.
+
+export const turnOnEncryptionService = async (chatId: string, userId: string): Promise<ChatDTO> => {
+  const audience = await requireCanPost(chatId, userId);
+  if (audience.type !== "direct") {
+    throw new ApiError(400, "Only chats between two people can be encrypted for now");
+  }
+  if (audience.request) throw new ApiError(400, "Wait until they accept your request");
+  if (!(await allHaveE2ee(audience.members))) {
+    throw new ApiError(409, "Both of you need to set up encrypted chats in Settings first", [
+      "not_set_up",
+    ]);
+  }
+  const updated = await setChatEncrypted(chatId);
+  // Already on, or the other person was faster
+  if (!updated) return chatDTOFor(userId, (await findChatByIdWithMembers(chatId))!);
+  const dto = await broadcastUpdate(updated, userId);
+  const [actor] = await people([userId]);
+  await postSystemMessage(chatId, "encryption_on", actor);
+  return dto;
 };

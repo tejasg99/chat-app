@@ -8,7 +8,8 @@ const evidenceSchema = new Schema(
       type: new Schema({ _id: Schema.Types.ObjectId, name: String }, { _id: false }),
       required: true,
     },
-    type: { type: String, enum: ["text", "image", "system"], required: true },
+    // "encrypted" is a message the reporter's device couldn't open or prove
+    type: { type: String, enum: ["text", "image", "system", "encrypted"], required: true },
     content: { type: String, default: "" },
     // A photo's file is kept at Cloudinary while this copy exists (photoDeletion.service.ts)
     image: {
@@ -16,6 +17,10 @@ const evidenceSchema = new Schema(
         { width: Number, height: Number, publicId: String, format: String, version: Number },
         { _id: false },
       ),
+      default: undefined,
+    },
+    photoKey: {
+      type: new Schema({ info: String, mime: String }, { _id: false }),
       default: undefined,
     },
     editedAt: { type: Date, default: undefined },

@@ -34,6 +34,7 @@ export function messagePreview(message: IMessage, currentUserId = ""): string {
   if (message.isDeleted) return "Message deleted";
   if (message.type === "system") return systemText(message, currentUserId);
   if (message.type === "image") return "Photo";
+  if (message.type === "encrypted") return "Encrypted message";
   return message.content.length > 120
     ? `${message.content.slice(0, 117)}…`
     : message.content;

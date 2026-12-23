@@ -29,11 +29,18 @@ import {
   retryFailed,
 } from "@/lib/messaging";
 import { showMessageNotification, setUnreadTitle } from "@/lib/notifications";
+import {
+  pinChats,
+  pokeEncryption,
+  readNow,
+  startEncryption,
+} from "@/lib/encryption";
 import { useAuthStore } from "@/stores/authStore";
+import { useEncryptionStore } from "@/stores/encryptionStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useOutboxStore } from "@/stores/outboxStore";
 import { usePresenceStore } from "@/stores/presenceStore";
-import type { IChat, IGroupInvite } from "@/types";
+import type { IChat, IGroupInvite, IMessage } from "@/types";
 
 // Disappearing messages leave the screen on time, whether or not the server's
 // sweeper has got to them yet
@@ -64,6 +71,8 @@ export function useRealtime(): void {
     const socket = getSocket();
     const cache = chatCache(queryClient);
     const me = () => useAuthStore.getState().user?._id ?? "";
+    const stopEncryption = startEncryption(me());
+    const forget = useEncryptionStore.getState().forget;
     const presence = usePresenceStore.getState;
     const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -94,6 +103,7 @@ export function useRealtime(): void {
       refetchLatest(queryClient, chatKeys.list);
       refetchLatest(queryClient, chatKeys.allMessages);
       refetchLatest(queryClient, inviteKeys.list);
+      pokeEncryption();
       retryFailed();
       const active = useChatStore.getState().activeChatId;
       if (active && isViewingChat(active)) markChatRead(active);
@@ -119,12 +129,16 @@ export function useRealtime(): void {
       if (viewing) {
         markChatRead(message.chat);
       } else if (!message.request) {
-        showMessageNotification(
-          message,
-          cache.getChat(message.chat),
-          me(),
-          () => router.push(`/chats/${message.chat}`),
-        );
+        const notify = (readable: IMessage) =>
+          showMessageNotification(
+            readable,
+            cache.getChat(message.chat),
+            me(),
+            () => router.push(`/chats/${message.chat}`),
+          );
+        // The notification is written here, so it can say what an encrypted message says
+        if (message.encrypted) void readNow(message).then(notify);
+        else notify(message);
       }
     });
 
@@ -133,6 +147,7 @@ export function useRealtime(): void {
         markDeleted(data, messageId, !!removedByAdmin),
       );
       cache.setList((list) => applyDeletedPreview(list, chatId, messageId));
+      forget([messageId]);
     });
 
     // Deleted for yourself on another device, or gone with their timer
@@ -143,6 +158,7 @@ export function useRealtime(): void {
     ) => {
       if (cache.removeMessages(chatId, ids, quote))
         refetchLatest(queryClient, chatKeys.list);
+      forget(ids);
     };
     on("message:hidden", ({ chatId, messageIds }) =>
       removeMessages(chatId, messageIds, "deleted"),
@@ -159,6 +175,8 @@ export function useRealtime(): void {
         setReactions(data, messageId, reactions),
       );
     });
+
+    on("crypto:sync", pokeEncryption);
 
     // ── Receipts ────────────────────────────────────────────────────────────
     on("chat:read", (receipt) => {
@@ -300,6 +318,7 @@ export function useRealtime(): void {
       offs.forEach((off) => off());
       typingTimers.forEach(clearTimeout);
       clearInterval(expiryTimer);
+      stopEncryption();
       disconnectSocket();
     };
   }, [isAuthenticated, queryClient, router]);
@@ -313,7 +332,10 @@ export function useRealtime(): void {
     };
     update();
     const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
-      if (event.query.queryKey[0] === chatKeys.list[0]) update();
+      if (event.query.queryKey[0] !== chatKeys.list[0]) return;
+      update();
+      const userId = useAuthStore.getState().user?._id;
+      if (userId) pinChats(queryClient.getQueryData<IChat[]>(chatKeys.list), userId);
     });
     return () => {
       unsubscribe();

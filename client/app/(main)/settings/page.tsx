@@ -15,6 +15,7 @@ import { BlockedUsersSection } from "@/components/settings/BlockedUsersSection";
 import { SecuritySection } from "@/components/settings/SecuritySection";
 import { DeleteAccountSection } from "@/components/settings/DeleteAccountSection";
 import { TwoFactorSection } from "@/components/settings/TwoFactorSection";
+import { EncryptionSection } from "@/components/settings/EncryptionSection";
 import { YourDataSection } from "@/components/settings/YourDataSection";
 
 export default function SettingsPage() {
@@ -55,6 +56,7 @@ export default function SettingsPage() {
         <ProfileSection />
         <PreferencesSection />
         <PrivacySection />
+        <EncryptionSection hasPassword={me?.hasPassword} />
         <BlockedUsersSection />
         <SecuritySection hasPassword={me?.hasPassword} />
         <TwoFactorSection me={me ?? undefined} />

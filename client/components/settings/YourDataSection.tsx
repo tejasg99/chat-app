@@ -5,7 +5,9 @@ import Link from "next/link";
 import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import api from "@/lib/axios";
+import { decryptExport } from "@/lib/encryption";
 import { apiErrorMessage } from "@/lib/errors";
+import { useAuthStore } from "@/stores/authStore";
 import { Button } from "@/components/ui/button";
 import { SettingsSection } from "./SettingsSection";
 
@@ -16,7 +18,12 @@ export function YourDataSection() {
   async function download() {
     setBusy(true);
     try {
-      const { data } = await api.get<unknown>("/users/me/export");
+      const { data: exported } = await api.get<{ messages?: [] }>("/users/me/export");
+      // Encrypted messages come as ciphertext: only this device can put the text back
+      const data = await decryptExport(
+        exported,
+        useAuthStore.getState().user?._id ?? "",
+      );
       const blob = new Blob([JSON.stringify(data, null, 2)], {
         type: "application/json",
       });

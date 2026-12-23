@@ -43,6 +43,8 @@ app.use("/api", requireWebProxy);
 // through multipart uploads, which have their own limit. No urlencoded parser:
 // nothing here takes HTML form posts, and accepting them is what let another
 // site sign a visitor into its own account (login CSRF, S29).
+// The one larger case is a batch of encrypted message keys going to the backup (M15).
+app.use("/api/crypto", express.json({ limit: "512kb" }));
 app.use(express.json({ limit: "100kb" }));
 app.use(cookieParser());
 

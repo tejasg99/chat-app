@@ -66,5 +66,24 @@ export const uploadChatImage = imageUpload("image", ["jpeg", "png", "gif", "webp
 // For user and group avatars (no GIF: Cloudinary's avatar preset doesn't take them)
 export const uploadAvatar = imageUpload("avatar", ["jpeg", "png", "webp"]);
 
+/**
+ * A photo the browser encrypted (M15). There's nothing to check in it except that it isn't
+ * a readable picture after all, which would mean a client forgot to encrypt.
+ */
+export const uploadSealedPhoto = [
+  requireFeature("uploads"),
+  multer({
+    storage: multer.memoryStorage(),
+    // Text fields carry the encrypted message (chat.validation.ts checks them)
+    limits: { fileSize: MAX_FILE_SIZE, files: 1, fields: 8, fieldSize: 60_000 },
+  }).single("file"),
+  (req: Request, _res: Response, next: NextFunction) => {
+    if (req.file && detectImageType(req.file.buffer)) {
+      return next(new ApiError(415, "That photo isn't encrypted"));
+    }
+    next();
+  },
+];
+
 /** Exported for tests: the content check on its own, without the feature gate. */
 export const _imageUploadForTests = imageUpload;

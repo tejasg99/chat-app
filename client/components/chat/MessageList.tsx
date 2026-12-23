@@ -64,6 +64,7 @@ function shouldGroup(
   if (!previous) return false;
   if (current.sender._id !== previous.sender._id) return false;
   if (
+    current.type === "system" ||
     previous.type === "system" ||
     isNewDay(current.createdAt, previous.createdAt)
   )
@@ -280,12 +281,21 @@ export function MessageList({
                 <MessageBubble
                   message={message}
                   chatId={chatId}
+                  notEncrypted={
+                    !!chat.encryptedAt &&
+                    !message.encrypted &&
+                    !message.isDeleted &&
+                    !outgoingEntry
+                  }
                   isGrouped={shouldGroup(message, previous)}
                   groupedWithNext={!!next && shouldGroup(next, message)}
                   showSender={chat.type === "group"}
                   onReply={onReply}
                   onReact={onReact}
-                  onEdit={onEdit}
+                  // Text from before encryption can't be edited any more: it's been readable
+                  onEdit={
+                    chat.encryptedAt && !message.encrypted ? undefined : onEdit
+                  }
                   outgoing={outgoingEntry}
                   receipt={
                     isOwn && !outgoingEntry && currentUser

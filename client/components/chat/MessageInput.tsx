@@ -112,7 +112,7 @@ export function MessageInput({
     }
     setSaving(true);
     try {
-      await editMessage(editing._id, trimmed);
+      await editMessage(editing, trimmed);
       onCancelEdit();
     } catch (error) {
       toast.error((error as Error).message || "Couldn't save your edit. Try again");

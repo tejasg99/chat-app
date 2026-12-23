@@ -3,7 +3,7 @@ import { env, features } from "../config/env.ts";
 import { ApiError } from "../utils/ApiError.ts";
 import { logger } from "../utils/logger.ts";
 import type { StoredPhoto, UploadResult } from "../types/index.ts";
-import { dropFromMemory, storeInMemory } from "./memoryUpload.service.ts";
+import { dropFromMemory, storeInMemory, storeSealedInMemory } from "./memoryUpload.service.ts";
 
 const useMemory = env.uploadDriver === "memory";
 
@@ -122,11 +122,36 @@ export const uploadPhotoService = async (fileBuffer: Buffer): Promise<StoredPhot
   };
 };
 
+const SEALED_FOLDER = "chat-app/sealed";
+
+/** Whether the file at this id was encrypted in the browser. Cloudinary keeps those as "raw". */
+export const isSealedPhoto = (publicId: string | undefined): boolean =>
+  !!publicId?.startsWith(`${SEALED_FOLDER}/`);
+
+/** Stores an encrypted photo exactly as it came (M15). */
+export const uploadSealedPhotoService = async (fileBuffer: Buffer): Promise<StoredPhoto> => {
+  assertUploadsEnabled();
+  if (useMemory) return { publicId: storeSealedInMemory(fileBuffer) };
+  return new Promise((resolve, reject) => {
+    const uploadStream = cloudinary.uploader.upload_stream(
+      { folder: SEALED_FOLDER, resource_type: "raw", type: "authenticated" },
+      (error, result) => {
+        if (error || !result) {
+          logger.error({ error }, "Cloudinary upload failed");
+          return reject(new ApiError(500, "Image upload failed"));
+        }
+        resolve({ publicId: result.public_id, version: result.version });
+      },
+    );
+    uploadStream.end(fileBuffer);
+  });
+};
+
 /** The address this server fetches a private photo from. Works for good, so never send it out. */
 export const signedPhotoUrl = ({ publicId, version, format }: StoredPhoto): string =>
   cloudinary.url(publicId!, {
     type: "authenticated",
-    resource_type: "image",
+    resource_type: isSealedPhoto(publicId) ? "raw" : "image",
     sign_url: true,
     secure: true,
     ...(version && { version }),
@@ -145,6 +170,7 @@ export const destroyPhoto = async (publicId: string): Promise<void> => {
   const result: { result?: string } = await cloudinary.uploader.destroy(publicId, {
     type: "authenticated",
     invalidate: true,
+    ...(isSealedPhoto(publicId) && { resource_type: "raw" }),
   });
   if (result?.result !== "ok" && result?.result !== "not found") {
     throw new Error(`Cloudinary answered "${result?.result ?? "nothing"}"`);

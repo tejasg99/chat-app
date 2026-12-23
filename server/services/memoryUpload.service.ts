@@ -7,7 +7,9 @@ import type { UploadResult } from "../types/index.ts";
  * without Cloudinary. Bounded so a long dev session can't grow without limit.
  */
 const MAX_IMAGES = 200;
-const images = new Map<string, { bytes: Buffer; kind: ImageKind; isPrivate: boolean }>();
+const images = new Map<string, { bytes: Buffer; mime: string; isPrivate: boolean }>();
+/** Encrypted photos: nobody but the people in the chat can tell what's in them */
+export const SEALED_MIME = "application/octet-stream";
 
 const MIME: Record<ImageKind, string> = {
   jpeg: "image/jpeg",
@@ -26,15 +28,23 @@ export const readImageSize = (buf: Buffer): { width: number; height: number } | 
   return null;
 };
 
+const put = (image: { bytes: Buffer; mime: string; isPrivate: boolean }): string => {
+  if (images.size >= MAX_IMAGES) images.delete(images.keys().next().value as string);
+  const id = randomUUID();
+  images.set(id, image);
+  return id;
+};
+
+/** An encrypted photo (M15). Returns its public id. */
+export const storeSealedInMemory = (bytes: Buffer): string =>
+  `memory/${put({ bytes, mime: SEALED_MIME, isPrivate: true })}`;
+
 /** Private images (message photos) aren't served at their own address, like at Cloudinary. */
 export const storeInMemory = (bytes: Buffer, isPrivate = false): UploadResult => {
   const kind = detectImageType(bytes);
   // The upload middleware has already checked the bytes; this guards direct callers
   if (!kind) throw new Error("Not an image");
-  if (images.size >= MAX_IMAGES) images.delete(images.keys().next().value as string);
-
-  const id = randomUUID();
-  images.set(id, { bytes, kind, isPrivate });
+  const id = put({ bytes, mime: MIME[kind], isPrivate });
   const size = readImageSize(bytes);
   return {
     // Relative to the web app, which proxies /api to this server
@@ -48,13 +58,13 @@ export const storeInMemory = (bytes: Buffer, isPrivate = false): UploadResult =>
 
 export const readFromMemory = (id: string): { bytes: Buffer; mime: string } | null => {
   const image = images.get(id);
-  return image && !image.isPrivate ? { bytes: image.bytes, mime: MIME[image.kind] } : null;
+  return image && !image.isPrivate ? { bytes: image.bytes, mime: image.mime } : null;
 };
 
 /** By public id ("memory/<id>"), for the photo route, which has checked who is asking. */
 export const readPrivateFromMemory = (publicId: string): { bytes: Buffer; mime: string } | null => {
   const image = images.get(publicId.replace("memory/", ""));
-  return image ? { bytes: image.bytes, mime: MIME[image.kind] } : null;
+  return image ? { bytes: image.bytes, mime: image.mime } : null;
 };
 
 export const dropFromMemory = (publicId: string): void => {

@@ -42,6 +42,8 @@ export function buildCsp(options: CspOptions): string {
       "'self'",
       `'nonce-${nonce}'`,
       "'strict-dynamic'",
+      // Compiling WebAssembly, for the encryption library (lib/e2ee). Not eval of scripts.
+      "'wasm-unsafe-eval'",
       ...(development ? ["'unsafe-eval'"] : []),
     ],
     // Inline styles are needed: style attributes, and the toast and scroll-lock libraries

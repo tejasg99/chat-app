@@ -120,6 +120,10 @@ const userSchema = new Schema<IUser>(
       ),
       default: undefined,
     },
+    // Encrypted chats are set up (services/crypto.service.ts)
+    e2ee: {
+      type: Boolean,
+    },
     deletedAt: {
       type: Date,
       default: null,

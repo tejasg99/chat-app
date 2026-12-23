@@ -19,6 +19,7 @@ import { DeleteMessagesDialog } from "./DeleteMessagesDialog";
 import { Button } from "@/components/ui/button";
 import { useQueryClient } from "@tanstack/react-query";
 import { chatKeys, flattenPages, type MessagePages } from "@/lib/chatCache";
+import { KeyChangeBar, LockedComposer, useLockedOut } from "./EncryptionBar";
 import type { BlockState } from "./BlockedComposer";
 
 interface ChatWindowProps {
@@ -80,7 +81,12 @@ export function ChatWindow({ chat }: ChatWindowProps) {
     chat.request === "incoming" && !blocked
       ? chat.members.find((m) => m._id !== currentUser?._id)
       : undefined;
+  const lockedOut = useLockedOut(!!chat.encryptedAt);
   const readOnly = !!blocked || !!requestFrom;
+  const canWrite = !readOnly && !lockedOut;
+  const peer = chat.encryptedAt
+    ? chat.members.find((m) => m._id !== currentUser?._id)
+    : undefined;
 
   // ── Read receipts ─────────────────────────────────────────────────────────
   // Mark read on open, and again whenever the tab comes back into view.
@@ -143,7 +149,7 @@ export function ChatWindow({ chat }: ChatWindowProps) {
     if (!hasFiles(e)) return;
     e.preventDefault();
     setDragging(false);
-    if (readOnly) return;
+    if (!canWrite) return;
     const images = [...e.dataTransfer.files].filter((f) =>
       f.type.startsWith("image/"),
     );
@@ -163,7 +169,7 @@ export function ChatWindow({ chat }: ChatWindowProps) {
         <div
           className="bg-doodle relative flex h-full min-h-0 flex-col overflow-hidden"
           onDragOver={(e) => {
-            if (!hasFiles(e) || readOnly) return;
+            if (!hasFiles(e) || !canWrite) return;
             e.preventDefault();
             if (!dragging) setDragging(true);
           }}
@@ -198,6 +204,8 @@ export function ChatWindow({ chat }: ChatWindowProps) {
             </p>
           )}
 
+          {peer && canWrite && <KeyChangeBar peer={peer} />}
+
           {selected ? (
             <div
               role="toolbar"
@@ -231,6 +239,8 @@ export function ChatWindow({ chat }: ChatWindowProps) {
             </div>
           ) : requestFrom ? (
             <RequestBar chat={chat} from={requestFrom} />
+          ) : lockedOut && !blocked ? (
+            <LockedComposer reason={lockedOut} />
           ) : (
             <MessageInput
               // One input per chat: its text is that chat's draft

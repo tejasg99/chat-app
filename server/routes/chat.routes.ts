@@ -18,17 +18,19 @@ import {
   clearChat,
   deleteChat,
   setChatTimer,
+  turnOnEncryption,
 } from "../controllers/chat.controller.ts";
 import {
   getMessages,
   sendMessage,
   sendImageMessage,
+  sendSealedPhoto,
   markAsRead,
 } from "../controllers/message.controller.ts";
 import { canChangeGroupPhoto, canPostInChat } from "../middlewares/chatAccess.middleware.ts";
 import { protect } from "../middlewares/auth.middleware.ts";
 import { requireVerifiedEmail } from "../middlewares/verifiedEmail.middleware.ts";
-import { uploadChatImage } from "../middlewares/upload.middleware.ts";
+import { uploadChatImage, uploadSealedPhoto } from "../middlewares/upload.middleware.ts";
 import { checkUploadQuota, countUpload, limitUser } from "../middlewares/userLimit.middleware.ts";
 import { checkIdParams } from "../utils/objectId.ts";
 
@@ -59,6 +61,7 @@ router.delete("/:chatId/admins/:memberId", limitUser("chat:manage"), removeAdmin
 router.post("/:chatId/clear", limitUser("chat:manage"), clearChat);
 router.delete("/:chatId", limitUser("chat:manage"), deleteChat);
 router.put("/:chatId/timer", limitUser("chat:manage"), setChatTimer);
+router.post("/:chatId/encryption", limitUser("chat:manage"), turnOnEncryption);
 
 // Who may upload is settled before uploadChatImage reads the multipart body, so a
 // stranger's file is never buffered or sent to Cloudinary (S19)
@@ -84,6 +87,15 @@ router.post(
   uploadChatImage,
   countUpload,
   sendImageMessage,
+);
+router.post(
+  "/:chatId/messages/encrypted-photo",
+  canPostInChat,
+  limitUser("message:send", "upload:image"),
+  checkUploadQuota,
+  uploadSealedPhoto,
+  countUpload,
+  sendSealedPhoto,
 );
 router.patch("/:chatId/messages/read", limitUser("message:read"), markAsRead);
 

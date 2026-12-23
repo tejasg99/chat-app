@@ -7,7 +7,10 @@ import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 
 import api from "@/lib/axios";
-import { ApiResponse, IReport, ReportReason, ReportTargetType } from "@/types";
+import { chatKeys, flattenPages, type MessagePages } from "@/lib/chatCache";
+import { revealFor } from "@/lib/encryption";
+import { queryClient } from "@/lib/queryClient";
+import { ApiResponse, IMessage, IReport, ReportReason, ReportTargetType } from "@/types";
 
 import {
   Dialog,
@@ -82,6 +85,20 @@ interface ReportModalProps {
   targetId: string;
   /** Display name of what is being reported — shown in the header */
   targetLabel?: string;
+  /** The reported message, so that an encrypted one can be shown to the moderators */
+  message?: IMessage;
+}
+
+/** Moderators see the message and up to this many before it (server: CONTEXT) */
+const CONTEXT = 5;
+
+/** The reported encrypted message and the ones just before it */
+function toReveal(message: IMessage): IMessage[] {
+  const loaded = flattenPages(
+    queryClient.getQueryData<MessagePages>(chatKeys.messages(message.chat)),
+  );
+  const at = loaded.findIndex((m) => m._id === message._id);
+  return at < 0 ? [message] : loaded.slice(Math.max(0, at - CONTEXT), at + 1);
 }
 
 export function ReportModal({
@@ -90,6 +107,7 @@ export function ReportModal({
   targetType,
   targetId,
   targetLabel,
+  message,
 }: ReportModalProps) {
   const form = useForm<ReportFormData>({
     resolver: zodResolver(reportSchema),
@@ -105,6 +123,7 @@ export function ReportModal({
 
   async function onSubmit(values: ReportFormData) {
     try {
+      const reveal = message?.encrypted ? await revealFor(toReveal(message)) : [];
       const { data } = await api.post<ApiResponse<IReport>>("/reports", {
         targetType,
         targetId,
@@ -112,6 +131,7 @@ export function ReportModal({
         ...(values.description?.trim()
           ? { description: values.description.trim() }
           : {}),
+        ...(reveal.length > 0 && { reveal }),
       });
       if (!data.data) throw new Error(data.message);
 
@@ -215,6 +235,13 @@ export function ReportModal({
                 </FormItem>
               )}
             />
+
+            {message?.encrypted && (
+              <p className="text-sm text-muted-foreground">
+                This message is encrypted. Reporting it shows our moderators what it says, and up to{" "}
+                {CONTEXT} messages before it.
+              </p>
+            )}
 
             <DialogFooter>
               <Button type="button" variant="ghost" onClick={handleClose}>

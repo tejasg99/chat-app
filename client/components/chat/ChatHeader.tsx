@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   Eraser,
   Info,
+  Lock,
   Timer,
   Trash2,
   MoreHorizontal,
@@ -47,6 +48,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useDetailsPanel } from "./DetailsPanel";
+import { turnOnEncryption } from "./EncryptionDetails";
 
 interface ChatHeaderProps {
   chat: IChat;
@@ -195,8 +197,15 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
             size="sm"
           />
           <span className="min-w-0">
-            <span className="block truncate text-sm font-medium text-foreground">
-              {name}
+            <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+              <span className="truncate">{name}</span>
+              {chat.encryptedAt && (
+                <Lock
+                  role="img"
+                  aria-label="Encrypted chat"
+                  className="size-3.5 shrink-0 stroke-[1.5] text-muted-foreground"
+                />
+              )}
             </span>
             {(status || timer > 0) && (
               <span className="flex items-center gap-1 truncate text-xs text-muted-foreground">
@@ -253,6 +262,12 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
               <DropdownMenuItem onClick={() => setShowAddMembers(true)}>
                 <UserPlus />
                 Add members
+              </DropdownMenuItem>
+            )}
+            {chat.canEncrypt && (
+              <DropdownMenuItem onClick={() => void turnOnEncryption(chat, name)}>
+                <Lock />
+                Turn on encryption
               </DropdownMenuItem>
             )}
             <DropdownMenuSub>

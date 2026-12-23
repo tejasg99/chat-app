@@ -59,6 +59,8 @@ export interface IUser extends Document {
   blockedUsers: Types.ObjectId[];
   /** Missing (or partly missing) on older accounts: read it with privacyOf() */
   privacy?: Partial<PrivacySettings>;
+  /** Encrypted chats are set up: people can write to them encrypted (M15) */
+  e2ee?: boolean;
   /** Set when the owner deleted the account (the document stays, anonymised) */
   deletedAt?: Date | null;
   createdAt: Date;
@@ -186,13 +188,16 @@ export interface IChat extends Document {
   hideHistory?: boolean;
   /** Seconds each new message lives; missing is off */
   disappearAfter?: number;
+  /** Direct chats: every message since then is encrypted. Never turned off again (M15) */
+  encryptedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
 
 // ─── Message ─────────────────────────────────────────────────────────────────
 
-export type MessageType = "text" | "image" | "system";
+/** "encrypted" is text or a photo: the server can't tell more than whether there's a file */
+export type MessageType = "text" | "image" | "system" | "encrypted";
 
 /** What a system message records (group changes). Rendered by the client. */
 export type SystemEvent =
@@ -211,7 +216,11 @@ export type SystemEvent =
   /** A direct chat started by random matching: `actor` asked, `targets[0]` was waiting */
   | "random_match"
   /** `actor` set the disappearing-message timer to `value` seconds ("0" is off) */
-  | "timer_changed";
+  | "timer_changed"
+  /** `actor` turned on encryption for this direct chat, or started it that way (M15) */
+  | "encryption_on"
+  /** `actor` started over with new keys, so their security number is a new one */
+  | "keys_changed";
 
 /** A user named in a system message, with their name at the time */
 export interface ISystemUser {
@@ -232,6 +241,14 @@ export interface IReaction {
   reactedBy: Types.ObjectId[];
 }
 
+/** What the server holds of an encrypted message (docs/encryption.md) */
+export interface EncryptedBody {
+  /** Megolm ciphertext, as the library's JSON */
+  ciphertext: string;
+  /** HMAC of the text, so a report can prove what it said (services/franking.service.ts) */
+  commitment: string;
+}
+
 export interface IMessage extends Document {
   _id: Types.ObjectId;
   chat: Types.ObjectId;
@@ -241,6 +258,8 @@ export interface IMessage extends Document {
   replyTo?: Types.ObjectId;
   /** An image message's photo. `content` holds nothing useful for these. */
   image?: StoredPhoto;
+  /** Type "encrypted": `content` is empty, and `image` is an encrypted file if there's a photo */
+  encrypted?: EncryptedBody;
   reactions: IReaction[];
   /** Legacy: only used to count unread messages in chats with no read state yet */
   readBy: Types.ObjectId[];
@@ -300,6 +319,8 @@ export interface SendMessageInput {
   type?: MessageType;
   replyTo?: string;
   image?: StoredPhoto;
+  /** Instead of `content`, in an encrypted chat. Needs a clientId. */
+  encrypted?: EncryptedBody;
   /** Client-made id that makes retries idempotent */
   clientId?: string;
 }
@@ -344,6 +365,8 @@ export interface SelfUserDTO extends PublicUserDTO {
   role: UserRole;
   /** Two-step sign-in is on */
   twoFactorEnabled: boolean;
+  /** Encrypted chats are set up on this account */
+  e2ee: boolean;
   blockedUsers: string[];
   /** False for accounts that only sign in with Google. Only on GET /users/me. */
   hasPassword?: boolean;
@@ -377,6 +400,8 @@ export interface ReplyToDTO {
   hidden?: true;
   /** With `hidden`: it's from before they cleared the chat, not before they joined */
   cleared?: true;
+  /** Type "encrypted": what the reader's device needs to open the quote */
+  encrypted?: EncryptedBody & { clientId: string };
   sender: { _id: string; name: string };
 }
 
@@ -390,6 +415,11 @@ export interface MessageDTO {
    */
   content: string;
   type: MessageType;
+  /**
+   * Type "encrypted". `file` is a signed link to the encrypted photo, like `content` is for
+   * other photos: null when there's none, empty in a request they haven't accepted.
+   */
+  encrypted?: EncryptedBody & { file: string | null };
   image: { width: number; height: number } | null;
   replyTo: ReplyToDTO | null;
   reactions: ReactionDTO[];
@@ -449,6 +479,10 @@ export interface ChatDTO {
   hideHistory?: boolean;
   /** Disappearing-message timer in seconds; 0 is off */
   disappearAfter: number;
+  /** When encryption was turned on; messages before that aren't encrypted. null: it's off. */
+  encryptedAt: string | null;
+  /** Encryption is off and could be turned on: both people have it set up */
+  canEncrypt?: true;
   createdAt: string;
   updatedAt: string;
 }
@@ -508,6 +542,8 @@ export interface IReportEvidence {
   type: MessageType;
   content: string;
   image?: StoredPhoto;
+  /** Opens `image` when it's an encrypted file. Revealed by the reporter. */
+  photoKey?: { info: string; mime: string };
   editedAt?: Date;
   sentAt: Date;
   reported: boolean;
@@ -606,6 +642,8 @@ export interface ServerToClientEvents {
   "user:blocks": (data: { blockedUsers: string[] }) => void;
   "typing:start": (data: { chatId: string; userId: string; name: string }) => void;
   "typing:stop": (data: { chatId: string; userId: string }) => void;
+  /** Something waits for your devices, or someone's keys changed: sync (POST /crypto/sync) */
+  "crypto:sync": () => void;
   error: (data: { message: string }) => void;
   /** Sent just before the server disconnects a socket whose access token expired */
   "auth:expired": () => void;
@@ -615,7 +653,8 @@ export interface ClientToServerEvents {
   "message:send": (
     data: {
       chatId: string;
-      content: string;
+      content?: string;
+      encrypted?: EncryptedBody;
       type?: MessageType;
       replyTo?: string;
       clientId?: string;
@@ -624,7 +663,7 @@ export interface ClientToServerEvents {
   ) => void;
   "message:delete": (data: { messageId: string; chatId: string; scope?: DeleteScope }) => void;
   "message:edit": (
-    data: { messageId: string; content: string },
+    data: { messageId: string; content?: string; encrypted?: EncryptedBody },
     ack?: (res: MessageAck) => void,
   ) => void;
   "message:read": (data: { chatId: string }) => void;

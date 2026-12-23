@@ -24,6 +24,10 @@ const KEPT: { what: string; how: string }[] = [
     how: "Until they're deleted for everyone, or their chat's disappearing timer runs out. When you delete your account you can choose to delete everything you sent as well. Otherwise it stays, from “Deleted account”.",
   },
   {
+    what: "Encrypted chats",
+    how: "We hold your messages and a backup of their keys, both encrypted so that only your devices or your recovery phrase can open them. Your devices' public keys are kept while they're signed in, and are deleted with your account. If you report an encrypted message, your device shows our moderators what it said.",
+  },
+  {
     what: "Disappearing messages",
     how: "Deleted from our database within about a minute of their time running out, photos included. Your devices remove them on time too.",
   },
@@ -71,8 +75,10 @@ export default function PrivacyPage() {
             What we keep, and for how long
           </h1>
           <p className="text-sm text-subtle">
-            Messages aren&apos;t end-to-end encrypted yet: the server can read
-            them, so we keep as little as we can and delete it when you ask.
+            Our server can read messages in groups and in chats that aren&apos;t
+            encrypted, so we keep as little as we can and delete it when you
+            ask. In encrypted chats it can&apos;t read messages or photos, only
+            who wrote to whom, when, how large it was, and reactions.
           </p>
         </header>
 

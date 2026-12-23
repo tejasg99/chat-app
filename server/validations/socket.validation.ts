@@ -2,9 +2,9 @@ import { z } from "zod";
 import { objectIdSchema } from "../utils/objectId.ts";
 import {
   deleteScopeSchema,
-  editMessageSchema,
   reactionSchema,
-  sendMessageSchema,
+  socketEditSchema,
+  socketSendSchema,
 } from "./chat.validation.ts";
 
 /*
@@ -15,9 +15,10 @@ import {
 
 export const socketSchemas = {
   // `type` is accepted only as "text" (see sendMessageSchema): images come
-  // from the upload route and system messages from the server (S2)
-  "message:send": sendMessageSchema.extend({ chatId: objectIdSchema }),
-  "message:edit": editMessageSchema.extend({ messageId: objectIdSchema }),
+  // from the upload route and system messages from the server (S2). In an encrypted chat
+  // `encrypted` takes the place of `content` (M15)
+  "message:send": socketSendSchema,
+  "message:edit": socketEditSchema,
   "message:delete": z.object({
     messageId: objectIdSchema,
     chatId: objectIdSchema.optional(),

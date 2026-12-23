@@ -7,13 +7,14 @@ import {
   editMessageService,
   deleteMessagesService,
 } from "../services/message.service.ts";
-import { uploadPhotoService } from "../services/upload.service.ts";
+import { uploadPhotoService, uploadSealedPhotoService } from "../services/upload.service.ts";
 import { queuePhotoDeletion } from "../services/photoDeletion.service.ts";
 import {
   sendMessageSchema,
   messagePaginationSchema,
   clientIdSchema,
   imageMessageSchema,
+  sealedPhotoSchema,
   editMessageSchema,
   deleteQuerySchema,
   bulkDeleteSchema,
@@ -58,7 +59,8 @@ export const sendMessage = asyncHandler(async (req: Request, res: Response) => {
   const dto = await sendMessageService({
     chatId: req.params.chatId as string,
     senderId: req.user!._id.toString(),
-    content: parsed.data.content,
+    content: parsed.data.content ?? "",
+    encrypted: parsed.data.encrypted,
     type: "text",
     replyTo: parsed.data.replyTo,
     clientId: parsed.data.clientId,
@@ -103,6 +105,34 @@ export const sendImageMessage = asyncHandler(async (req: Request, res: Response)
   res.status(201).json(createApiResponse(201, "Image message sent", dto));
 });
 
+// ─── POST /api/chats/:chatId/messages/encrypted-photo ─────────────────────────
+// The browser encrypted the photo; what opens it is inside the encrypted message. The
+// file is stored as it is, since there's no picture here to resize or check (M15).
+export const sendSealedPhoto = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.file) throw new ApiError(400, "No file provided");
+  const parsed = sealedPhotoSchema.safeParse(req.body ?? {});
+  if (!parsed.success) throw parsed.error;
+  const { clientId, replyTo, ciphertext, commitment } = parsed.data;
+
+  const image = await uploadSealedPhotoService(req.file.buffer);
+  let dto: MessageDTO;
+  try {
+    dto = await sendMessageService({
+      chatId: req.params.chatId as string,
+      senderId: req.user!._id.toString(),
+      content: "",
+      encrypted: { ciphertext, commitment },
+      replyTo,
+      clientId,
+      image,
+    });
+  } catch (err) {
+    await queuePhotoDeletion(image);
+    throw err;
+  }
+  res.status(201).json(createApiResponse(201, "Photo sent", dto));
+});
+
 // ─── DELETE /api/messages/:messageId?scope=me|everyone ───────────────────────
 // "everyone" (the default) answers with the tombstone, "me" with nothing.
 export const deleteMessage = asyncHandler(async (req: Request, res: Response) => {
@@ -136,7 +166,7 @@ export const editMessage = asyncHandler(async (req: Request, res: Response) => {
   const dto = await editMessageService(
     req.params.messageId as string,
     req.user!._id.toString(),
-    parsed.data.content,
+    parsed.data,
   );
   res.status(200).json(createApiResponse(200, "Message edited", dto));
 });
