@@ -16,7 +16,10 @@ export interface ReadyPhoto {
   h: number;
 }
 
-export async function preparePhoto(file: Blob): Promise<ReadyPhoto> {
+export async function preparePhoto(
+  file: Blob,
+  max: { w: number; h: number } = { w: MAX_WIDTH, h: MAX_HEIGHT },
+): Promise<ReadyPhoto> {
   const picture = await createImageBitmap(file).catch(() => {
     throw new Error("That photo can't be opened here. Try a JPEG or PNG");
   });
@@ -24,7 +27,7 @@ export async function preparePhoto(file: Blob): Promise<ReadyPhoto> {
     if (file.type === "image/gif") {
       return check(await bytesOf(file), file.type, picture.width, picture.height);
     }
-    const scale = Math.min(1, MAX_WIDTH / picture.width, MAX_HEIGHT / picture.height);
+    const scale = Math.min(1, max.w / picture.width, max.h / picture.height);
     const w = Math.max(1, Math.round(picture.width * scale));
     const h = Math.max(1, Math.round(picture.height * scale));
     const canvas = document.createElement("canvas");

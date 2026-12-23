@@ -1,3 +1,5 @@
+import type { RosterEntry } from "./roster";
+
 /** What the engine needs from the server. All of it is public keys or ciphertext. */
 export interface CryptoAccount {
   /** Whether this account has encrypted chats set up */
@@ -70,4 +72,6 @@ export interface Transport {
     cursor: string | null,
   ): Promise<{ events: ToDeviceEvent[]; next: string | null }>;
   removeDevice(): Promise<void>;
+  /** A group's signed member lists: the current one, or all from `since` on, oldest first */
+  roster(chatId: string, since: number | null): Promise<RosterEntry[]>;
 }

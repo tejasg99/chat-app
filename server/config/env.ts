@@ -121,6 +121,8 @@ export const env = {
    * leaves it to them to turn on in each chat. Chats already encrypted stay that way.
    */
   encryptNewDms: (optional("ENCRYPT_NEW_DMS") || "on") !== "off",
+  /** The same for new groups, once everyone in them has it set up (M16) */
+  encryptNewGroups: (optional("ENCRYPT_NEW_GROUPS") || "on") !== "off",
 
   // ── Cookies & proxies ──
   /** Secure (HTTPS-only) cookies. Defaults to on in production; override with COOKIE_SECURE. */

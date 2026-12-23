@@ -1,15 +1,18 @@
 import type { PopulateOptions, Types } from "mongoose";
 import { Chat, directKeyFor } from "../models/chat.model.ts";
 import { MESSAGE_POPULATE } from "./message.repository.ts";
-import type { AvatarImage, IChat } from "../types/index.ts";
+import type { AvatarImage, IChat, StoredPhoto } from "../types/index.ts";
 
 // Members and the last message in the same shape as a fetched message, so the
 // chat list can render previews and reply banners. `privacy` and `blockedUsers`
 // decide what each viewer gets and are never sent (utils/serializers.ts).
 const CHAT_POPULATE: PopulateOptions[] = [
-  { path: "members", select: "name avatar isOnline lastSeen deletedAt privacy blockedUsers e2ee" },
+  {
+    path: "members",
+    select: "name avatar isOnline lastSeen deletedAt privacy blockedUsers e2ee e2eeGroups",
+  },
   { path: "lastMessage", populate: MESSAGE_POPULATE },
-  { path: "invites.user", select: "name avatar blockedUsers" },
+  { path: "invites.user", select: "name avatar blockedUsers e2ee e2eeGroups" },
 ];
 
 /** Direct chats waiting to be accepted don't make two people contacts (S27) */
@@ -60,7 +63,7 @@ export const findChatByIdWithMembers = async (chatId: string): Promise<IChat | n
 /** Chat fields the chat list renders; internal ones (directKey) stay home. */
 const CHAT_LIST_FIELDS =
   "type name avatar members admins lastMessage createdBy isActive createdAt updatedAt " +
-  "request invites hideHistory disappearAfter encryptedAt";
+  "request invites hideHistory disappearAfter encryptedAt epoch profile";
 
 /**
  * A user's active chats, newest activity first. Uses the
@@ -152,12 +155,12 @@ export const areContacts = async (a: string, b: string): Promise<boolean> =>
 /** What deciding who gets an event takes, for active chats */
 export type ChatGate = Pick<
   IChat,
-  "_id" | "type" | "members" | "admins" | "request" | "disappearAfter" | "encryptedAt"
+  "_id" | "type" | "members" | "admins" | "request" | "disappearAfter" | "encryptedAt" | "epoch"
 >;
 
 export const findChatGates = async (chatIds: string[]): Promise<ChatGate[]> =>
   Chat.find({ _id: { $in: chatIds }, isActive: true })
-    .select("type members admins request disappearAfter encryptedAt")
+    .select("type members admins request disappearAfter encryptedAt epoch")
     .lean<ChatGate[]>()
     .exec();
 
@@ -244,7 +247,7 @@ const withInviters = { path: "invites.by", select: "name avatar blockedUsers" };
 /** Groups the user is invited to, newest group first, with who invited them. */
 export const findGroupsInvitingUser = async (userId: string): Promise<IChat[]> =>
   Chat.find({ "invites.user": userId, isActive: true })
-    .select("name avatar members invites")
+    .select("name avatar members invites profile")
     .populate(withInviters)
     .sort({ _id: -1 })
     .lean<IChat[]>()
@@ -407,26 +410,91 @@ export const setChatTimer = async (chatId: string, seconds: number): Promise<ICh
 
 // ─── Encrypted chats (M15) ────────────────────────────────────────────────────
 
-/** Turns encryption on, for good. Null if it's on already (or it isn't a direct chat). */
+/**
+ * Turns encryption on, for good. Null if it's on already. A group's readable name and
+ * photo go: they're in its encrypted profile now, and who joins sees nothing older anyway.
+ */
 export const setChatEncrypted = async (chatId: string): Promise<IChat | null> =>
   Chat.findOneAndUpdate(
-    { _id: chatId, type: "direct", isActive: true, encryptedAt: { $exists: false } },
-    { $set: { encryptedAt: new Date() } },
+    { _id: chatId, isActive: true, encryptedAt: { $exists: false } },
+    {
+      $set: { encryptedAt: new Date(), avatar: "" },
+      $unset: { name: 1, avatarPublicId: 1, hideHistory: 1 },
+    },
     { returnDocument: "after", timestamps: false },
   )
     .populate(CHAT_POPULATE)
     .lean<IChat>()
     .exec();
 
-/** Everyone the user has a direct chat with, requests included: who they swap keys with. */
+/**
+ * Everyone the user swaps keys with: people in a chat with them (requests included), and
+ * between a group's admins and the people it invites, who can read its name already.
+ */
 export const findKeyPartnerIds = async (userId: string): Promise<string[]> => {
+  const ids: Types.ObjectId[][] = await Promise.all([
+    Chat.distinct("members", { members: userId, isActive: true }).exec(),
+    Chat.distinct("invites.user", { admins: userId, isActive: true }).exec(),
+    Chat.distinct("admins", { "invites.user": userId, isActive: true }).exec(),
+  ]);
+  return [...new Set(ids.flat().map(String))].filter((id) => id !== userId);
+};
+
+/** The ones who should hear at once that this person's keys changed: not every plain group. */
+export const findKeyListenerIds = async (userId: string): Promise<string[]> => {
   const ids: Types.ObjectId[] = await Chat.distinct("members", {
     members: userId,
-    type: "direct",
     isActive: true,
+    $or: [{ type: "direct" }, { encryptedAt: { $exists: true } }],
   }).exec();
   return ids.map(String).filter((id) => id !== userId);
 };
+
+/** People in an encrypted group with the user, or invited to one they run. */
+export const findEncryptedGroupPeople = async (userId: string): Promise<Set<string>> => {
+  const encrypted = { type: "group" as const, isActive: true, encryptedAt: { $exists: true } };
+  const ids: Types.ObjectId[][] = await Promise.all([
+    Chat.distinct("members", { members: userId, ...encrypted }).exec(),
+    Chat.distinct("invites.user", { admins: userId, ...encrypted }).exec(),
+  ]);
+  return new Set(ids.flat().map(String));
+};
+
+/** Groups that aren't encrypted with this person in them or invited, populated. */
+export const findPlainGroupsOf = async (userId: string): Promise<IChat[]> =>
+  Chat.find({
+    $or: [{ members: userId }, { "invites.user": userId }],
+    type: "group",
+    isActive: true,
+    encryptedAt: { $exists: false },
+  })
+    .populate(CHAT_POPULATE)
+    .lean<IChat[]>()
+    .exec();
+
+/**
+ * Points an encrypted group at a newly signed member list, and its profile if that changed.
+ * Never back to an older one. `image` null takes the photo away. Returns the group as it was.
+ */
+export const setGroupEpoch = async (
+  chatId: string,
+  epoch: number,
+  profile?: { ciphertext: string; by: string; image?: StoredPhoto | null },
+): Promise<IChat | null> =>
+  Chat.findOneAndUpdate(
+    { _id: chatId, $or: [{ epoch: { $exists: false } }, { epoch: { $lt: epoch } }] },
+    {
+      $set: {
+        epoch,
+        ...(profile && { "profile.ciphertext": profile.ciphertext, "profile.by": profile.by }),
+        ...(profile?.image && { "profile.image": profile.image }),
+      },
+      ...(profile?.image === null && { $unset: { "profile.image": 1 } }),
+    },
+    { returnDocument: "before", timestamps: false },
+  )
+    .lean<IChat>()
+    .exec();
 
 /** Accepted encrypted chats, most recently used first. */
 export const findEncryptedChatIds = async (userId: string, limit: number): Promise<string[]> => {

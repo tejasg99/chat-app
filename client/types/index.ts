@@ -131,17 +131,30 @@ export interface IChat {
   disappearAfter?: number;
   /** When encryption was turned on; messages from before aren't encrypted */
   encryptedAt?: string | null;
-  /** Encryption is off and could be turned on: both of you have it set up */
+  /** Encryption is off and could be turned on: everyone has it set up. In groups, for admins. */
   canEncrypt?: true;
+  /** Groups that aren't encrypted, for admins: people whose app isn't ready for it */
+  encryptionWaitsFor?: IUserSummary[];
+  /** Encrypted groups: number of the current signed member list; 0 is none yet */
+  epoch?: number;
+  /** Encrypted groups: the encrypted name and photo, and who encrypted them */
+  profile?: ISealedProfile | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ISealedProfile {
+  ciphertext: string;
+  by: string;
 }
 
 /** A group you've been asked into. No members or messages until you accept. */
 export interface IGroupInvite {
   chatId: string;
+  /** Empty for an encrypted group: it's in `profile` */
   name: string;
   avatar: string;
+  profile?: ISealedProfile | null;
   memberCount: number;
   invitedBy: IUserSummary;
   at: string;
@@ -319,7 +332,9 @@ export interface ReceiptPayload {
 }
 
 export type SendMessageAck =
-  { ok: true; message: IMessage } | { ok: false; error: string };
+  | { ok: true; message: IMessage }
+  /** `code` is there when the app can do something about it, e.g. "roster_changed" */
+  | { ok: false; error: string; code?: string };
 export type MessageAck = SendMessageAck;
 /** Reply to `match:find`: paired now, or waiting for someone else to ask */
 export type MatchAck =
@@ -397,7 +412,7 @@ export interface ClientToServerEvents {
     scope?: DeleteScope;
   }) => void;
   "message:edit": (
-    data: { messageId: string; content?: string; encrypted?: IEncryptedBody },
+    data: { messageId: string; content?: string; encrypted?: IEncryptedBody; epoch?: number },
     ack: (res: MessageAck) => void,
   ) => void;
   "message:read": (data: { chatId: string }) => void;

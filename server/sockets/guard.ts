@@ -47,6 +47,10 @@ export const guardEvent = async <E extends SocketEvent & LimitedAction>(
 export const ackOf = <T>(ack: unknown): ((res: T) => void) | undefined =>
   typeof ack === "function" ? (ack as (res: T) => void) : undefined;
 
+/** What kind of refusal it was, where the client can act on it (like `errors` over REST) */
+export const errorCode = (error: unknown): string | undefined =>
+  error instanceof ApiError ? error.errors[0] : undefined;
+
 export const UNEXPECTED_ERROR = "Something went wrong";
 
 /**

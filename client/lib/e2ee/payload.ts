@@ -77,15 +77,16 @@ function readContent(parsed: Record<string, unknown>): Readable | null {
   if (parsed.t === "text" && typeof parsed.text === "string") {
     return { type: "text", text: parsed.text.slice(0, MAX_TEXT) };
   }
-  const photo = parsed.photo as Partial<PhotoInfo> | undefined;
-  if (
-    parsed.t === "photo" &&
-    typeof photo?.info === "string" &&
+  const photo = parsed.t === "photo" ? readPhoto(parsed.photo) : null;
+  return photo && { type: "photo", photo };
+}
+
+export function readPhoto(value: unknown): PhotoInfo | null {
+  const photo = value as Partial<PhotoInfo> | undefined;
+  return typeof photo?.info === "string" &&
     /^image\/(jpeg|png|webp|gif)$/.test(photo.mime ?? "") &&
     Number.isFinite(photo.w) &&
     Number.isFinite(photo.h)
-  ) {
-    return { type: "photo", photo: photo as PhotoInfo };
-  }
-  return null;
+    ? (photo as PhotoInfo)
+    : null;
 }

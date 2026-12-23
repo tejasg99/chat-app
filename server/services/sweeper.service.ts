@@ -8,7 +8,7 @@ import { repointLastMessage } from "../repositories/chat.repository.ts";
 import { logger } from "../utils/logger.ts";
 import { notExpired } from "../utils/timer.ts";
 import { loadAudiences, reachable } from "./audience.service.ts";
-import { pruneDevices } from "./cryptoDevice.service.ts";
+import { forgiveOldApps, pruneDevices } from "./cryptoDevice.service.ts";
 import { enqueuePhotoDeletion, processDuePhotoDeletions } from "./photoDeletion.service.ts";
 import { purgeExpiredEvidenceService } from "./report.service.ts";
 import { toUsers } from "../sockets/realtime.ts";
@@ -21,6 +21,7 @@ import type { StoredPhoto } from "../types/index.ts";
  *   - photo deletions that are due again after a failure
  *   - report evidence past its retention
  *   - devices in encrypted chats that nobody has used for 90 days
+ *   - devices with an app too old for encrypted groups, unused for two weeks (M16)
  *
  * One node at a time: a lock in Redis, held for a little longer than a sweep may
  * take. Every step is safe to repeat, so a sweep that dies halfway is finished by
@@ -119,6 +120,7 @@ export const sweepOnce = async (now = new Date()): Promise<SweepResult> => {
   const evidence = await purgeExpiredEvidenceService();
   const photos = await processDuePhotoDeletions();
   const devices = await pruneDevices(now);
+  await forgiveOldApps(now);
   if (devices > 0) logger.info({ devices }, "Dropped unused devices from encrypted chats");
   return { expired, photos, evidence };
 };

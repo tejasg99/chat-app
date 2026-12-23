@@ -61,6 +61,7 @@ export const sendMessage = asyncHandler(async (req: Request, res: Response) => {
     senderId: req.user!._id.toString(),
     content: parsed.data.content ?? "",
     encrypted: parsed.data.encrypted,
+    epoch: parsed.data.epoch,
     type: "text",
     replyTo: parsed.data.replyTo,
     clientId: parsed.data.clientId,
@@ -112,7 +113,7 @@ export const sendSealedPhoto = asyncHandler(async (req: Request, res: Response) 
   if (!req.file) throw new ApiError(400, "No file provided");
   const parsed = sealedPhotoSchema.safeParse(req.body ?? {});
   if (!parsed.success) throw parsed.error;
-  const { clientId, replyTo, ciphertext, commitment } = parsed.data;
+  const { clientId, replyTo, ciphertext, commitment, epoch } = parsed.data;
 
   const image = await uploadSealedPhotoService(req.file.buffer);
   let dto: MessageDTO;
@@ -122,6 +123,7 @@ export const sendSealedPhoto = asyncHandler(async (req: Request, res: Response) 
       senderId: req.user!._id.toString(),
       content: "",
       encrypted: { ciphertext, commitment },
+      epoch,
       replyTo,
       clientId,
       image,

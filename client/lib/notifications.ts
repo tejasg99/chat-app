@@ -1,4 +1,5 @@
 import type { IChat, IMessage } from "@/types";
+import { groupFace } from "@/lib/groups";
 import { systemText } from "@/lib/systemMessage";
 import { useDeviceStore } from "@/stores/deviceStore";
 
@@ -24,7 +25,7 @@ export function chatTitle(
   currentUserId: string,
 ): string {
   if (!chat) return "New message";
-  if (chat.type === "group") return chat.name ?? "Group chat";
+  if (chat.type === "group") return groupFace(chat).name;
   return (
     chat.members.find((m) => m._id !== currentUserId)?.name ?? "Direct message"
   );

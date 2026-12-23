@@ -6,12 +6,12 @@ import type { AvatarImage, IUser, PrivacySettings, UpdateProfileInput } from "..
 /** The fields block, membership and privacy checks need */
 export type UserGate = Pick<
   IUser,
-  "_id" | "name" | "isBlocked" | "blockedUsers" | "deletedAt" | "privacy" | "e2ee"
+  "_id" | "name" | "isBlocked" | "blockedUsers" | "deletedAt" | "privacy" | "e2ee" | "e2eeGroups"
 >;
 
 export const findUserGates = async (ids: string[]): Promise<UserGate[]> =>
   User.find({ _id: { $in: ids.filter(isObjectId) } })
-    .select("name isBlocked blockedUsers deletedAt privacy e2ee")
+    .select("name isBlocked blockedUsers deletedAt privacy e2ee e2eeGroups")
     .lean<UserGate[]>()
     .exec();
 
@@ -35,6 +35,15 @@ export const setUserE2ee = async (id: string): Promise<boolean> =>
   !!(await User.findOneAndUpdate({ _id: id, e2ee: { $ne: true } }, { $set: { e2ee: true } })
     .lean()
     .exec());
+
+/** Records whether all their apps can handle encrypted groups. False if nothing changed. */
+export const setUserE2eeGroups = async (id: string, ready: boolean): Promise<boolean> =>
+  (
+    await User.updateOne(
+      ready ? { _id: id, e2ee: true, e2eeGroups: { $ne: true } } : { _id: id, e2eeGroups: true },
+      ready ? { $set: { e2eeGroups: true } } : { $unset: { e2eeGroups: 1 } },
+    ).exec()
+  ).modifiedCount === 1;
 
 export const userHasPassword = async (id: string): Promise<boolean> =>
   !!(await User.exists({ _id: id, password: { $type: "string" } }).exec());
@@ -82,7 +91,7 @@ export const anonymiseUser = async (id: string): Promise<void> => {
         lastSeen: new Date(),
         deletedAt: new Date(),
       },
-      $unset: { password: 1, googleId: 1, avatarPublicId: 1, e2ee: 1 },
+      $unset: { password: 1, googleId: 1, avatarPublicId: 1, e2ee: 1, e2eeGroups: 1 },
     },
   ).exec();
 };

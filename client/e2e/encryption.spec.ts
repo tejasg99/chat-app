@@ -10,7 +10,7 @@ import {
 } from "./support";
 
 /*
- * Milestone 15: encrypted chats in real browsers, with the real library, its IndexedDB
+ * Milestones 15 and 16: encrypted chats in real browsers, with the real library, its IndexedDB
  * store and the enforced Content Security Policy.
  */
 
@@ -211,4 +211,89 @@ test("starting over warns the other person, and signing out takes the keys away"
   await expect(dan.page.getByText(/Unlock encrypted chats on this device/)).toBeVisible();
 
   await Promise.all([cara, dan].map((p) => p.context.close()));
+});
+
+test("an encrypted group: its name and photo too, and people come and go", async ({ browser, request }) => {
+  test.setTimeout(180_000);
+  const [eve, fay, gus, hana] = await Promise.all(
+    ["Eve Sealed", "Fay Sealed", "Gus Sealed", "Hana Sealed"].map((n) =>
+      newSignedInUser(browser, request, n),
+    ),
+  );
+  const all = [eve, fay, gus, hana];
+  await Promise.all(all.map((p) => p.api.setPrivacy({ groups: "everyone" })));
+  await Promise.all(all.map(setUp));
+  await Promise.all(all.map(({ page }) => page.goto("/chats")));
+
+  const violations: string[] = [];
+  const bodies: string[] = [];
+  eve.page.on("console", (m) => /Content Security Policy/.test(m.text()) && violations.push(m.text()));
+  eve.page.on("request", (r) => bodies.push(r.postData() ?? ""));
+  eve.page.on("websocket", (ws) => ws.on("framesent", (f) => bodies.push(String(f.payload))));
+  await eve.page.reload(); // So the socket is one we listen to
+  for (const { page } of all) page.on("dialog", (d) => void d.accept());
+  const pick = async (email: string) => {
+    await eve.page.getByLabel("Search by name or email").fill(email);
+    await eve.page.getByRole("button", { name: new RegExp(email) }).click();
+  };
+
+  // ── Starting one ──
+  await eve.page.getByRole("button", { name: "New chat" }).click();
+  await eve.page.getByRole("menuitem", { name: "New group" }).click();
+  await eve.page.getByRole("textbox", { name: "Name" }).fill("Surprise party");
+  await pick(fay.user.email);
+  await pick(gus.user.email);
+  await eve.page.getByRole("button", { name: "Create group" }).click();
+  await expect(eve.page.getByRole("region", { name: "Surprise party" })).toBeVisible();
+  await expect(eve.page.getByRole("img", { name: "Encrypted chat" })).toBeVisible();
+  for (const { page } of [fay, gus]) await openChat(page, "Surprise party");
+  await sendMessage(eve.page, "Cake is hidden");
+  for (const { page } of [fay, gus]) await expect(bubble(page, "Cake is hidden")).toBeVisible();
+  await sendMessage(gus.page, "Balloons too");
+  for (const { page } of [eve, fay]) await expect(bubble(page, "Balloons too")).toBeVisible();
+
+  // ── Name and photo ──
+  await eve.page.getByRole("button", { name: "Details" }).click();
+  await eve.page.getByRole("button", { name: "Rename group" }).click();
+  await eve.page.getByRole("textbox", { name: "Group name" }).fill("Secret picnic");
+  await eve.page.getByRole("button", { name: "Save name" }).click();
+  await expect(fay.page.getByRole("region", { name: "Secret picnic" })).toBeVisible();
+  await eve.page.locator('input[type="file"][accept="image/*"]').last().setInputFiles(PHOTO);
+  await expect(fay.page.getByRole("img", { name: "Secret picnic" }).first()).toHaveAttribute("src", /^blob:/);
+
+  // ── Someone joins, who shares no chat with Eve ──
+  await eve.page.getByRole("button", { name: "Add members" }).click();
+  await pick(hana.user.email);
+  await eve.page.getByRole("dialog").getByRole("button", { name: /^Add/ }).click();
+  await openChat(hana.page, "Secret picnic");
+  await sendMessage(fay.page, "Welcome Hana");
+  await expect(bubble(hana.page, "Welcome Hana")).toBeVisible();
+  await expect(hana.page.getByText("Cake is hidden")).toHaveCount(0);
+
+  // ── Someone is removed ──
+  await eve.page.getByRole("button", { name: "Options for Gus Sealed" }).click();
+  await eve.page.getByRole("menuitem", { name: "Remove from group" }).click();
+  await gus.page.waitForURL("**/chats");
+  await sendMessage(hana.page, "Gus was the surprise");
+  for (const { page } of [eve, fay]) await expect(bubble(page, "Gus was the surprise")).toBeVisible();
+
+  // ── The last admin leaves: the longest-standing member takes over, and can sign ──
+  await eve.page.getByRole("button", { name: "Leave group" }).click();
+  await eve.page.waitForURL("**/chats");
+  await fay.page.getByRole("button", { name: "Details" }).click();
+  await fay.page.getByRole("button", { name: "Rename group" }).click();
+  await fay.page.getByRole("textbox", { name: "Group name" }).fill("Fay's picnic");
+  await fay.page.getByRole("button", { name: "Save name" }).click();
+  await expect(hana.page.getByRole("region", { name: "Fay's picnic" })).toBeVisible();
+  await sendMessage(hana.page, "Still here");
+  await expect(bubble(fay.page, "Still here")).toBeVisible();
+  // A reload finds everything again
+  await hana.page.reload();
+  await expect(hana.page.getByRole("region", { name: "Fay's picnic" })).toBeVisible();
+  await expect(bubble(hana.page, "Welcome Hana")).toBeVisible();
+
+  expect(bodies.join("\n")).not.toMatch(/Surprise party|Secret picnic|Cake is/);
+  expect(bodies.length).toBeGreaterThan(5);
+  expect(violations).toEqual([]);
+  await Promise.all(all.map((p) => p.context.close()));
 });

@@ -20,6 +20,9 @@ import { Button } from "@/components/ui/button";
 import { useQueryClient } from "@tanstack/react-query";
 import { chatKeys, flattenPages, type MessagePages } from "@/lib/chatCache";
 import { KeyChangeBar, LockedComposer, useLockedOut } from "./EncryptionBar";
+import { GroupBar } from "./GroupBar";
+import { isEncryptedGroup } from "@/lib/encryption";
+import { useGroupFace } from "@/lib/groups";
 import type { BlockState } from "./BlockedComposer";
 
 interface ChatWindowProps {
@@ -29,7 +32,6 @@ interface ChatWindowProps {
 const NO_TYPING: TypingUser[] = [];
 
 function getChatDisplayName(chat: IChat, currentUserId: string): string {
-  if (chat.type === "group") return chat.name ?? "Group";
   const other = chat.members.find((m) => m._id !== currentUserId);
   return other?.name ?? "Unknown";
 }
@@ -65,7 +67,9 @@ export function ChatWindow({ chat }: ChatWindowProps) {
   const queryClient = useQueryClient();
   const typing = usePresenceStore((s) => s.typingUsers[chat._id] ?? NO_TYPING);
 
-  const chatName = getChatDisplayName(chat, currentUser?._id ?? "");
+  const group = useGroupFace(chat._id, chat);
+  const chatName =
+    chat.type === "group" ? group.name : getChatDisplayName(chat, currentUser?._id ?? "");
   const blocked = useMemo(
     () =>
       blockStateFor(
@@ -84,7 +88,7 @@ export function ChatWindow({ chat }: ChatWindowProps) {
   const lockedOut = useLockedOut(!!chat.encryptedAt);
   const readOnly = !!blocked || !!requestFrom;
   const canWrite = !readOnly && !lockedOut;
-  const peer = chat.encryptedAt
+  const peer = chat.encryptedAt && chat.type === "direct"
     ? chat.members.find((m) => m._id !== currentUser?._id)
     : undefined;
 
@@ -205,6 +209,7 @@ export function ChatWindow({ chat }: ChatWindowProps) {
           )}
 
           {peer && canWrite && <KeyChangeBar peer={peer} />}
+          {isEncryptedGroup(chat) && canWrite && <GroupBar chat={chat} />}
 
           {selected ? (
             <div

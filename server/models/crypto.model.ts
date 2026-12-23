@@ -54,6 +54,11 @@ export interface ICryptoDevice {
   spare: boolean;
   /** The spare's private part, encrypted with the recovery phrase */
   spareData?: string;
+  /**
+   * Doesn't hold up encrypted groups: its app can handle them, or it hasn't been used for
+   * so long that nobody should wait for it (cryptoDevice.service.ts)
+   */
+  groups?: boolean;
   lastSeenAt: Date;
   createdAt: Date;
 }
@@ -70,6 +75,7 @@ const deviceSchema = new Schema<ICryptoDevice>(
     },
     spare: { type: Boolean, default: false },
     spareData: { type: String },
+    groups: { type: Boolean },
     lastSeenAt: { type: Date, required: true },
   },
   { timestamps: true, versionKey: false },

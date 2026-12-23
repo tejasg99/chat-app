@@ -187,8 +187,8 @@ function EnterPhrase({ label, onDone }: { label: string; onDone: () => void }) {
 const Facts = () => (
   <ul className="list-disc space-y-1.5 pl-5 text-sm text-foreground">
     <li>
-      New chats with people who also have this on are encrypted. Our server can&apos;t read their
-      messages or photos.
+      New chats and groups where everyone has this on are encrypted. Our server can&apos;t read
+      their messages or photos.
     </li>
     <li>
       You get a recovery phrase of 12 words. You need it on every new device and after signing out.
@@ -200,8 +200,8 @@ const Facts = () => (
       We can&apos;t get them back.
     </li>
     <li>
-      Our server still sees who writes to whom, when, how large messages are, and reactions. Groups
-      and earlier messages aren&apos;t encrypted.
+      Our server still sees who writes to whom, who is in which group, when, how large messages
+      are, and reactions. Earlier messages aren&apos;t encrypted.
     </li>
   </ul>
 );

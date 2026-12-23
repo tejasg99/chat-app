@@ -24,6 +24,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { useOnlinePresence, useLastSeen } from "@/hooks/useOnlinePresence";
 import api from "@/lib/axios";
 import { apiErrorMessage } from "@/lib/errors";
+import { useGroupFace } from "@/lib/groups";
 import { clearChat, deleteChat, setChatTimer } from "@/lib/deleting";
 import { TIMER_CHOICES, timerLabel, timerShort } from "@/lib/timer";
 import { UserAvatar } from "@/components/user/UserAvatar";
@@ -49,6 +50,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useDetailsPanel } from "./DetailsPanel";
 import { turnOnEncryption } from "./EncryptionDetails";
+import { turnOnGroupEncryption } from "./GroupEncryption";
 
 interface ChatHeaderProps {
   chat: IChat;
@@ -58,9 +60,6 @@ function getHeaderInfo(
   chat: IChat,
   currentUserId: string,
 ): { name: string; avatar?: string; otherMember?: IPublicUser } {
-  if (chat.type === "group") {
-    return { name: chat.name ?? "Group", avatar: chat.avatar };
-  }
   const other = chat.members.find((m) => m._id !== currentUserId);
   return {
     name: other?.name ?? "Unknown",
@@ -83,11 +82,13 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
   const [blockBusy, setBlockBusy] = useState(false);
   const router = useRouter();
 
-  const { name, avatar, otherMember } = getHeaderInfo(
+  const isDirect = chat.type === "direct";
+  const { otherMember, ...direct } = getHeaderInfo(
     chat,
     currentUser?._id ?? "",
   );
-  const isDirect = chat.type === "direct";
+  const group = useGroupFace(chat._id, chat);
+  const { name, avatar } = isDirect ? direct : group;
   const isOnline = useOnlinePresence(isDirect ? otherMember : null);
   const lastSeen = useLastSeen(isDirect ? otherMember : null);
 
@@ -265,7 +266,11 @@ export function ChatHeader({ chat }: ChatHeaderProps) {
               </DropdownMenuItem>
             )}
             {chat.canEncrypt && (
-              <DropdownMenuItem onClick={() => void turnOnEncryption(chat, name)}>
+              <DropdownMenuItem
+                onClick={() =>
+                  void (isDirect ? turnOnEncryption(chat, name) : turnOnGroupEncryption(chat))
+                }
+              >
                 <Lock />
                 Turn on encryption
               </DropdownMenuItem>

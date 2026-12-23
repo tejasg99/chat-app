@@ -12,6 +12,11 @@ import {
   clearChatService,
   setChatTimerService,
   turnOnEncryptionService,
+  getRosterService,
+  prepareMembersService,
+  requireReadyForGroups,
+  setGroupProfileService,
+  signRosterService,
 } from "../services/chat.service.ts";
 import {
   acceptInviteService,
@@ -27,11 +32,28 @@ import {
   updateGroupSchema,
   chatTimerSchema,
 } from "../validations/chat.validation.ts";
+import {
+  groupProfileSchema,
+  rosterQuerySchema,
+  signedRosterSchema,
+  type SignedRoster,
+} from "../validations/roster.validation.ts";
+import { env } from "../config/env.ts";
+import { queuePhotoDeletion } from "../services/photoDeletion.service.ts";
 import { enforceLimit } from "../middlewares/userLimit.middleware.ts";
-import { uploadImageService } from "../services/upload.service.ts";
+import { uploadImageService, uploadSealedPhotoService } from "../services/upload.service.ts";
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
 import { ApiError } from "../utils/ApiError.ts";
+
+/**
+ * The signed member list that has to come with a change in an encrypted group (M16).
+ * Whether one is needed is up to the service: this only reads it.
+ */
+const rosterIn = (req: Request): SignedRoster | undefined => {
+  const roster: unknown = (req.body as { roster?: unknown } | undefined)?.roster;
+  return roster === undefined ? undefined : signedRosterSchema.parse(roster);
+};
 
 // ─── GET /api/chats — Get all chats for logged-in user ───────────────────────
 // Optional paging: ?limit=50&before=<updatedAt of the last chat you have>
@@ -72,6 +94,13 @@ export const createGroupChat = asyncHandler(async (req: Request, res: Response) 
   const parsed = createGroupChatSchema.safeParse(req.body);
   if (!parsed.success) throw parsed.error;
 
+  // Said before anything is spent: the app then makes a group that isn't encrypted
+  if (parsed.data.encrypted) {
+    if (!env.encryptNewGroups) {
+      throw new ApiError(409, "New groups don't start encrypted here", ["not_ready"]);
+    }
+    await requireReadyForGroups([req.user!._id.toString(), ...parsed.data.members]);
+  }
   await enforceLimit(req, res, "chat:group");
   await enforceLimit(req, res, "chat:invite", parsed.data.members.length);
 
@@ -94,8 +123,16 @@ export const addMembers = asyncHandler(async (req: Request, res: Response) => {
     req.params.chatId as string,
     req.user!._id.toString(),
     parsed.data.members,
+    rosterIn(req),
   );
   res.status(200).json(createApiResponse(200, "Members added", chat));
+});
+
+// ─── POST /api/chats/:chatId/members/prepare — Before adding to an encrypted group ─
+export const prepareMembers = asyncHandler(async (req: Request, res: Response) => {
+  const { members } = addMembersSchema.parse(req.body);
+  await prepareMembersService(req.params.chatId as string, req.user!._id.toString(), members);
+  res.status(200).json(createApiResponse(200, "Ready to add"));
 });
 
 // ─── DELETE /api/chats/:chatId/members/:memberId — Remove a member / leave ────
@@ -105,6 +142,7 @@ export const removeMember = asyncHandler(async (req: Request, res: Response) => 
     req.params.chatId as string,
     req.user!._id.toString(),
     req.params.memberId as string,
+    rosterIn(req),
   );
   res.status(200).json(createApiResponse(200, "Member removed", chat));
 });
@@ -162,6 +200,7 @@ const setAdmin = (makeAdmin: boolean) =>
       req.user!._id.toString(),
       req.params.memberId as string,
       makeAdmin,
+      rosterIn(req),
     );
     res.status(200).json(createApiResponse(200, makeAdmin ? "Admin added" : "Admin removed", chat));
   });
@@ -220,8 +259,57 @@ export const setChatTimer = asyncHandler(async (req: Request, res: Response) => 
   res.status(200).json(createApiResponse(200, "Timer changed", chat));
 });
 
-// ─── POST /api/chats/:chatId/encryption — Encrypt this direct chat, for good (M15) ─
+// ─── POST /api/chats/:chatId/encryption — Encrypt this chat, for good (M15) ──
+// A group's first signed member list and its encrypted name come with it (M16)
 export const turnOnEncryption = asyncHandler(async (req: Request, res: Response) => {
-  const chat = await turnOnEncryptionService(req.params.chatId as string, req.user!._id.toString());
+  const chat = await turnOnEncryptionService(
+    req.params.chatId as string,
+    req.user!._id.toString(),
+    rosterIn(req),
+  );
   res.status(200).json(createApiResponse(200, "Encryption is on", chat));
+});
+
+// ─── Encrypted groups (M16) ───────────────────────────────────────────────────
+// GET  /api/chats/:chatId/roster?since=  — The current signed member list, or all since one
+// POST /api/chats/:chatId/roster         — A new one (admins)
+// PUT  /api/chats/:chatId/profile        — Another name or photo, encrypted (admins)
+export const getRoster = asyncHandler(async (req: Request, res: Response) => {
+  const { since } = rosterQuerySchema.parse(req.query);
+  const lists = await getRosterService(
+    req.params.chatId as string,
+    req.user!._id.toString(),
+    since,
+  );
+  res.set("Cache-Control", "private, no-store");
+  res.status(200).json(createApiResponse(200, "Member list", lists));
+});
+
+export const signRoster = asyncHandler(async (req: Request, res: Response) => {
+  const chat = await signRosterService(
+    req.params.chatId as string,
+    req.user!._id.toString(),
+    signedRosterSchema.parse(req.body),
+  );
+  res.status(200).json(createApiResponse(200, "Member list signed", chat));
+});
+
+export const setGroupProfile = asyncHandler(async (req: Request, res: Response) => {
+  const { change, photo, ...roster } = groupProfileSchema.parse(req.body ?? {});
+  if ((photo === "new") !== !!req.file) throw new ApiError(400, "No file provided");
+
+  const stored = req.file ? await uploadSealedPhotoService(req.file.buffer) : undefined;
+  try {
+    const chat = await setGroupProfileService(
+      req.params.chatId as string,
+      req.user!._id.toString(),
+      roster,
+      change,
+      photo === "none" ? null : stored,
+    );
+    res.status(200).json(createApiResponse(200, "Group updated", chat));
+  } catch (err) {
+    await queuePhotoDeletion(stored);
+    throw err;
+  }
 });

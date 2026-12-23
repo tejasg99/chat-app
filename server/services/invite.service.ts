@@ -43,7 +43,12 @@ export const acceptInviteService = async (chatId: string, userId: string): Promi
 
   // Before the membership, so there is no moment where they are in without their limit
   const at = new Date();
-  await initMemberStates(chatId, [userId], at, group.hideHistory === false ? undefined : at);
+  await initMemberStates(
+    chatId,
+    [userId],
+    at,
+    group.hideHistory === false && !group.encryptedAt ? undefined : at,
+  );
   const joined = await acceptGroupInvite(chatId, userId);
   if (!joined) throw new ApiError(404, GONE);
 

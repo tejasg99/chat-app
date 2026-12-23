@@ -34,6 +34,7 @@ import {
 } from "./audience.service.ts";
 import { chatDTOFor } from "./chatView.service.ts";
 import { enqueuePhotoDeletion, queuePhotoDeletion } from "./photoDeletion.service.ts";
+import { changedMeanwhile } from "./roster.service.ts";
 import {
   markDeliveredUpTo,
   markReadUpTo,
@@ -115,7 +116,7 @@ const spendRequestMessage = async (
  * An encrypted chat takes only encrypted messages, and other chats none: a client that
  * doesn't know can't slip readable text into a chat people believe is private (M15).
  */
-const requireRightMode = (audience: ChatAudience, encrypted: boolean): void => {
+const requireRightMode = (audience: ChatAudience, encrypted: boolean, epoch?: number): void => {
   if (audience.encrypted && !encrypted) {
     throw new ApiError(409, "This chat is encrypted. Reload the app to write here", [
       "encryption_required",
@@ -124,6 +125,18 @@ const requireRightMode = (audience: ChatAudience, encrypted: boolean): void => {
   if (!audience.encrypted && encrypted) {
     throw new ApiError(409, "This chat isn't encrypted", ["not_encrypted"]);
   }
+  if (!encrypted || audience.type !== "group") return;
+  if (epoch === undefined) {
+    throw new ApiError(409, "This group is encrypted. Reload the app to write here", [
+      "encryption_required",
+    ]);
+  }
+  if (audience.epoch === 0) {
+    throw new ApiError(409, "This group isn't set up yet. An admin has to open it first");
+  }
+  // Encrypted for people who may have been removed since. Never the other way round: a
+  // newer list than the chat knows of only means its update is still on the way
+  if (epoch < audience.epoch) throw changedMeanwhile();
 };
 
 // ─── Send a message ───────────────────────────────────────────────────────────
@@ -134,11 +147,11 @@ const requireRightMode = (audience: ChatAudience, encrypted: boolean): void => {
 // succeeded returns the saved message and broadcasts nothing new.
 
 export const sendMessageService = async (input: SendMessageInput): Promise<MessageDTO> => {
-  const { chatId, senderId, content, replyTo, image, clientId, encrypted } = input;
+  const { chatId, senderId, content, replyTo, image, clientId, encrypted, epoch } = input;
   const type = encrypted ? "encrypted" : (input.type ?? "text");
 
   const audience = await requireCanPost(chatId, senderId);
-  requireRightMode(audience, !!encrypted);
+  requireRightMode(audience, !!encrypted, epoch);
   const ownView = viewOf(audience, senderId);
 
   if (clientId) {
@@ -251,7 +264,8 @@ export const describeSystemEvent = (
   const who = listNames(targets);
   switch (event) {
     case "group_created":
-      return `${actor} created the group "${value ?? ""}"`;
+      // An encrypted group's name isn't known here
+      return value ? `${actor} created the group "${value}"` : `${actor} created the group`;
     case "member_added":
       return `${actor} added ${who}`;
     case "member_joined":
@@ -261,7 +275,7 @@ export const describeSystemEvent = (
     case "member_removed":
       return `${actor} removed ${who}`;
     case "group_renamed":
-      return `${actor} renamed the group to "${value ?? ""}"`;
+      return value ? `${actor} renamed the group to "${value}"` : `${actor} renamed the group`;
     case "group_avatar_changed":
       return `${actor} changed the group photo`;
     case "admin_promoted":
@@ -335,7 +349,11 @@ export const postSystemMessage = async (
 export const editMessageService = async (
   messageId: string,
   userId: string,
-  { content = "", encrypted }: { content?: string; encrypted?: EncryptedBody },
+  {
+    content = "",
+    encrypted,
+    epoch,
+  }: { content?: string; encrypted?: EncryptedBody; epoch?: number },
 ): Promise<MessageDTO> => {
   if (!isObjectId(messageId)) throw new ApiError(404, "Message not found");
   const message = await findMessageById(messageId);
@@ -348,7 +366,7 @@ export const editMessageService = async (
   if (!isText) throw new ApiError(400, "Only text messages can be edited");
 
   const audience = await requireCanPost(message.chat.toString(), userId);
-  requireRightMode(audience, !!encrypted);
+  requireRightMode(audience, !!encrypted, epoch);
   // Its old text has been here in the open; an encrypted edit would only look private
   if (encrypted && message.type === "text") {
     throw new ApiError(400, "Messages from before encryption can't be edited");

@@ -154,9 +154,15 @@ response body instead of a cookie.
 | GET    | /chats                           | ✅    | —                              | Get all chats            |
 | GET    | /chats/:chatId                   | ✅    | —                              | Get a single chat        |
 | POST   | /chats/direct                    | ✅    | `{ targetUserId }`             | Create/fetch direct chat |
-| POST   | /chats/group                     | ✅    | `{ name, members[], avatar? }` | Create group chat        |
-| POST   | /chats/:chatId/members           | ✅    | `{ members[] }`                | Add members              |
-| DELETE | /chats/:chatId/members/:memberId | ✅    | —                              | Remove member            |
+| POST   | /chats/group                     | ✅    | `{ name, members[], avatar? }` or `{ members[], encrypted: true }` | Create group chat |
+| POST   | /chats/:chatId/members           | ✅    | `{ members[], roster? }`       | Add members              |
+| POST   | /chats/:chatId/members/prepare   | ✅    | `{ members[] }`                | Before adding to an encrypted group: lets the admin fetch their public keys |
+| DELETE | /chats/:chatId/members/:memberId | ✅    | `{ roster? }`                  | Remove member            |
+| PUT, DELETE | /chats/:chatId/admins/:memberId | ✅ | `{ roster? }`                  | Make or unmake an admin  |
+| GET    | /chats/:chatId/roster            | ✅    | `?since=<epoch>`               | Signed member lists of an encrypted group |
+| POST   | /chats/:chatId/roster            | ✅    | `{ body, signature, profile? }` | Sign the member list (admins) |
+| PUT    | /chats/:chatId/profile           | ✅    | `multipart/form-data` → `body`, `signature`, `profile`, `change` (name, photo), `photo` (keep, none, new), `file?` | Name and photo of an encrypted group |
+| GET    | /chats/:chatId/photo             | ✅    | —                              | Its encrypted photo (members and people invited) |
 | PATCH  | /chats/:chatId                   | ✅    | `{ name?, hideHistory? }`      | Change a group (admins)  |
 | POST   | /chats/:chatId/accept            | ✅    | —                              | Accept a message request |
 | DELETE | /chats/:chatId/request           | ✅    | —                              | Delete a message request |
@@ -166,7 +172,9 @@ response body instead of a cookie.
 | POST   | /chats/:chatId/clear             | ✅    | —                              | Clear the history for you |
 | DELETE | /chats/:chatId                   | ✅    | —                              | Delete a DM for you (back on the next message) |
 | PUT    | /chats/:chatId/timer             | ✅    | `{ seconds }` (0, 86400, 604800, 7776000) | Disappearing messages |
-| POST   | /chats/:chatId/encryption        | ✅    | —                              | Turn on encryption (DMs, for good) |
+| POST   | /chats/:chatId/encryption        | ✅    | `{ roster }` for a group       | Turn on encryption, for good (either person in a DM, an admin in a group) |
+
+In an encrypted group, `roster` is the next member list, `{ body, signature, profile? }`, signed by the admin's device. Changes without one are refused with `group_signature_required` (leaving works without), and with `roster_changed` when someone else's change came first: fetch the chat, sign again, retry. `PATCH /chats/:chatId` and the avatar routes are refused there, since they'd tell the server the name or photo.
 
 ---
 
@@ -185,7 +193,7 @@ response body instead of a cookie.
 | GET    | /messages/:messageId/photo     | ✅    | —                              | New link for a photo |
 | GET    | /photos/:messageId             | link  | signed query from the message  | The photo itself |
 
-In an encrypted chat, sending and editing take `encrypted: { ciphertext, commitment }` instead of `content` (sending also needs `clientId`), and messages come back with `type: "encrypted"`. Readable text is refused there with `encryption_required`.
+In an encrypted chat, sending and editing take `encrypted: { ciphertext, commitment }` instead of `content` (sending also needs `clientId`), and messages come back with `type: "encrypted"`. Readable text is refused there with `encryption_required`. Groups also take `epoch`, the number of the member list the message was encrypted for, and refuse an older one with `roster_changed`.
 
 ---
 
@@ -200,7 +208,7 @@ The server stores public keys and things it can't open. [docs/encryption.md](../
 | POST   | /crypto/recovery        | Change the recovery phrase (needs a recent sign-in) |
 | POST   | /crypto/sync            | Waiting message keys, and whose devices changed |
 | POST   | /crypto/keys/upload     | This device's public keys |
-| POST   | /crypto/keys/query      | Public keys of you and people you chat with |
+| POST   | /crypto/keys/query      | Public keys of you, people you chat with, and people you're about to add to a group |
 | POST   | /crypto/keys/claim      | One-time keys, each handed out once |
 | POST   | /crypto/keys/signatures | Sign a device of yours, or someone you verified |
 | POST   | /crypto/to-device       | Send message keys to devices |
@@ -268,7 +276,7 @@ socket.emit("auth:refresh", newAccessToken, ({ ok }) => {});
 
 | Event | Payload | Description |
 | --- | --- | --- |
-| `message:send` | `{ chatId, content, replyTo?, clientId? }` + ack | Send a message. The ack returns the saved message or an error. Resending with the same `clientId` never duplicates. In an encrypted chat, `encrypted` takes the place of `content`. |
+| `message:send` | `{ chatId, content, replyTo?, clientId? }` + ack | Send a message. The ack returns the saved message or an error. Resending with the same `clientId` never duplicates. In an encrypted chat, `encrypted` takes the place of `content`, and groups add `epoch`. |
 | `message:delete` | `{ messageId, scope? }` | Delete for `me` or `everyone` (default) |
 | `message:read` | `{ chatId }` | Mark the chat read up to its newest message |
 | `message:react` | `{ messageId, emoji }` | Toggle a reaction |

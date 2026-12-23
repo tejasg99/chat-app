@@ -14,6 +14,12 @@ export function apiErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+/** Like apiErrorMessage, for work that may also fail on this device while encrypting. */
+export function failureMessage(error: unknown, fallback: string): string {
+  const { name, message } = (error ?? {}) as { name?: string; message?: string };
+  return name === "EncryptionError" && message ? message : apiErrorMessage(error, fallback);
+}
+
 /** True when the API answered with this code in `data.errors` (e.g. "reauth_required") */
 export function hasErrorCode(error: unknown, code: string): boolean {
   const errors = (error as { response?: { data?: { data?: { errors?: unknown } } } })?.response

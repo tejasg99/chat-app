@@ -1,6 +1,7 @@
 import request from "supertest";
 import app from "../../app.ts";
-import type { MessageDTO } from "../../types/index.ts";
+import type { ChatDTO, MessageDTO } from "../../types/index.ts";
+import type { SignedRoster } from "../../validations/roster.validation.ts";
 import type { TestUser } from "./auth.ts";
 import { authHeader } from "./chat.ts";
 
@@ -9,8 +10,33 @@ import { authHeader } from "./chat.ts";
  * path the type checker doesn't follow: it belongs to the other package. The interfaces
  * below are the part of it these tests use.
  */
+export interface GroupRef {
+  chatId: string;
+  members: string[];
+  admins: string[];
+  invited: string[];
+  epoch: number;
+  profile: ChatDTO["profile"];
+}
+
 export interface Engine {
   deviceId: string;
+  groups: {
+    view(ref: GroupRef): Promise<{
+      status: string;
+      profile: { name: string; photo: { info: string } | null } | null;
+      unconfirmed: { id: string; reason: string }[];
+      gone: string[];
+      canSign: boolean;
+    }>;
+    sign(ref: GroupRef, change: object): Promise<SignedRoster>;
+    encrypt(
+      ref: GroupRef,
+      clientId: string,
+      content: unknown,
+    ): Promise<{ ciphertext: string; commitment: string; epoch: number }>;
+    openProfile(chatId: string, profile: unknown): Promise<{ name: string } | null>;
+  };
   setup(keys: unknown, replace?: boolean): Promise<void>;
   unlock(keys: unknown, account: unknown): Promise<boolean>;
   sync(): Promise<void>;
@@ -134,6 +160,16 @@ export const sendEncrypted = async (
   if (res.status !== 201) throw new Error(`send failed: ${res.status} ${res.text}`);
   return res.body.data;
 };
+
+/** A group as its app would hand it to the engine */
+export const refOf = (chat: ChatDTO): GroupRef => ({
+  chatId: chat._id,
+  members: chat.members.map((m) => m._id),
+  admins: chat.admins,
+  invited: (chat.invited ?? []).map((p) => p._id),
+  epoch: chat.epoch ?? 0,
+  profile: chat.profile ?? null,
+});
 
 export const textOf = async (engine: Engine, dto: MessageDTO): Promise<string | undefined> =>
   (await engine.decrypt(sealed(dto))).content?.text;

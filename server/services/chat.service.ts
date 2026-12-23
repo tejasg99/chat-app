@@ -1,8 +1,5 @@
 import { ApiError } from "../utils/ApiError.ts";
 import { isObjectId } from "../utils/objectId.ts";
-
-/** Most people a group can hold, creator included */
-export const MAX_GROUP_MEMBERS = 50;
 import {
   findDirectChat,
   findChatById,
@@ -47,13 +44,29 @@ import { privacyOf } from "../utils/privacy.ts";
 import { isTimerChoice } from "../utils/timer.ts";
 import { joinChatRoom, leaveChatRoom, toUsers } from "../sockets/realtime.ts";
 import { discardImage } from "./upload.service.ts";
+import {
+  commitRoster,
+  deleteRosters,
+  readRosters,
+  requireRoster,
+  type RosterRules,
+} from "./roster.service.ts";
+import { queuePhotoDeletion } from "./photoDeletion.service.ts";
+import { allowKeysForAdding } from "./crypto.service.ts";
+import { isReadyForGroups } from "../utils/serializers.ts";
+import type { SignedRoster } from "../validations/roster.validation.ts";
 import type {
   AvatarImage,
   ChatDTO,
+  GroupRosterDTO,
+  StoredPhoto,
   IChat,
   CreateDirectChatInput,
   CreateGroupChatInput,
 } from "../types/index.ts";
+
+/** Most people a group can hold, creator included */
+export const MAX_GROUP_MEMBERS = 50;
 
 /** The disappearing-message timer someone gives the chats they start (Settings) */
 const defaultTimerOf = async (userId: string): Promise<number> => {
@@ -77,6 +90,33 @@ const allHaveE2ee = async (ids: string[]): Promise<boolean> => {
 const people = async (ids: string[]): Promise<SystemPerson[]> => {
   const names = await findUserNames(ids);
   return ids.map((id) => ({ id, name: names.get(id) ?? "Someone" }));
+};
+
+const invitedIdsOf = (chat: IChat): string[] =>
+  (chat.invites ?? []).map((i) => String((i.user as unknown as { _id?: unknown })._id ?? i.user));
+
+const adminIdsOf = (chat: IChat): string[] => chat.admins.map(String);
+
+/** Whom a member list may name while nobody is being added or removed */
+const everyoneIn = (chat: IChat): Pick<RosterRules, "people" | "admins"> => ({
+  people: [...memberIdsOf(chat), ...invitedIdsOf(chat)],
+  admins: adminIdsOf(chat),
+});
+
+const refuseInEncrypted = (chat: IChat): void => {
+  if (chat.encryptedAt) {
+    throw new ApiError(409, "This group is encrypted. Reload the app to change it", [
+      "encryption_required",
+    ]);
+  }
+};
+
+/** Throws unless every app these people use can handle encrypted groups (M16). */
+export const requireReadyForGroups = async (ids: string[]): Promise<void> => {
+  const gates = await findUserGates(ids);
+  if (gates.length < new Set(ids).size || !gates.every(isReadyForGroups)) {
+    throw new ApiError(409, "Not everyone here has encrypted chats set up yet", ["not_ready"]);
+  }
 };
 
 const isAdminOf = (chat: IChat, userId: string): boolean =>
@@ -215,7 +255,7 @@ export const getOrCreateDirectChatService = async (
 // ─── Create a group chat ──────────────────────────────────────────────────────
 
 export const createGroupChatService = async (input: CreateGroupChatInput): Promise<ChatDTO> => {
-  const { name, members, createdBy, hideHistory } = input;
+  const { name, members, createdBy, hideHistory, encrypted = false } = input;
 
   // Ensure creator is always in the members list
   const uniqueMembers = [...new Set([createdBy, ...members])];
@@ -243,12 +283,17 @@ export const createGroupChatService = async (input: CreateGroupChatInput): Promi
     createdBy: createdBy as unknown as never,
     ...(hideHistory !== undefined && { hideHistory }),
     ...(timer > 0 && { disappearAfter: timer }),
+    // Nothing can be sent until the creator's device has signed who is in it
+    ...(encrypted && { encryptedAt: new Date(), epoch: 0 }),
   });
 
   const chatId = chat._id.toString();
   await addGroupInvites(chatId, invite, createdBy);
   const [creator] = await people([createdBy]);
   await postSystemMessage(chatId, "group_created", creator, [], name, { silent: true });
+  if (encrypted) {
+    await postSystemMessage(chatId, "encryption_on", creator, [], undefined, { silent: true });
+  }
   if (timer > 0) await announceTimer(chatId, createdBy, timer);
 
   const populated = await findChatByIdWithMembers(chatId);
@@ -283,12 +328,16 @@ export const getChatByIdService = async (chatId: string, userId: string): Promis
   return chatDTOFor(userId, chat);
 };
 
+/** Whether people who join see what was sent before. Never in an encrypted group: they can't. */
+const showsHistory = (chat: IChat): boolean => chat.hideHistory === false && !chat.encryptedAt;
+
 // ─── Add members to a group chat ─────────────────────────────────────────────
 
 export const addMembersService = async (
   chatId: string,
   requesterId: string,
   memberIds: string[],
+  roster?: SignedRoster,
 ): Promise<ChatDTO> => {
   if (!memberIds.every(isObjectId)) {
     throw new ApiError(400, "Invalid member id");
@@ -312,12 +361,22 @@ export const addMembersService = async (
   if (added.length === 0 && newlyInvited.length === 0) {
     throw new ApiError(400, "Everyone you picked has already been invited");
   }
+  requireRoster(chat, roster);
+  if (chat.encryptedAt && roster) {
+    await requireReadyForGroups(picked);
+    const { people: here, admins } = everyoneIn(chat);
+    await commitRoster(chat, requesterId, roster, {
+      people: [...here, ...picked],
+      admins,
+      mustHave: picked,
+    });
+  }
 
   await addGroupInvites(chatId, newlyInvited, requesterId);
   if (added.length > 0) {
     // Before the membership, so there is no moment where they are in without their limit
     const at = new Date();
-    await initMemberStates(chatId, added, at, chat.hideHistory === false ? undefined : at);
+    await initMemberStates(chatId, added, at, showsHistory(chat) ? undefined : at);
     await addMembersToGroup(chatId, added);
   }
   const updated = (await findChatByIdWithMembers(chatId))!;
@@ -338,6 +397,24 @@ export const addMembersService = async (
   return chatDTOFor(requesterId, updated);
 };
 
+/**
+ * Before adding people to an encrypted group: whether that would work, and their keys for
+ * the admin's device, which has to sign them in. Changes nothing in the group.
+ */
+export const prepareMembersService = async (
+  chatId: string,
+  requesterId: string,
+  memberIds: string[],
+): Promise<void> => {
+  const chat = await requireGroupAdmin(chatId, requesterId, "add members");
+  if (!chat.encryptedAt) throw new ApiError(409, "This chat isn't encrypted", ["not_encrypted"]);
+  if (!memberIds.every(isObjectId)) throw new ApiError(400, "Invalid member id");
+  const ids = [...new Set(memberIds)];
+  await sortGroupAdditions(requesterId, ids); // Refuses people who blocked each other
+  await requireReadyForGroups(ids);
+  await allowKeysForAdding(requesterId, ids);
+};
+
 // ─── Remove a member, or leave ───────────────────────────────────────────────
 // Admins can remove anyone; anyone can remove themselves (leave). If the last
 // admin goes, the longest-standing member becomes admin. A group nobody is
@@ -347,6 +424,7 @@ export const removeMemberService = async (
   chatId: string,
   requesterId: string,
   memberId: string,
+  roster?: SignedRoster,
 ): Promise<ChatDTO | null> => {
   if (!isObjectId(memberId)) throw new ApiError(400, "Invalid member id");
   const chat = await requireGroup(chatId);
@@ -358,7 +436,28 @@ export const removeMemberService = async (
   if (!isSelf && !isAdminOf(chat, requesterId)) {
     throw new ApiError(403, "Only admins can remove other members");
   }
-  if (!memberIdsOf(chat).includes(memberId)) {
+  const isMember = memberIdsOf(chat).includes(memberId);
+  if (!isMember && !invitedIdsOf(chat).includes(memberId)) {
+    throw new ApiError(404, "That person isn't in this group");
+  }
+
+  // Someone who leaves can't always sign for the rest: an admin's app does it when it sees
+  // that they've gone, and until then nobody's app encrypts to them any more either
+  if (!isSelf) requireRoster(chat, roster);
+  let heirId: string | undefined;
+  if (chat.encryptedAt && roster && isAdminOf(chat, requesterId)) {
+    const { people: here, admins } = everyoneIn(chat);
+    const staying = here.filter((id) => id !== memberId);
+    const adminsLeft = admins.filter((id) => id !== memberId);
+    const others = memberIdsOf(chat).filter((id) => id !== memberId);
+    const signed = await commitRoster(chat, requesterId, roster, {
+      people: staying,
+      // The last admin names who takes over
+      admins: adminsLeft.length > 0 ? adminsLeft : others,
+    });
+    if (adminsLeft.length === 0) heirId = signed.admins[0];
+  }
+  if (!isMember) {
     if (!(await removeInvite(chatId, memberId))) {
       throw new ApiError(404, "That person isn't in this group");
     }
@@ -376,6 +475,8 @@ export const removeMemberService = async (
   const remaining = updated ? memberIdsOf(updated) : [];
   if (remaining.length === 0) {
     await deactivateChat(chatId);
+    await deleteRosters(chatId);
+    await queuePhotoDeletion(chat.profile?.image);
     // Nobody is left to join
     for (const invite of chat.invites ?? []) {
       toUsers([invite.user.toString()]).emit("invite:removed", { chatId });
@@ -388,7 +489,7 @@ export const removeMemberService = async (
 
   // Never leave a group without an admin: the longest-standing member takes over
   if (updated!.admins.length === 0) {
-    const heir = remaining[0];
+    const heir = heirId && remaining.includes(heirId) ? heirId : remaining[0];
     updated = await addGroupAdmin(chatId, heir);
     const [heirPerson] = await people([heir]);
     await postSystemMessage(chatId, "admin_assigned", heirPerson);
@@ -407,6 +508,7 @@ export const updateGroupService = async (
   settings: { name?: string; hideHistory?: boolean },
 ): Promise<ChatDTO> => {
   const chat = await requireGroupAdmin(chatId, requesterId, "change the group");
+  refuseInEncrypted(chat);
   const renamed = settings.name !== undefined && settings.name !== chat.name;
   const historyChanged =
     settings.hideHistory !== undefined && settings.hideHistory !== (chat.hideHistory !== false);
@@ -432,6 +534,7 @@ export const setAdminService = async (
   requesterId: string,
   memberId: string,
   makeAdmin: boolean,
+  roster?: SignedRoster,
 ): Promise<ChatDTO> => {
   if (!isObjectId(memberId)) throw new ApiError(400, "Invalid member id");
   const chat = await requireGroupAdmin(
@@ -449,6 +552,15 @@ export const setAdminService = async (
   }
   if (!makeAdmin && chat.admins.length <= 1) {
     throw new ApiError(400, "A group needs at least one admin. Make someone else admin first.");
+  }
+  requireRoster(chat, roster);
+  if (chat.encryptedAt && roster) {
+    const { people: here, admins } = everyoneIn(chat);
+    await commitRoster(chat, requesterId, roster, {
+      people: here,
+      admins: makeAdmin ? [...admins, memberId] : admins.filter((id) => id !== memberId),
+      ...(makeAdmin && { mustHaveAdmin: memberId }),
+    });
   }
 
   const updated = makeAdmin
@@ -468,7 +580,7 @@ export const assertCanChangeGroupAvatar = async (
   chatId: string,
   requesterId: string,
 ): Promise<void> => {
-  await requireGroupAdmin(chatId, requesterId, "change the group photo");
+  refuseInEncrypted(await requireGroupAdmin(chatId, requesterId, "change the group photo"));
 };
 
 export const updateGroupAvatarService = async (
@@ -476,7 +588,7 @@ export const updateGroupAvatarService = async (
   requesterId: string,
   image: AvatarImage,
 ): Promise<ChatDTO> => {
-  await requireGroupAdmin(chatId, requesterId, "change the group photo");
+  await assertCanChangeGroupAvatar(chatId, requesterId);
 
   const before = await replaceGroupAvatar(chatId, image);
   await discardImage(before?.avatarPublicId);
@@ -541,15 +653,42 @@ export const setChatTimerService = async (
   return { ...dto, disappearAfter: seconds };
 };
 
-// ─── Encryption (M15) ─────────────────────────────────────────────────────────
-// Either person turns it on for a direct chat once both have it set up. It can't be
-// turned off: messages sent before stay as they were, and none after can be readable.
+// ─── Encryption (M15, groups M16) ─────────────────────────────────────────────
+// Either person turns it on for a direct chat once both have it set up, an admin for a
+// group once everyone has. It can't be turned off: messages sent before stay as they
+// were, and none after can be readable.
 
-export const turnOnEncryptionService = async (chatId: string, userId: string): Promise<ChatDTO> => {
-  const audience = await requireCanPost(chatId, userId);
-  if (audience.type !== "direct") {
-    throw new ApiError(400, "Only chats between two people can be encrypted for now");
+const encryptGroup = async (
+  chatId: string,
+  userId: string,
+  roster: SignedRoster | undefined,
+): Promise<ChatDTO> => {
+  const chat = await requireGroupAdmin(chatId, userId, "turn on encryption");
+  if (chat.encryptedAt) return chatDTOFor(userId, (await findChatByIdWithMembers(chatId))!);
+  if (!roster?.profile) throw new ApiError(400, "Reload the app to turn on encryption here");
+  const rules = everyoneIn(chat);
+  await requireReadyForGroups(rules.people);
+  // Everyone has to be on the first list: nobody loses a group because it was switched over
+  await commitRoster(chat, userId, roster, { ...rules, mustHave: rules.people });
+
+  const updated = await setChatEncrypted(chatId);
+  if (updated) {
+    await discardImage(chat.avatarPublicId);
+    await sendChatUpdate(updated);
+    await announceInvites(chatId, invitedIdsOf(updated));
+    const [actor] = await people([userId]);
+    await postSystemMessage(chatId, "encryption_on", actor);
   }
+  return chatDTOFor(userId, (await findChatByIdWithMembers(chatId))!);
+};
+
+export const turnOnEncryptionService = async (
+  chatId: string,
+  userId: string,
+  roster?: SignedRoster,
+): Promise<ChatDTO> => {
+  const audience = await requireCanPost(chatId, userId);
+  if (audience.type === "group") return encryptGroup(chatId, userId, roster);
   if (audience.request) throw new ApiError(400, "Wait until they accept your request");
   if (!(await allHaveE2ee(audience.members))) {
     throw new ApiError(409, "Both of you need to set up encrypted chats in Settings first", [
@@ -563,4 +702,81 @@ export const turnOnEncryptionService = async (chatId: string, userId: string): P
   const [actor] = await people([userId]);
   await postSystemMessage(chatId, "encryption_on", actor);
   return dto;
+};
+
+/** The signed member lists, for members' devices to check (and to work out who may read). */
+export const getRosterService = async (
+  chatId: string,
+  userId: string,
+  since?: number,
+): Promise<GroupRosterDTO[]> => {
+  await requireAccess(chatId, userId);
+  return readRosters(chatId, since);
+};
+
+const requireEncryptedGroupAdmin = async (chatId: string, userId: string): Promise<IChat> => {
+  const chat = await requireGroupAdmin(chatId, userId, "change the group");
+  if (!chat.encryptedAt) throw new ApiError(409, "This chat isn't encrypted", ["not_encrypted"]);
+  return chat;
+};
+
+/** Everyone gets the changed group, invited people included if they'd see another name. */
+const announceProfile = async (chatId: string, viewerId: string): Promise<ChatDTO> => {
+  const updated = (await findChatByIdWithMembers(chatId))!;
+  await announceInvites(chatId, invitedIdsOf(updated));
+  return broadcastUpdate(updated, viewerId);
+};
+
+/**
+ * A new member list without a change of members: the first one of a new group, one that
+ * confirms people (new keys, or added by nobody an app could check), or one that drops
+ * people who left.
+ */
+export const signRosterService = async (
+  chatId: string,
+  userId: string,
+  roster: SignedRoster,
+): Promise<ChatDTO> => {
+  const chat = await requireEncryptedGroupAdmin(chatId, userId);
+  await commitRoster(chat, userId, roster, everyoneIn(chat));
+  return announceProfile(chatId, userId);
+};
+
+/** An encrypted group's name or photo changed. The server learns which, not what to. */
+export const setGroupProfileService = async (
+  chatId: string,
+  userId: string,
+  roster: SignedRoster,
+  change: "name" | "photo",
+  image: StoredPhoto | null | undefined,
+): Promise<ChatDTO> => {
+  const chat = await requireEncryptedGroupAdmin(chatId, userId);
+  await commitRoster(chat, userId, roster, { ...everyoneIn(chat), image });
+  if (image !== undefined) await queuePhotoDeletion(chat.profile?.image);
+  const dto = await announceProfile(chatId, userId);
+  const [actor] = await people([userId]);
+  await postSystemMessage(
+    chatId,
+    change === "name" ? "group_renamed" : "group_avatar_changed",
+    actor,
+  );
+  return dto;
+};
+
+/** Before a photo is read: whether they may change it. */
+export const assertCanChangeGroupProfile = async (
+  chatId: string,
+  userId: string,
+): Promise<void> => {
+  await requireEncryptedGroupAdmin(chatId, userId);
+};
+
+/** An encrypted group's photo, for the people who can open it: members and invited ones. */
+export const findGroupPhoto = async (chatId: string, userId: string): Promise<StoredPhoto> => {
+  const chat = isObjectId(chatId) ? await findChatById(chatId) : null;
+  const image = chat?.isActive ? chat.profile?.image : undefined;
+  if (!image || ![...memberIdsOf(chat!), ...invitedIdsOf(chat!)].includes(userId)) {
+    throw new ApiError(404, "Photo not found");
+  }
+  return image;
 };

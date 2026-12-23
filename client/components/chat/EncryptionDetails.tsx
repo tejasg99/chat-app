@@ -28,11 +28,9 @@ export async function turnOnEncryption(chat: IChat, name: string): Promise<void>
   }
 }
 
-/** Encryption in the details panel of a direct chat: on or off, and the number to compare. */
-export function EncryptionDetails({ chat, peer }: { chat: IChat; peer: IPublicUser }) {
-  const setUp = useAuthStore((s) => s.user?.e2ee === true);
-  const on = !!chat.encryptedAt;
-  const { data: safety } = useSafety(peer._id, on);
+/** The number to compare with someone, and whether you have. */
+export function SecurityNumber({ peer }: { peer: IPublicUser }) {
+  const { data: safety } = useSafety(peer._id);
   const [busy, setBusy] = useState(false);
 
   async function verify() {
@@ -46,6 +44,52 @@ export function EncryptionDetails({ chat, peer }: { chat: IChat; peer: IPublicUs
       setBusy(false);
     }
   }
+
+  if (!safety?.number) return null;
+  return (
+    <>
+      <p className="text-sm text-muted-foreground">
+        To be sure it&apos;s really {peer.name}, compare this security number with theirs, in
+        person or on a call. Both should be the same.
+      </p>
+      <p
+        aria-label="Security number"
+        className="grid grid-cols-4 gap-x-3 gap-y-1 rounded-lg bg-raised p-3 text-center font-mono text-sm text-foreground tabular-nums"
+      >
+        {safety.number.match(/.{5}/g)?.map((group, i) => (
+          <span key={i}>{group}</span>
+        ))}
+      </p>
+      {safety.verified ? (
+        <p className="flex items-center gap-2 text-sm text-foreground">
+          <ShieldCheck aria-hidden="true" className="size-4 stroke-[1.5]" />
+          You verified {peer.name}
+        </p>
+      ) : (
+        <Button variant="outline" size="sm" disabled={busy} onClick={() => void verify()}>
+          They match
+        </Button>
+      )}
+    </>
+  );
+}
+
+/** A member's security number, below their profile in an encrypted group. */
+export function MemberSecurity({ peer }: { peer: IPublicUser }) {
+  return (
+    <section
+      aria-label="Security number"
+      className="space-y-3 border-t border-border px-4 py-5 empty:hidden"
+    >
+      <SecurityNumber peer={peer} />
+    </section>
+  );
+}
+
+/** Encryption in the details panel of a direct chat: on or off, and the number to compare. */
+export function EncryptionDetails({ chat, peer }: { chat: IChat; peer: IPublicUser }) {
+  const setUp = useAuthStore((s) => s.user?.e2ee === true);
+  const on = !!chat.encryptedAt;
 
   return (
     <section aria-labelledby="chat-encryption" className="space-y-3 border-t border-border px-4 py-5">
@@ -67,32 +111,7 @@ export function EncryptionDetails({ chat, peer }: { chat: IChat; peer: IPublicUs
             Messages and photos are encrypted on your devices. Our server still sees who writes to
             whom, when, how large messages are, and reactions.
           </p>
-          {safety?.number && (
-            <>
-              <p className="text-sm text-muted-foreground">
-                To be sure it&apos;s really {peer.name}, compare this security number with theirs, in
-                person or on a call. Both should be the same.
-              </p>
-              <p
-                aria-label="Security number"
-                className="grid grid-cols-4 gap-x-3 gap-y-1 rounded-lg bg-raised p-3 text-center font-mono text-sm text-foreground tabular-nums"
-              >
-                {safety.number.match(/.{5}/g)?.map((group, i) => (
-                  <span key={i}>{group}</span>
-                ))}
-              </p>
-              {safety.verified ? (
-                <p className="flex items-center gap-2 text-sm text-foreground">
-                  <ShieldCheck aria-hidden="true" className="size-4 stroke-[1.5]" />
-                  You verified {peer.name}
-                </p>
-              ) : (
-                <Button variant="outline" size="sm" disabled={busy} onClick={() => void verify()}>
-                  They match
-                </Button>
-              )}
-            </>
-          )}
+          <SecurityNumber peer={peer} />
         </>
       ) : chat.canEncrypt ? (
         <>

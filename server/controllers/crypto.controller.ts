@@ -28,7 +28,7 @@ const handle = <S extends z.ZodType>(
   });
 
 export const openCrypto = handle(schemas.openCryptoSchema, ({ userId, sessionId }, b) =>
-  crypto.openCryptoService(userId, sessionId, b.deviceId),
+  crypto.openCryptoService(userId, sessionId, b),
 );
 export const setupCrypto = handle(schemas.setupCryptoSchema, ({ userId, sessionId }, b) =>
   crypto.setupCryptoService(userId, sessionId, b),
@@ -37,7 +37,7 @@ export const changeRecovery = handle(schemas.changeRecoverySchema, ({ userId, se
   crypto.changeRecoveryService(userId, sessionId, b),
 );
 export const uploadKeys = handle(schemas.uploadKeysSchema, ({ userId, sessionId }, b) =>
-  crypto.uploadKeysService(userId, sessionId, b.deviceId, b.keys),
+  crypto.uploadKeysService(userId, sessionId, b),
 );
 export const queryKeys = handle(schemas.queryKeysSchema, ({ userId }, b) =>
   crypto.queryKeysService(userId, b.users),

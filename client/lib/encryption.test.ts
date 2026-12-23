@@ -26,7 +26,8 @@ vi.mock("@/lib/e2ee/service", () => ({
   },
 }));
 const forgetDevice = vi.fn(async () => {});
-vi.mock("@/lib/e2ee/vault", () => ({ forgetDevice }));
+const forgetGroupNotes = vi.fn();
+vi.mock("@/lib/e2ee/vault", () => ({ forgetDevice, forgetGroupNotes }));
 
 const {
   decryptExport,

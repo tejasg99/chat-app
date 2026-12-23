@@ -45,7 +45,11 @@ const publicKeyJson = z
     }
   });
 
-export const openCryptoSchema = z.object({ deviceId: deviceId.nullish() });
+export const openCryptoSchema = z.object({
+  deviceId: deviceId.nullish(),
+  /** This app can handle encrypted groups (M16). Older ones don't say. */
+  groups: z.boolean().default(false),
+});
 
 const sealed = z
   .string()
@@ -76,8 +80,12 @@ const signedKeys = z.record(
 /** The library never keeps more than 50 one-time keys on the server */
 const oneTimeKeys = signedKeys.refine((k) => Object.keys(k).length <= 100, "Too many keys");
 
+/** People one request can be about: a whole group */
+const MAX_PEOPLE = 50;
+
 export const uploadKeysSchema = z.object({
   deviceId,
+  groups: z.boolean().default(false),
   keys: z.object({
     device_keys: deviceKeys.optional(),
     one_time_keys: oneTimeKeys.optional(),
@@ -92,7 +100,7 @@ export const queryKeysSchema = z.object({
 export const claimKeysSchema = z.object({
   one_time_keys: z
     .record(person, z.record(deviceId, z.literal("signed_curve25519")))
-    .refine((k) => Object.keys(k).length <= 10, "Too many people"),
+    .refine((k) => Object.keys(k).length <= MAX_PEOPLE, "Too many people"),
 });
 
 /** Signed copies of keys: your devices', your own identity's, or someone you verified */
@@ -106,7 +114,7 @@ export const toDeviceSchema = z.object({
   type: z.enum(["m.room.encrypted", "m.room_key.withheld"]),
   messages: z
     .record(person, z.record(deviceId, z.record(z.string().max(100), z.unknown())))
-    .refine((m) => Object.keys(m).length <= 10, "Too many people"),
+    .refine((m) => Object.keys(m).length <= MAX_PEOPLE, "Too many people"),
 });
 
 export const syncCryptoSchema = z.object({
@@ -159,7 +167,8 @@ export const spareSchema = z.object({
 });
 
 export type SetupCryptoBody = z.infer<typeof setupCryptoSchema>;
-export type UploadKeysBody = z.infer<typeof uploadKeysSchema>["keys"];
+export type UploadKeysInput = z.infer<typeof uploadKeysSchema>;
+export type UploadKeysBody = UploadKeysInput["keys"];
 export type SignaturesBody = z.infer<typeof signaturesSchema>;
 export type ToDeviceBody = z.infer<typeof toDeviceSchema>;
 export type BackupKeysBody = z.infer<typeof backupKeysSchema>;

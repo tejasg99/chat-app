@@ -23,6 +23,8 @@ export interface ChatAudience {
   disappearAfter: number;
   /** Only encrypted messages may be sent here (M15) */
   encrypted: boolean;
+  /** Encrypted groups: number of the current signed member list; 0 while there's none (M16) */
+  epoch: number;
   /** Set while a direct chat waits to be accepted */
   request: { from: string; to: string; count: number; declined: boolean } | null;
   people: Map<string, UserGate>;
@@ -48,6 +50,7 @@ export const loadAudiences = async (chatIds: string[]): Promise<ChatAudience[]> 
       admins: (chat.admins ?? []).map(String),
       disappearAfter: chat.disappearAfter ?? 0,
       encrypted: !!chat.encryptedAt,
+      epoch: chat.epoch ?? 0,
       request: chat.request
         ? {
             from: chat.request.from.toString(),

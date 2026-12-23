@@ -19,7 +19,17 @@ import {
 import api from "@/lib/axios";
 import { UPLOAD_TIMEOUT_MS } from "@/lib/config";
 import { chatCache } from "@/lib/chatCache";
-import { apiErrorMessage } from "@/lib/errors";
+import { isEncryptedGroup } from "@/lib/encryption";
+import { failureMessage } from "@/lib/errors";
+import {
+  leaveGroup,
+  removeFromGroup,
+  renameEncryptedGroup,
+  setEncryptedGroupPhoto,
+  setGroupAdmin,
+  useGroupFace,
+} from "@/lib/groups";
+import { useGroupStore } from "@/stores/groupStore";
 import { imageFileError } from "@/lib/messaging";
 import { useAuthStore } from "@/stores/authStore";
 import type { ApiResponse, IChat, IPublicUser, IUserSummary } from "@/types";
@@ -34,6 +44,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+
+import { GroupEncryption } from "./GroupEncryption";
 
 interface GroupDetailsProps {
   chat: IChat;
@@ -57,7 +69,11 @@ export function GroupDetails({
   const isAdmin = !!me && chat.admins.includes(me._id);
 
   const [renaming, setRenaming] = useState(false);
-  const [name, setName] = useState(chat.name ?? "");
+  const encrypted = isEncryptedGroup(chat);
+  const face = useGroupFace(chat._id, chat);
+  const view = useGroupStore((s) => s.views[chat._id]);
+  const waiting = new Set(view?.unconfirmed.map((u) => u.id));
+  const [name, setName] = useState(face.name);
   const [busy, setBusy] = useState<string | null>(null);
 
   const store = (updated: IChat | null | undefined) => {
@@ -73,18 +89,33 @@ export function GroupDetails({
     try {
       return await action();
     } catch (error) {
-      toast.error(apiErrorMessage(error, failure));
+      toast.error(failureMessage(error, failure));
       return null;
     } finally {
       setBusy(null);
     }
   }
 
+  /**
+   * The same for encrypted groups, where lib/groups.ts signs the change and stores the
+   * answer. Resolves to whether it worked.
+   */
+  const runSigned = async (key: string, action: () => Promise<unknown>, failure: string) =>
+    (await run(key, async () => (await action(), true), failure)) ?? false;
+
   async function saveName() {
     const trimmed = name.trim();
-    if (trimmed === chat.name) return setRenaming(false);
+    if (trimmed === face.name) return setRenaming(false);
     if (trimmed.length < 2)
       return toast.error("Use at least 2 characters for the group name");
+    if (encrypted) {
+      const ok = await runSigned(
+        "rename",
+        () => renameEncryptedGroup(chat._id, trimmed),
+        "Couldn't rename the group. Try again",
+      );
+      return void (ok && setRenaming(false));
+    }
     const res = await run(
       "rename",
       () =>
@@ -100,6 +131,13 @@ export function GroupDetails({
   async function changePhoto(file: File) {
     const error = imageFileError(file);
     if (error) return void toast.error(error);
+    if (encrypted) {
+      return void runSigned(
+        "photo",
+        () => setEncryptedGroupPhoto(chat._id, file),
+        "Couldn't change the group photo. Try again",
+      );
+    }
     const form = new FormData();
     form.append("image", file);
     const res = await run(
@@ -120,24 +158,39 @@ export function GroupDetails({
 
   async function setAdmin(member: IPublicUser, makeAdmin: boolean) {
     const url = `/chats/${chat._id}/admins/${member._id}`;
+    const failure = makeAdmin
+      ? "Couldn't make them an admin. Try again"
+      : "Couldn't remove them as admin. Try again";
+    if (encrypted) {
+      return void runSigned(
+        `admin:${member._id}`,
+        () => setGroupAdmin(chat._id, member._id, makeAdmin),
+        failure,
+      );
+    }
     const res = await run(
       `admin:${member._id}`,
       () =>
         makeAdmin
           ? api.put<ApiResponse<IChat>>(url)
           : api.delete<ApiResponse<IChat>>(url),
-      makeAdmin
-        ? "Couldn't make them an admin. Try again"
-        : "Couldn't remove them as admin. Try again",
+      failure,
     );
     if (res) store(res.data.data);
   }
 
   async function removeMember(member: IPublicUser) {
     if (
-      !window.confirm(`Remove ${member.name} from ${chat.name ?? "the group"}?`)
+      !window.confirm(`Remove ${member.name} from ${face.name}?`)
     )
       return;
+    if (encrypted) {
+      return void runSigned(
+        `remove:${member._id}`,
+        () => removeFromGroup(chat._id, member._id),
+        "Couldn't remove them. Try again",
+      );
+    }
     const res = await run(
       `remove:${member._id}`,
       () =>
@@ -150,6 +203,13 @@ export function GroupDetails({
   }
 
   async function cancelInvite(person: IUserSummary) {
+    if (encrypted) {
+      return void runSigned(
+        `invite:${person._id}`,
+        () => removeFromGroup(chat._id, person._id),
+        "Couldn't cancel the invite. Try again",
+      );
+    }
     const res = await run(
       `invite:${person._id}`,
       () =>
@@ -173,12 +233,16 @@ export function GroupDetails({
     const lastAdmin =
       isAdmin && chat.admins.length === 1 && chat.members.length > 1;
     const warning = lastAdmin
-      ? `Leave ${chat.name ?? "the group"}? You're the only admin, so the longest-standing member will become admin.`
-      : `Leave ${chat.name ?? "the group"}?`;
+      ? `Leave ${face.name}? You're the only admin, so the longest-standing member will become admin.`
+      : `Leave ${face.name}?`;
     if (!window.confirm(warning)) return;
     const res = await run(
       "leave",
-      () => api.delete(`/chats/${chat._id}/members/${me._id}`),
+      async () => {
+        if (encrypted) await leaveGroup(chat._id);
+        else await api.delete(`/chats/${chat._id}/members/${me._id}`);
+        return true;
+      },
       "Couldn't leave the group. Try again",
     );
     if (res) {
@@ -202,12 +266,12 @@ export function GroupDetails({
           <ImageUploadButton
             onFileSelect={changePhoto}
             isUploading={busy === "photo"}
-            previewUrl={chat.avatar || undefined}
-            name={chat.name}
+            previewUrl={face.avatar || undefined}
+            name={face.name}
             size="md"
           />
         ) : (
-          <UserAvatar name={chat.name ?? "Group"} avatar={chat.avatar} size="xl" />
+          <UserAvatar name={face.name} avatar={face.avatar} size="xl" />
         )}
 
         {renaming ? (
@@ -250,14 +314,14 @@ export function GroupDetails({
         ) : (
           <div className="flex max-w-full items-center gap-1">
             <h3 className="truncate font-heading text-lg font-semibold text-foreground">
-              {chat.name ?? "Group"}
+              {face.name}
             </h3>
             {isAdmin && (
               <Button
                 variant="ghost"
                 size="icon-sm"
                 onClick={() => {
-                  setName(chat.name ?? "");
+                  setName(face.name);
                   setRenaming(true);
                 }}
                 aria-label="Rename group"
@@ -305,6 +369,9 @@ export function GroupDetails({
                     {member.name}
                     {isSelf && <span className="text-muted-foreground"> (you)</span>}
                   </span>
+                  {waiting.has(member._id) && (
+                    <span className="shrink-0 text-xs text-destructive">Not confirmed</span>
+                  )}
                   {memberIsAdmin && (
                     <span className="shrink-0 text-xs text-muted-foreground">Admin</span>
                   )}
@@ -374,8 +441,10 @@ export function GroupDetails({
         </div>
       )}
 
-      {isAdmin && (
-        <div className="mt-4 border-t border-border px-4 pt-4">
+      <GroupEncryption chat={chat} />
+
+      {isAdmin && !encrypted && (
+        <div className="border-t border-border px-4 py-4">
           <SwitchRow
             title="Hide earlier messages"
             description="New members see only what's sent after they join"
@@ -387,7 +456,7 @@ export function GroupDetails({
       )}
 
       {/* Leave */}
-      <div className="mt-4 flex flex-col gap-1 border-t border-border px-2 pt-2 pb-4">
+      <div className="flex flex-col gap-1 border-t border-border px-2 pt-2 pb-4">
         {isAdmin && chat.admins.length > 1 && (
           <Button
             variant="ghost"

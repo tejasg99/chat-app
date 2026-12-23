@@ -20,6 +20,8 @@ import { signOut } from "@/lib/auth";
 import { IChat } from "@/types";
 import { useChats } from "@/hooks/useChats";
 import { useInvites } from "@/hooks/useInvites";
+import { faceOf } from "@/lib/groups";
+import { useGroupStore } from "@/stores/groupStore";
 import { useAuth } from "@/hooks/useAuth";
 import { useTheme } from "@/hooks/useTheme";
 import { ChatListItem } from "./ChatListItem";
@@ -68,10 +70,13 @@ export function ChatList() {
     if (error) toast.error("Couldn't load your chats. Check your connection");
   }, [error]);
 
+  const faces = useGroupStore((s) => s.faces);
   const term = search.trim().toLowerCase();
   const filtered = chats.filter((chat) => {
     if (!term) return true;
-    if (chat.type === "group") return chat.name?.toLowerCase().includes(term);
+    if (chat.type === "group") {
+      return faceOf(chat, faces[chat._id]).name.toLowerCase().includes(term);
+    }
     const other = chat.members.find((m) => m._id !== user?._id);
     return other?.name.toLowerCase().includes(term);
   });

@@ -1,5 +1,6 @@
 import type { OlmMachine, OtherUserIdentity } from "@matrix-org/matrix-sdk-crypto-wasm";
 import { toBase64, utf8, type Bytes } from "./bytes";
+import { Groups } from "./groups";
 import { openPayload, sealPayload, type Proof, type Readable } from "./payload";
 import { openIdentity, sealIdentity, type RecoveryKeys } from "./recovery";
 import type { CryptoAccount, ToDeviceEvent, Transport } from "./transport";
@@ -72,6 +73,8 @@ export interface EngineOptions {
   transport: Transport;
   /** IndexedDB store; in memory without it (tests) */
   store?: { name: string; key: Bytes };
+  /** Where it remembers which member list of a group it saw last. Survives reloads. */
+  notes?: { read(chatId: string): string | null; write(chatId: string, value: string | null): void };
 }
 
 /** Ten random capital letters and digits. */
@@ -86,6 +89,9 @@ export class E2eeEngine {
   /** Called when someone's identity changed */
   onIdentity: (userId: string) => void = () => {};
 
+  /** Encrypted groups */
+  readonly groups: Groups;
+
   private token: string | null = null;
   /** Which message id each opened message was shown under */
   private readonly shown = new Map<string, string>();
@@ -95,7 +101,31 @@ export class E2eeEngine {
     private readonly lib: CryptoLib,
     private readonly machine: OlmMachine,
     private readonly options: EngineOptions,
-  ) {}
+  ) {
+    this.groups = new Groups({
+      lib,
+      machine,
+      options,
+      exclusive: (work) => this.exclusive(work),
+      flush: () => this.flush(),
+      know: (ids, again) => this.know(ids, again),
+      keyOf: async (id) => {
+        const identity = await machine.getIdentity(this.user(id));
+        return identity ? masterKeyOf(identity.masterKey) : null;
+      },
+      other: (id) => this.other(id),
+      devicesOf: (id) => this.signedDevices(id),
+      share: (chatId, ids) => this.share(chatId, ids),
+      encryptEvent: (chatId, type, body) =>
+        machine.encryptRoomEvent(new lib.RoomId(room(chatId)), type, body),
+      decryptEvent: async (chatId, senderId, ciphertext) => {
+        const { event } = await this.open(chatId, "group", senderId, ciphertext);
+        return JSON.parse(event);
+      },
+      dropRoomKey: async (chatId) =>
+        void (await machine.invalidateGroupSession(new lib.RoomId(room(chatId)))),
+    });
+  }
 
   static async open(options: EngineOptions): Promise<E2eeEngine> {
     const lib = await loadCrypto();
@@ -111,7 +141,14 @@ export class E2eeEngine {
     // Devices never ask each other for old keys: the backup does that job
     machine.roomKeyRequestsEnabled = false;
     machine.roomKeyForwardingEnabled = false;
-    const engine = new E2eeEngine(lib, machine, options);
+    const notes = new Map<string, string>();
+    const engine = new E2eeEngine(lib, machine, {
+      notes: {
+        read: (id) => notes.get(id) ?? null,
+        write: (id, value) => void (value ? notes.set(id, value) : notes.delete(id)),
+      },
+      ...options,
+    });
     machine.registerRoomKeyUpdatedCallback(async () => engine.onKeys());
     machine.registerUserIdentityUpdatedCallback(async (id) =>
       engine.onIdentity(plainId(id.toString())),
@@ -447,6 +484,40 @@ export class E2eeEngine {
     await this.machine.markRequestAsSent(request.id, request.type, answer);
   }
 
+  /** Makes sure this device has these people's keys; `again` asks even if it does. */
+  private async know(userIds: string[], again = false): Promise<void> {
+    const tracked = await this.tracked();
+    const missing = [...new Set(userIds)].filter((id) => !tracked.has(mxid(id)));
+    if (again) await this.refreshPeople([...new Set(userIds)]);
+    else if (missing.length === 0) return;
+    else await this.machine.updateTrackedUsers(missing.map((id) => this.user(id)));
+    // Asks for everyone who's new, all at once. Until that's done the library holds up
+    // every question about them for two seconds
+    await this.flush();
+  }
+
+  /** Gives everyone's devices the key the next messages in this chat are encrypted with. */
+  private async share(chatId: string, userIds: string[]): Promise<void> {
+    const people = () => userIds.map((id) => this.user(id));
+    const claim = await this.machine.getMissingSessions(people());
+    if (claim) {
+      const answer = await this.options.transport.claimKeys(claim.body);
+      await this.machine.markRequestAsSent(claim.id, claim.type, answer);
+    }
+    const settings = new this.lib.EncryptionSettings();
+    // Only devices their owner signed: the server can't slip one in
+    settings.sharingStrategy = this.lib.CollectStrategy.identityBasedStrategy();
+    const requests = await this.machine.shareRoomKey(
+      new this.lib.RoomId(room(chatId)),
+      people(),
+      settings,
+    );
+    for (const request of requests) {
+      await this.sendToDevice(request.event_type, request.txn_id, request.body);
+      await this.machine.markRequestAsSent(request.id, request.type, "{}");
+    }
+  }
+
   // ─── Messages ───────────────────────────────────────────────────────────────
 
   /** Encrypts for all of the other person's devices and your own. */
@@ -457,38 +528,20 @@ export class E2eeEngine {
     content: Readable,
   ): Promise<Envelope> {
     return this.exclusive(async () => {
-      const { transport, userId } = this.options;
-      const people = () => [this.user(userId), this.user(peerId)];
+      const { userId } = this.options;
       if (!(await this.tracked()).has(mxid(peerId))) await this.refreshPeople([userId, peerId]);
       await this.flush();
 
-      if ((await this.peerDevices(peerId)) === 0) {
+      if ((await this.signedDevices(peerId)).length === 0) {
         // Perhaps they've only just set up: ask once more before giving up
         await this.refreshPeople([peerId]);
-        if ((await this.peerDevices(peerId)) === 0) throw new PeerUnavailableError("no-device");
+        if ((await this.signedDevices(peerId)).length === 0) throw new PeerUnavailableError("no-device");
       }
       if ((await this.other(peerId))?.hasVerificationViolation()) {
         throw new PeerUnavailableError("changed");
       }
 
-      const claim = await this.machine.getMissingSessions(people());
-      if (claim) {
-        const answer = await transport.claimKeys(claim.body);
-        await this.machine.markRequestAsSent(claim.id, claim.type, answer);
-      }
-      const settings = new this.lib.EncryptionSettings();
-      // Only devices their owner signed: the server can't slip one in
-      settings.sharingStrategy = this.lib.CollectStrategy.identityBasedStrategy();
-      const shares = await this.machine.shareRoomKey(
-        new this.lib.RoomId(room(chatId)),
-        people(),
-        settings,
-      );
-      for (const share of shares) {
-        await this.sendToDevice(share.event_type, share.txn_id, share.body);
-        await this.machine.markRequestAsSent(share.id, share.type, "{}");
-      }
-
+      await this.share(chatId, [userId, peerId]);
       const { body, commitment } = await sealPayload(clientId, content);
       const ciphertext = await this.machine.encryptRoomEvent(
         new this.lib.RoomId(room(chatId)),
@@ -503,9 +556,28 @@ export class E2eeEngine {
     return (await this.machine.getIdentity(this.user(peerId))) as OtherUserIdentity | undefined;
   }
 
-  private async peerDevices(peerId: string): Promise<number> {
-    const devices = await this.machine.getUserDevices(this.user(peerId));
-    return devices.devices().filter((d) => d.isCrossSignedByOwner()).length;
+  private async signedDevices(userId: string): Promise<string[]> {
+    const devices = await this.machine.getUserDevices(this.user(userId));
+    return devices
+      .devices()
+      .filter((d) => d.isCrossSignedByOwner())
+      .map((d) => d.deviceId.toString());
+  }
+
+  private open(chatId: string, id: string, senderId: string, ciphertext: string) {
+    const event = {
+      type: "m.room.encrypted",
+      room_id: room(chatId),
+      event_id: `$${id}`,
+      sender: mxid(senderId),
+      origin_server_ts: 1,
+      content: JSON.parse(ciphertext),
+    };
+    return this.machine.decryptRoomEvent(
+      JSON.stringify(event),
+      new this.lib.RoomId(room(chatId)),
+      this.trust,
+    );
   }
 
   async decrypt(message: SealedMessage): Promise<Opened> {
@@ -513,21 +585,11 @@ export class E2eeEngine {
     const once = `${message.chatId}|${message.senderId}|${message.clientId}`;
     const shownAs = this.shown.get(once);
     if (shownAs && shownAs !== message.id) return { status: "failed", reason: "tampered" };
-    const event = JSON.stringify({
-      type: "m.room.encrypted",
-      room_id: room(message.chatId),
-      event_id: `$${message.id}`,
-      sender: mxid(message.senderId),
-      origin_server_ts: 1,
-      content: JSON.parse(message.ciphertext),
-    });
     try {
-      const opened = await this.machine.decryptRoomEvent(
-        event,
-        new this.lib.RoomId(room(message.chatId)),
-        this.trust,
-      );
-      const read = await openPayload(JSON.parse(opened.event).content, message);
+      const { chatId, id, senderId, ciphertext } = message;
+      const opened = await this.open(chatId, id, senderId, ciphertext);
+      const { type, content } = JSON.parse(opened.event);
+      const read = type === "c2v.message" ? await openPayload(content, message) : null;
       if (!read) return { status: "failed", reason: "tampered" };
       this.shown.set(once, message.id);
       const { color } = opened.shieldState(false);
@@ -570,7 +632,7 @@ export class E2eeEngine {
     const { userId } = this.options;
     let theirs = await this.other(peerId);
     if (!theirs) {
-      await this.exclusive(() => this.refreshPeople([userId, peerId]));
+      await this.exclusive(() => this.know([userId, peerId], true));
       theirs = await this.other(peerId);
     }
     const mine = await this.machine.getIdentity(this.user(userId));

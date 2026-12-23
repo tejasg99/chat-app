@@ -17,7 +17,7 @@ import {
 import { ProfilePanel } from "@/components/user/ProfilePanel";
 import { AddMembersModal } from "@/components/modals/AddMembersModal";
 import { GroupDetails } from "./GroupDetails";
-import { EncryptionDetails } from "./EncryptionDetails";
+import { EncryptionDetails, MemberSecurity } from "./EncryptionDetails";
 
 /** Wide enough for list · conversation · details side by side */
 export const WIDE_QUERY = "(min-width: 1280px)";
@@ -61,6 +61,7 @@ export function DetailsPanel({ chat }: { chat: IChat }) {
   const isGroup = chat.type === "group";
   const other = chat.members.find((m) => m._id !== me?._id);
   const personId = profileId ?? (isGroup ? null : (other?._id ?? null));
+  const member = chat.members.find((m) => m._id === profileId);
   const title = personId ? (isGroup ? "Member" : "Profile") : "Group info";
   const isAdmin = !!me && chat.admins.includes(me._id);
 
@@ -85,6 +86,9 @@ export function DetailsPanel({ chat }: { chat: IChat }) {
             <ProfilePanel key={personId} userId={personId} />
             {!isGroup && other && !other.deleted && !chat.request && (
               <EncryptionDetails chat={chat} peer={other} />
+            )}
+            {isGroup && chat.encryptedAt && member && member._id !== me?._id && (
+              <MemberSecurity peer={member} />
             )}
           </>
         ) : (

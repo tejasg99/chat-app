@@ -61,6 +61,8 @@ export interface IUser extends Document {
   privacy?: Partial<PrivacySettings>;
   /** Encrypted chats are set up: people can write to them encrypted (M15) */
   e2ee?: boolean;
+  /** ...and every app they use can handle encrypted groups too (M16) */
+  e2eeGroups?: boolean;
   /** Set when the owner deleted the account (the document stays, anonymised) */
   deletedAt?: Date | null;
   createdAt: Date;
@@ -167,6 +169,16 @@ export interface IGroupInvite {
   at: Date;
 }
 
+/** An encrypted group's name and photo, as the server holds them */
+export interface IGroupProfile {
+  /** Megolm ciphertext, like a message's */
+  ciphertext: string;
+  /** Whose device encrypted it */
+  by: Types.ObjectId;
+  /** The photo, encrypted in the browser */
+  image?: StoredPhoto;
+}
+
 export interface IChat extends Document {
   _id: Types.ObjectId;
   type: ChatType;
@@ -188,8 +200,12 @@ export interface IChat extends Document {
   hideHistory?: boolean;
   /** Seconds each new message lives; missing is off */
   disappearAfter?: number;
-  /** Direct chats: every message since then is encrypted. Never turned off again (M15) */
+  /** Every message since then is encrypted. Never turned off again (M15, groups M16) */
   encryptedAt?: Date;
+  /** Encrypted groups: which signed member list is current (groupRoster.model.ts); 0 is none yet */
+  epoch?: number;
+  /** Encrypted groups: the name and photo, readable only by the people in the member list */
+  profile?: IGroupProfile;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -217,7 +233,7 @@ export type SystemEvent =
   | "random_match"
   /** `actor` set the disappearing-message timer to `value` seconds ("0" is off) */
   | "timer_changed"
-  /** `actor` turned on encryption for this direct chat, or started it that way (M15) */
+  /** `actor` turned on encryption for this chat, or started it that way (M15) */
   | "encryption_on"
   /** `actor` started over with new keys, so their security number is a new one */
   | "keys_changed";
@@ -306,10 +322,13 @@ export interface CreateDirectChatInput {
 }
 
 export interface CreateGroupChatInput {
-  name: string;
+  /** Left out for an encrypted group: the server isn't told */
+  name?: string;
   members: string[];
   createdBy: string;
   hideHistory?: boolean;
+  /** Starts encrypted. Nothing can be sent until its creator signs the member list (M16). */
+  encrypted?: boolean;
 }
 
 export interface SendMessageInput {
@@ -321,6 +340,8 @@ export interface SendMessageInput {
   image?: StoredPhoto;
   /** Instead of `content`, in an encrypted chat. Needs a clientId. */
   encrypted?: EncryptedBody;
+  /** Encrypted groups: the member list it was encrypted for */
+  epoch?: number;
   /** Client-made id that makes retries idempotent */
   clientId?: string;
 }
@@ -481,15 +502,36 @@ export interface ChatDTO {
   disappearAfter: number;
   /** When encryption was turned on; messages before that aren't encrypted. null: it's off. */
   encryptedAt: string | null;
-  /** Encryption is off and could be turned on: both people have it set up */
+  /** Encryption is off and could be turned on: everyone here has it set up. In groups, for admins. */
   canEncrypt?: true;
+  /** Groups that aren't encrypted, for admins: people whose app isn't ready for it */
+  encryptionWaitsFor?: UserSummaryDTO[];
+  /** Encrypted groups: number of the current signed member list */
+  epoch?: number;
+  /** Encrypted groups: the encrypted name and photo, and who encrypted them */
+  profile?: GroupProfileDTO | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface GroupProfileDTO {
+  ciphertext: string;
+  by: string;
+}
+
+/** One signed member list. Clients check the signature; the server can't make one. */
+export interface GroupRosterDTO {
+  epoch: number;
+  /** JSON, exactly as it was signed */
+  body: string;
+  signature: string;
 }
 
 /** A group you've been asked into. No members or messages until you accept. */
 export interface GroupInviteDTO {
   chatId: string;
+  /** Encrypted groups: the name is empty, and in here for the invited person's device */
+  profile?: GroupProfileDTO | null;
   name: string;
   avatar: string;
   memberCount: number;
@@ -590,7 +632,10 @@ export interface ReceiptPayload {
 /** "me": hide it from yourself. "everyone": wipe it for the whole chat. */
 export type DeleteScope = "me" | "everyone";
 
-export type SendMessageAck = { ok: true; message: MessageDTO } | { ok: false; error: string };
+export type SendMessageAck =
+  | { ok: true; message: MessageDTO }
+  /** `code` is there when the app can do something about it, e.g. "roster_changed" */
+  | { ok: false; error: string; code?: string };
 export type MessageAck = SendMessageAck;
 /** Reply to `match:find`: paired now, or waiting for someone to ask */
 export type MatchAck =
@@ -663,7 +708,7 @@ export interface ClientToServerEvents {
   ) => void;
   "message:delete": (data: { messageId: string; chatId: string; scope?: DeleteScope }) => void;
   "message:edit": (
-    data: { messageId: string; content?: string; encrypted?: EncryptedBody },
+    data: { messageId: string; content?: string; encrypted?: EncryptedBody; epoch?: number },
     ack?: (res: MessageAck) => void,
   ) => void;
   "message:read": (data: { chatId: string }) => void;
