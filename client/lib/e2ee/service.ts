@@ -1,9 +1,18 @@
 import { E2eeEngine, PeerUnavailableError, type Envelope, type Opened } from "./engine";
 import type { PeerSafety, SealedMessage } from "./engine";
+import {
+  GroupError,
+  type GroupChange,
+  type GroupProfile,
+  type GroupRef,
+  type GroupView,
+  type SealedProfile,
+  type SignedRoster,
+} from "./groups";
 import type { Readable } from "./payload";
 import { recoveryKeys } from "./recovery";
 import type { CryptoAccount, Transport } from "./transport";
-import { forgetDevice, loadDevice, prepareDevice } from "./vault";
+import { forgetDevice, groupNotes, loadDevice, prepareDevice } from "./vault";
 
 /**
  * Encryption for the whole browser. The library's database can't be used by two tabs at
@@ -32,7 +41,7 @@ export interface EncryptionState {
 export class EncryptionError extends Error {
   constructor(
     message: string,
-    /** "no-device", "changed", or the API's own code such as "reauth_required" */
+    /** "no-device", "changed", a GroupError's, or the API's own such as "reauth_required" */
     readonly code: string = "failed",
   ) {
     super(message);
@@ -47,6 +56,15 @@ export interface Actions {
   safety(peerId: string): PeerSafety;
   verifyPeer(peerId: string): void;
   acceptPeer(peerId: string): void;
+  /** An encrypted group: its name, and whether its member list checks out */
+  group(ref: GroupRef): GroupView;
+  encryptGroup(ref: GroupRef, clientId: string, content: Readable): Envelope & { epoch: number };
+  /** The next member list, for the server to store with the change it's for */
+  signGroup(ref: GroupRef, change: GroupChange): SignedRoster;
+  /** Go on with a member list this device couldn't check */
+  acceptGroup(ref: GroupRef): void;
+  /** The name and photo of a group you're only invited to */
+  openGroupProfile(chatId: string, profile: SealedProfile): GroupProfile | null;
   setup(phrase: string, replace: boolean): void;
   /** False: that's a phrase, but not this account's */
   unlock(phrase: string): boolean;
@@ -110,6 +128,8 @@ export class EncryptionService {
   private readonly channel: BroadcastChannel;
   private readonly waiting = new Map<string, Pending>();
   private readonly aborter = new AbortController();
+  /** Read when this tab takes the lead: the one before it may have written since */
+  private notes: ReturnType<typeof groupNotes> | undefined;
   private release: () => void = () => {};
   private leader = false;
   private stopped = false;
@@ -137,6 +157,7 @@ export class EncryptionService {
     if (this.stopped) return;
     const over = new Promise<void>((resolve) => (this.release = resolve));
     this.leader = true;
+    this.notes = groupNotes(this.options.userId);
     this.reopen();
     this.post({ kind: "leader" });
     for (const [id, call] of [...this.waiting]) {
@@ -225,6 +246,7 @@ export class EncryptionService {
     if (error instanceof PeerUnavailableError) {
       return new EncryptionError(error.message, error.reason);
     }
+    if (error instanceof GroupError) return new EncryptionError(error.message, error.code);
     const said = this.options.describe?.(error);
     return new EncryptionError(said?.message ?? "Encryption failed. Try again", said?.code);
   }
@@ -291,7 +313,7 @@ export class EncryptionService {
         if (device) await forgetDevice(userId);
         return this.setState(account.enabled ? "locked" : "off");
       }
-      const engine = await E2eeEngine.open({ userId, transport, ...device });
+      const engine = await E2eeEngine.open({ userId, transport, notes: this.notes, ...device });
       if (!(await engine.holdsIdentity(account.masterKey))) {
         engine.close();
         await forgetDevice(userId);
@@ -384,6 +406,23 @@ export class EncryptionService {
       case "acceptPeer":
         await engine.acceptPeer(...(args as Args<"acceptPeer">));
         return this.changed();
+      case "group":
+        return engine.groups.view(...(args as Args<"group">));
+      case "encryptGroup": {
+        const envelope = await engine.groups.encrypt(...(args as Args<"encryptGroup">));
+        this.backUpSoon();
+        return envelope;
+      }
+      case "signGroup": {
+        const signed = await engine.groups.sign(...(args as Args<"signGroup">));
+        this.backUpSoon(); // The key of the group's name
+        return signed;
+      }
+      case "acceptGroup":
+        await engine.groups.accept(...(args as Args<"acceptGroup">));
+        return this.changed();
+      case "openGroupProfile":
+        return engine.groups.openProfile(...(args as Args<"openGroupProfile">));
       case "changePhrase": {
         const [phrase] = args as Args<"changePhrase">;
         await engine.changeRecovery(await recoveryKeys(phrase, this.options.userId));
@@ -409,7 +448,7 @@ export class EncryptionService {
   private async addDevice(join: (engine: E2eeEngine) => Promise<boolean>): Promise<boolean> {
     const { userId, transport } = this.options;
     const device = await prepareDevice(userId);
-    const engine = await E2eeEngine.open({ userId, transport, ...device });
+    const engine = await E2eeEngine.open({ userId, transport, notes: this.notes, ...device });
     let joined = false;
     try {
       joined = await join(engine);

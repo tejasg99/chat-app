@@ -26,7 +26,7 @@ const notFound = () => new ApiError(404, "Photo not found");
 const FETCH_TIMEOUT_MS = 15_000;
 
 /** What serving a photo needs: where the file is */
-export type PhotoSource = Pick<IMessage, "_id" | "image" | "content">;
+export type PhotoSource = Pick<IMessage, "image" | "content"> & { _id: unknown };
 
 /** The photo, if `viewerId` may see it right now. Else 404, whatever the reason. */
 const requirePhoto = async ({ messageId, viewerId, scope }: PhotoLink): Promise<PhotoSource> => {

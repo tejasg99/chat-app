@@ -8,7 +8,7 @@ import {
 } from "../../services/message.service.ts";
 import { toggleReactionService } from "../../services/reaction.service.ts";
 import { chatRoom, toUsers } from "../realtime.ts";
-import { guardEvent, ackOf, clientError } from "../guard.ts";
+import { guardEvent, ackOf, clientError, errorCode } from "../guard.ts";
 import { logger } from "../../utils/logger.ts";
 import type {
   ServerToClientEvents,
@@ -47,8 +47,8 @@ export const registerChatHandlers = (_io: IoType, socket: SocketType): void => {
   const inChat = (chatId: string): boolean => socket.rooms.has(chatRoom(chatId));
 
   /** Reports a failure through the ack if there is one, else as an `error` event. */
-  const fail = (reply: ((res: MessageAck) => void) | undefined, message: string) => {
-    if (reply) reply({ ok: false, error: message });
+  const fail = (reply: ((res: MessageAck) => void) | undefined, message: string, code?: string) => {
+    if (reply) reply({ ok: false, error: message, ...(code && { code }) });
     else socket.emit("error", { message });
   };
 
@@ -68,6 +68,7 @@ export const registerChatHandlers = (_io: IoType, socket: SocketType): void => {
         senderId: userId,
         content: data.content ?? "",
         encrypted: data.encrypted,
+        epoch: data.epoch,
         // Text, or encrypted: the schema refuses anything else (S2)
         type: "text",
         replyTo: data.replyTo,
@@ -75,7 +76,7 @@ export const registerChatHandlers = (_io: IoType, socket: SocketType): void => {
       });
       reply?.({ ok: true, message });
     } catch (error) {
-      fail(reply, clientError("message:send", error));
+      fail(reply, clientError("message:send", error), errorCode(error));
     }
   });
 
@@ -90,7 +91,7 @@ export const registerChatHandlers = (_io: IoType, socket: SocketType): void => {
       const message = await editMessageService(guard.data.messageId, userId, guard.data);
       reply?.({ ok: true, message });
     } catch (error) {
-      fail(reply, clientError("message:edit", error));
+      fail(reply, clientError("message:edit", error), errorCode(error));
     }
   });
 

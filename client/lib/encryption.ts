@@ -3,9 +3,10 @@ import { UPLOAD_TIMEOUT_MS } from "@/lib/config";
 import { apiErrorMessage } from "@/lib/errors";
 import { useEncryptionStore } from "@/stores/encryptionStore";
 import type { Opened, SealedMessage } from "@/lib/e2ee/engine";
-import type { PhotoInfo, Proof } from "@/lib/e2ee/payload";
+import type { GroupRef } from "@/lib/e2ee/groups";
+import type { PhotoInfo, Proof, Readable as Content } from "@/lib/e2ee/payload";
 import type { Actions, EncryptionService } from "@/lib/e2ee/service";
-import type { ApiResponse, IChat, IMessage, IReplyTo } from "@/types";
+import type { ApiResponse, IChat, IEncryptedBody, IMessage, IReplyTo } from "@/types";
 
 /*
  * Encrypted chats, as the rest of the app uses them. The code that does it
@@ -86,11 +87,12 @@ export async function finishBackup(): Promise<void> {
 
 /** After signing out on purpose: this browser forgets its keys. */
 export async function forgetEncryption(userId: string): Promise<void> {
-  const [running, { forgetDevice }] = await Promise.all([
+  const [running, { forgetDevice, forgetGroupNotes }] = await Promise.all([
     service?.catch(() => null),
     import("@/lib/e2ee/vault"),
   ]);
   await running?.stop();
+  forgetGroupNotes(userId);
   await forgetDevice(userId);
 }
 
@@ -106,13 +108,34 @@ function pins(userId: string): Record<string, string> {
   }
 }
 
+/** In place of a person's id: who's in a group changes, and has its own checks (e2ee/groups.ts) */
+const GROUP = "group";
+
+export const isEncryptedGroup = (chat: Pick<IChat, "type" | "encryptedAt">): boolean =>
+  chat.type === "group" && !!chat.encryptedAt;
+
+/** An encrypted group as the server describes it, for the engine to check. */
+export const groupRef = (chat: IChat): GroupRef => ({
+  chatId: chat._id,
+  members: chat.members.map((m) => m._id),
+  admins: chat.admins,
+  invited: (chat.invited ?? []).map((p) => p._id),
+  epoch: chat.epoch ?? 0,
+  profile: chat.profile ?? null,
+});
+
+const encryptedWith = (chat: IChat, userId: string): string | undefined => {
+  if (!chat.encryptedAt) return undefined;
+  return chat.type === "group" ? GROUP : chat.members.find((m) => m._id !== userId)?._id;
+};
+
 /** Remembers that a chat is encrypted and with whom, so the server can't take it back. */
 export function pinChats(chats: IChat[] | undefined, userId: string): void {
   const known = pins(userId);
   const next = { ...known };
   for (const chat of chats ?? []) {
-    const peer = chat.members.find((m) => m._id !== userId);
-    if (chat.encryptedAt && peer && !next[chat._id]) next[chat._id] = peer._id;
+    const peer = encryptedWith(chat, userId);
+    if (peer && !next[chat._id]) next[chat._id] = peer;
   }
   if (Object.keys(next).length === Object.keys(known).length) return;
   try {
@@ -130,18 +153,27 @@ export function encryptFor(
   chatId: string,
   chat: IChat | undefined,
   userId: string,
-): string | null {
+): string | GroupRef | null {
   const pinned = pins(userId)[chatId];
-  const peer = chat?.encryptedAt
-    ? chat.members.find((m) => m._id !== userId)?._id
-    : undefined;
+  const peer = chat && encryptedWith(chat, userId);
   if (!chat && !pinned) return null;
   if (!chat) throw new Error("This chat hasn't loaded yet. Try again");
   if (pinned && peer !== pinned) {
     throw new Error("This chat was encrypted, but the server no longer says so. Nothing was sent");
   }
-  return peer ?? null;
+  return peer === GROUP ? groupRef(chat) : (peer ?? null);
 }
+
+/** Encrypts a message for whoever `encryptFor` named. Groups add which member list it's for. */
+export const encryptMessage = (
+  chatId: string,
+  to: string | GroupRef,
+  clientId: string,
+  content: Content,
+): Promise<IEncryptedBody & { epoch?: number }> =>
+  typeof to === "string"
+    ? encryption("encrypt", chatId, to, clientId, content)
+    : encryption("encryptGroup", to, clientId, content);
 
 // ─── Reading messages ─────────────────────────────────────────────────────────
 
@@ -281,10 +313,18 @@ interface ExportedMessage {
 }
 
 /** Puts readable text in place of the encrypted messages in "Export my data". */
-export async function decryptExport<T extends { messages?: ExportedMessage[] }>(
-  data: T,
+export async function decryptExport<
+  T extends { messages?: ExportedMessage[]; chats?: { _id: string; name?: string }[] },
+>(
+  exported: T,
   userId: string,
+  /** Names of encrypted groups, which only this device knows */
+  groupNames: Record<string, string> = {},
 ): Promise<T> {
+  const chats = exported.chats?.map((c) =>
+    !c.name && groupNames[c._id] ? { ...c, name: groupNames[c._id] } : c,
+  );
+  const data = chats ? { ...exported, chats } : exported;
   if (!data.messages?.some((m) => m.encrypted)) return data;
   const messages = [];
   for (const message of data.messages) {

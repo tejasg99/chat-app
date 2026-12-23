@@ -10,7 +10,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import api from "@/lib/axios";
 import { ApiResponse, IChat, ISearchUser } from "@/types";
 import { chatCache } from "@/lib/chatCache";
+import { failureMessage } from "@/lib/errors";
+import { createEncryptedGroup } from "@/lib/groups";
 import { useAuthStore } from "@/stores/authStore";
+import { useEncryptionStore } from "@/stores/encryptionStore";
 
 import {
   Dialog,
@@ -81,24 +84,27 @@ export function NewGroupChatModal({
 
     setCreating(true);
     try {
-      const { data } = await api.post<ApiResponse<IChat>>("/chats/group", {
-        name: groupName.trim(),
-        members: selectedUsers.map((u) => u._id),
-      });
-      if (!data.data) throw new Error(data.message);
-
-      const chat = data.data;
-      // The server already subscribed our sockets to the new chat's room
-      chatCache(queryClient).upsertChat(chat);
+      const name = groupName.trim();
+      const members = selectedUsers.map((u) => u._id);
+      // Encrypted when everyone in it can be, so the name isn't sent until that's known
+      const canEncrypt = useEncryptionStore.getState().status === "ready";
+      let chat = canEncrypt ? await createEncryptedGroup(name, members) : null;
+      if (!chat) {
+        const { data } = await api.post<ApiResponse<IChat>>("/chats/group", { name, members });
+        if (!data.data) throw new Error(data.message);
+        chat = data.data;
+        // The server already subscribed our sockets to the new chat's room
+        chatCache(queryClient).upsertChat(chat);
+        if (canEncrypt) {
+          toast.message("This group isn't encrypted: not everyone has encrypted chats set up");
+        }
+      }
 
       onOpenChange(false);
       resetForm();
       router.push(`/chats/${chat._id}`);
     } catch (err: unknown) {
-      const message =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "Couldn't create the group. Try again";
-      toast.error(message);
+      toast.error(failureMessage(err, "Couldn't create the group. Try again"));
     } finally {
       setCreating(false);
     }

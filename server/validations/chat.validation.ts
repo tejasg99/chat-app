@@ -6,24 +6,30 @@ export const createDirectChatSchema = z.object({
   targetUserId: objectIdSchema,
 });
 
-export const createGroupChatSchema = z.object({
-  name: z
-    .string({ error: "Group name is required" })
-    .trim()
-    .min(2, "Group name must be at least 2 characters")
-    .max(100, "Group name cannot exceed 100 characters"),
-  members: z
-    .array(objectIdSchema)
-    .min(2, "A group must have at least 2 other members")
-    .max(49, "A group cannot exceed 50 members"),
-  hideHistory: z.boolean().optional(),
-});
-
 const groupName = z
   .string({ error: "Group name is required" })
   .trim()
   .min(2, "Group name must be at least 2 characters")
   .max(100, "Group name cannot exceed 100 characters");
+
+const groupMembers = z
+  .array(objectIdSchema)
+  .min(2, "A group must have at least 2 other members")
+  .max(49, "A group cannot exceed 50 members");
+
+export const createGroupChatSchema = z
+  .object({
+    name: groupName.optional(),
+    members: groupMembers,
+    hideHistory: z.boolean().optional(),
+    encrypted: z.boolean().default(false),
+  })
+  .superRefine(({ name, encrypted }, ctx) => {
+    const fail = (message: string) => ctx.addIssue({ code: "custom", message, path: ["name"] });
+    if (!encrypted && name === undefined) fail("Group name is required");
+    // It stays between the members (M16): one that's sent along is a client's mistake
+    if (encrypted && name !== undefined) fail("An encrypted group's name isn't sent");
+  });
 
 export const updateGroupSchema = z
   .object({ name: groupName.optional(), hideHistory: z.boolean().optional() })
@@ -46,7 +52,7 @@ const messageContent = z
   .max(5000, "Message cannot exceed 5000 characters");
 
 /** Base64 of 32 bytes */
-const base64Of32 = z.string().regex(/^[A-Za-z0-9+/]{43}=$/, "Invalid encrypted message");
+export const base64Of32 = z.string().regex(/^[A-Za-z0-9+/]{43}=$/, "Invalid encrypted message");
 
 /**
  * Megolm ciphertext as the library writes it. Kept as text, written out again with the
@@ -66,7 +72,7 @@ const megolm = z.object({
     .regex(/^[A-Za-z0-9+/-]{1,64}=*$/)
     .optional(),
 });
-const ciphertext = z
+export const ciphertext = z
   .string({ error: "Invalid encrypted message" })
   .max(50_000, "That message is too long to encrypt")
   .transform((text, ctx) => {
@@ -97,6 +103,9 @@ const needsClientId = (value: { encrypted?: unknown; clientId?: string }, ctx: z
   }
 };
 
+/** Which member list a message to an encrypted group was encrypted for (M16) */
+const epoch = z.coerce.number().int().min(1);
+
 const sendMessageFields = z.object({
   content: messageContent.optional(),
   encrypted: encryptedBody.optional(),
@@ -105,6 +114,7 @@ const sendMessageFields = z.object({
   type: z.literal("text", { error: "Only text messages can be sent here" }).default("text"),
   replyTo: objectIdSchema.optional(),
   clientId: clientIdSchema.optional(),
+  epoch: epoch.optional(),
 });
 export const sendMessageSchema = sendMessageFields
   .superRefine(needsBody)
@@ -124,11 +134,13 @@ export const sealedPhotoSchema = imageMessageSchema.extend({
   clientId: clientIdSchema,
   ciphertext,
   commitment: base64Of32,
+  epoch: epoch.optional(),
 });
 
 const editMessageFields = z.object({
   content: messageContent.optional(),
   encrypted: encryptedBody.optional(),
+  epoch: epoch.optional(),
 });
 export const editMessageSchema = editMessageFields.superRefine(needsBody);
 export const socketEditSchema = editMessageFields

@@ -1,5 +1,8 @@
 import type { RequestHandler } from "express";
-import { assertCanChangeGroupAvatar } from "../services/chat.service.ts";
+import {
+  assertCanChangeGroupAvatar,
+  assertCanChangeGroupProfile,
+} from "../services/chat.service.ts";
 import { requireCanSend } from "../services/message.service.ts";
 import { discardBody } from "../utils/discardBody.ts";
 
@@ -22,3 +25,4 @@ const allowIf =
 
 export const canPostInChat = allowIf(requireCanSend);
 export const canChangeGroupPhoto = allowIf(assertCanChangeGroupAvatar);
+export const canChangeGroupProfile = allowIf(assertCanChangeGroupProfile);

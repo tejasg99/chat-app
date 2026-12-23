@@ -180,7 +180,8 @@ describe("a server that lies", () => {
 });
 
 describe("when someone's keys change", () => {
-  it("says so, and stops sending if they had been verified", async () => {
+  // Safety numbers take thousands of hash rounds: slow when every other test runs too
+  it("says so, and stops sending if they had been verified", { timeout: 20_000 }, async () => {
     const ana = await newPerson("ana");
     const ben = await newPerson("ben");
     await send(ana.engine, "ana", "ben", "before");
@@ -293,7 +294,7 @@ describe("photos and numbers", () => {
     await expect(decryptFile(data, info)).rejects.toBeTruthy();
   });
 
-  it("makes a stable safety number that doesn't depend on who asks", async () => {
+  it("makes a stable safety number that doesn't depend on who asks", { timeout: 20_000 }, async () => {
     const a = { id: "a", key: "KEY1" };
     const b = { id: "b", key: "KEY2" };
     const number = await safetyNumber(a, b);

@@ -1,3 +1,4 @@
+import type { RosterEntry } from "@/lib/e2ee/roster";
 import type {
   BackedUpKey,
   CryptoAccount,
@@ -44,7 +45,21 @@ export class FakeCryptoServer {
   deliver: (events: ToDeviceEvent[]) => ToDeviceEvent[] = (events) => events;
   /** Opening an account fails while this is set */
   offline = false;
+  /** Signed member lists by chat. Tests may tamper with them. */
+  rosters = new Map<string, RosterEntry[]>();
   private n = 0;
+
+  /** Stores a group's next member list; only one of two for the same place gets in. */
+  commit(chatId: string, { body, signature }: { body: string; signature: string }): number {
+    this.seen.push(body);
+    const lists = this.rosters.get(chatId) ?? [];
+    const { epoch } = JSON.parse(body) as { epoch: number };
+    if (epoch !== lists.length + 1) {
+      throw Object.assign(new Error("roster_changed"), { response: { status: 409 } });
+    }
+    this.rosters.set(chatId, [...lists, { epoch, body, signature }]);
+    return epoch;
+  }
 
   account(userId: string): Account {
     if (!this.accounts.has(userId)) {
@@ -266,6 +281,10 @@ export class FakeCryptoServer {
         events: me.devices.get(id)?.inbox ?? [],
         next: null,
       }),
+      roster: async (chatId, since) => {
+        const lists = this.rosters.get(chatId) ?? [];
+        return since ? lists.filter((l) => l.epoch >= since).slice(0, 100) : lists.slice(-1);
+      },
       removeDevice: async () => {
         me.devices.delete(mine);
         changed();

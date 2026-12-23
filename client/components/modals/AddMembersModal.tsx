@@ -9,6 +9,9 @@ import { Loader2 } from "lucide-react";
 import api from "@/lib/axios";
 import { ApiResponse, IChat, ISearchUser } from "@/types";
 import { chatCache } from "@/lib/chatCache";
+import { isEncryptedGroup } from "@/lib/encryption";
+import { failureMessage } from "@/lib/errors";
+import { addToGroup, useGroupFace } from "@/lib/groups";
 import { useAuthStore } from "@/stores/authStore";
 
 import {
@@ -36,6 +39,7 @@ export function AddMembersModal({
   const currentUser = useAuthStore((s) => s.user);
   const queryClient = useQueryClient();
 
+  const { name } = useGroupFace(chat._id, chat);
   const [search, setSearch] = useState("");
   const [selectedUsers, setSelectedUsers] = useState<ISearchUser[]>([]);
   const [adding, setAdding] = useState(false);
@@ -81,21 +85,23 @@ export function AddMembersModal({
     if (selectedUsers.length === 0) return;
     setAdding(true);
     try {
-      const { data } = await api.post<ApiResponse<IChat>>(
-        `/chats/${chat._id}/members`,
-        { members: selectedUsers.map((u) => u._id) },
-      );
-      if (!data.data) throw new Error(data.message);
+      const members = selectedUsers.map((u) => u._id);
+      if (isEncryptedGroup(chat)) {
+        await addToGroup(chat._id, members);
+      } else {
+        const { data } = await api.post<ApiResponse<IChat>>(
+          `/chats/${chat._id}/members`,
+          { members },
+        );
+        if (!data.data) throw new Error(data.message);
 
-      // Everyone else gets chat:updated; update our copy from the response
-      chatCache(queryClient).upsertChat(data.data);
+        // Everyone else gets chat:updated; update our copy from the response
+        chatCache(queryClient).upsertChat(data.data);
+      }
 
       handleClose();
     } catch (err: unknown) {
-      const message =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? "Couldn't add them. Try again";
-      toast.error(message);
+      toast.error(failureMessage(err, "Couldn't add them. Try again"));
     } finally {
       setAdding(false);
     }
@@ -119,8 +125,9 @@ export function AddMembersModal({
         <DialogHeader>
           <DialogTitle>Add members</DialogTitle>
           <DialogDescription>
-            {chat.name ?? "This group"} has {chat.members.length} of 50 people. Some
+            {name} has {chat.members.length} of 50 people. Some
             people choose to get an invite first
+            {isEncryptedGroup(chat) && ". Everyone you add needs encrypted chats set up"}
           </DialogDescription>
         </DialogHeader>
 

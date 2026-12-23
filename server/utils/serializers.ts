@@ -11,6 +11,7 @@ import type {
   ChatDTO,
   EncryptedBody,
   GroupInviteDTO,
+  GroupProfileDTO,
   MessageDTO,
   PublicUserDTO,
   ReactionDTO,
@@ -264,6 +265,19 @@ export const toMessageDTO = (raw: unknown, view: MessageView): MessageDTO => {
 
 // ─── Group invites ────────────────────────────────────────────────────────────
 
+const toGroupProfile = (raw: unknown): GroupProfileDTO | null => {
+  if (!raw || typeof raw !== "object") return null;
+  const p = asLoose(raw);
+  return { ciphertext: String(p.ciphertext ?? ""), by: id(p.by) };
+};
+
+/** Has encrypted chats set up, in apps that can handle encrypted groups (M16) */
+export const isReadyForGroups = (user: {
+  e2ee?: unknown;
+  e2eeGroups?: unknown;
+  deletedAt?: unknown;
+}): boolean => user.e2ee === true && user.e2eeGroups === true && !user.deletedAt;
+
 /** `raw` is a group with `invites.by` populated, seen by someone who is invited. */
 export const toGroupInviteDTO = (raw: unknown, viewerId: string): GroupInviteDTO | null => {
   const c = asLoose(raw);
@@ -272,6 +286,7 @@ export const toGroupInviteDTO = (raw: unknown, viewerId: string): GroupInviteDTO
   if (!invite) return null;
   return {
     chatId: id(c._id),
+    ...(!!c.profile && { profile: toGroupProfile(c.profile) }),
     name: String(c.name ?? ""),
     avatar: String(c.avatar ?? ""),
     memberCount: Array.isArray(c.members) ? c.members.length : 0,
@@ -314,6 +329,14 @@ export const toChatDTO = (raw: unknown, view: ChatView): ChatDTO => {
   const pending = c.request ? asLoose(c.request) : null;
   const request = !pending ? null : id(pending.to) === viewerId ? "incoming" : "outgoing";
   const admins = Array.isArray(c.admins) ? c.admins.map(id) : [];
+  const isGroup = c.type === "group";
+  const isAdmin = isGroup && admins.includes(viewerId);
+  const invited = (Array.isArray(c.invites) ? c.invites : []).map((i) => asLoose(i).user);
+  // Every app has to be able to read an encrypted group before it can become one
+  const waitsFor =
+    isAdmin && !c.encryptedAt
+      ? [...members, ...invited.filter(isPopulated)].filter((u) => !isReadyForGroups(asLoose(u)))
+      : null;
   const other = c.type === "direct" ? members.find((m) => id(m._id) !== viewerId) : undefined;
 
   const states = (view.readStates ?? [])
@@ -376,7 +399,8 @@ export const toChatDTO = (raw: unknown, view: ChatView): ChatDTO => {
     ...(request === "outgoing" && {
       requestMessagesLeft: Math.max(0, MAX_REQUEST_MESSAGES - Number(pending!.count ?? 0)),
     }),
-    ...(c.type === "group" && { hideHistory: c.hideHistory !== false }),
+    // People who join an encrypted group can't read what came before
+    ...(isGroup && { hideHistory: c.hideHistory !== false || !!c.encryptedAt }),
     disappearAfter: Number(c.disappearAfter ?? 0) || 0,
     encryptedAt: isoOrNull(c.encryptedAt),
     ...(c.type === "direct" &&
@@ -384,12 +408,13 @@ export const toChatDTO = (raw: unknown, view: ChatView): ChatDTO => {
       !request &&
       members.length === 2 &&
       members.every((m) => m.e2ee === true && !m.deletedAt) && { canEncrypt: true as const }),
-    ...(c.type === "group" &&
-      admins.includes(viewerId) && {
-        invited: (Array.isArray(c.invites) ? c.invites : []).map((i) =>
-          toUserSummary(asLoose(i).user, viewerId),
-        ),
-      }),
+    ...(isGroup &&
+      !!c.encryptedAt && { epoch: Number(c.epoch ?? 0), profile: toGroupProfile(c.profile) }),
+    ...(waitsFor?.length === 0 && { canEncrypt: true as const }),
+    ...(!!waitsFor?.length && {
+      encryptionWaitsFor: waitsFor.map((u) => toUserSummary(u, viewerId)),
+    }),
+    ...(isAdmin && { invited: invited.map((user) => toUserSummary(user, viewerId)) }),
     createdAt: iso(c.createdAt),
     updatedAt: iso(c.updatedAt),
   };

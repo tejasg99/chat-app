@@ -1,3 +1,4 @@
+import type { RosterEntry } from "./roster";
 import type { CryptoAccount, SyncAnswer, Transport } from "./transport";
 
 /** One API call: resolves with the answer's `data`, rejects when it fails */
@@ -20,10 +21,12 @@ export function httpTransport(call: Call): Transport {
   const get = <T>(path: string) => call("GET", `/crypto${path}`) as Promise<T>;
 
   return {
-    account: (deviceId) => post<CryptoAccount>("/open", { deviceId }),
+    account: (deviceId) => post<CryptoAccount>("/open", { deviceId, groups: true }),
     setup: (body) => post("/setup", body),
     changeRecovery: (body) => post("/recovery", body),
-    uploadKeys: (deviceId, body) => post("/keys/upload", { deviceId, keys: JSON.parse(body) }),
+    // `groups`: this app can handle encrypted groups, so they needn't wait for it
+    uploadKeys: (deviceId, body) =>
+      post("/keys/upload", { deviceId, groups: true, keys: JSON.parse(body) }),
     queryKeys: async (users) => JSON.stringify(await post("/keys/query", { users })),
     claimKeys: async (body) => {
       const { one_time_keys } = JSON.parse(body);
@@ -40,5 +43,9 @@ export function httpTransport(call: Call): Transport {
     getSpare: () => get("/spare"),
     spareEvents: (deviceId, cursor) => get(`/spare/events?${query({ deviceId, cursor })}`),
     removeDevice: async () => void (await call("DELETE", "/crypto/device")),
+    roster: (chatId, since) =>
+      call("GET", `/chats/${chatId}/roster${since ? `?since=${since}` : ""}`) as Promise<
+        RosterEntry[]
+      >,
   };
 }

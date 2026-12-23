@@ -5,6 +5,7 @@ import {
   getPhotoUrlService,
   openPhotoService,
 } from "../services/photo.service.ts";
+import { findGroupPhoto } from "../services/chat.service.ts";
 import { asyncHandler } from "../utils/asyncHandler.ts";
 import { createApiResponse } from "../utils/ApiResponse.ts";
 import { ApiError } from "../utils/ApiError.ts";
@@ -37,6 +38,13 @@ export const getPhoto = asyncHandler(async (req: Request, res: Response) => {
     res.set("Cache-Control", "private, no-store");
     throw err;
   }
+  await sendFile(res, file);
+});
+
+const sendFile = async (
+  res: Response,
+  file: Awaited<ReturnType<typeof openPhotoService>>,
+): Promise<void> => {
   res.type(file.mime);
   // An encrypted photo opened as a page is a download, not something to display
   if (!file.mime.startsWith("image/")) res.set("Content-Disposition", "attachment");
@@ -48,6 +56,15 @@ export const getPhoto = asyncHandler(async (req: Request, res: Response) => {
     logger.debug({ err }, "Photo stream ended early");
     res.destroy();
   }
+};
+
+// ─── GET /api/chats/:chatId/photo — An encrypted group's photo (M16) ─────────
+// Bytes only its members can open, so the app fetches them itself, signed in as usual
+export const getGroupPhoto = asyncHandler(async (req: Request, res: Response) => {
+  res.set("Cache-Control", "private, no-store");
+  const chatId = String(req.params.chatId);
+  const image = await findGroupPhoto(chatId, req.user!._id.toString());
+  await sendFile(res, await openPhotoService({ _id: chatId, image, content: "" }));
 });
 
 // ─── GET /api/messages/:messageId/photo — A new link, when the old one ran out ─

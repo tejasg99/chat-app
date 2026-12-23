@@ -124,6 +124,10 @@ const userSchema = new Schema<IUser>(
     e2ee: {
       type: Boolean,
     },
+    // ...and none of their devices still runs an app from before encrypted groups (M16)
+    e2eeGroups: {
+      type: Boolean,
+    },
     deletedAt: {
       type: Date,
       default: null,

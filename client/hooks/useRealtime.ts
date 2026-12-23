@@ -35,6 +35,7 @@ import {
   readNow,
   startEncryption,
 } from "@/lib/encryption";
+import { groupFace, startGroups } from "@/lib/groups";
 import { useAuthStore } from "@/stores/authStore";
 import { useEncryptionStore } from "@/stores/encryptionStore";
 import { useChatStore } from "@/stores/chatStore";
@@ -72,6 +73,7 @@ export function useRealtime(): void {
     const cache = chatCache(queryClient);
     const me = () => useAuthStore.getState().user?._id ?? "";
     const stopEncryption = startEncryption(me());
+    const stopGroups = startGroups();
     const forget = useEncryptionStore.getState().forget;
     const presence = usePresenceStore.getState;
     const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -205,7 +207,7 @@ export function useRealtime(): void {
       if (!known && !mine && chat.request !== "incoming") {
         toast.message(
           chat.type === "group"
-            ? `You were added to ${chat.name ?? "a group"}`
+            ? `You were added to ${chat.encryptedAt ? "an encrypted group" : (chat.name ?? "a group")}`
             : "New conversation",
         );
       }
@@ -232,7 +234,8 @@ export function useRealtime(): void {
       if (useChatStore.getState().activeChatId === chatId) {
         // A deleted request or chat goes because you deleted it
         if (chat?.request !== "incoming" && !hidden) {
-          toast.message(`You're no longer in ${chat?.name ?? "this chat"}`);
+          const name = chat?.type === "group" ? groupFace(chat).name : "this chat";
+          toast.message(`You're no longer in ${name}`);
         }
         router.push("/chats");
       }
@@ -318,6 +321,7 @@ export function useRealtime(): void {
       offs.forEach((off) => off());
       typingTimers.forEach(clearTimeout);
       clearInterval(expiryTimer);
+      stopGroups();
       stopEncryption();
       disconnectSocket();
     };

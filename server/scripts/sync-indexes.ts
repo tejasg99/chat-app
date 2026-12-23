@@ -19,6 +19,7 @@ import { AuthToken } from "../models/authToken.model.ts";
 import { Chat } from "../models/chat.model.ts";
 import { ChatMemberState } from "../models/chatMemberState.model.ts";
 import { CRYPTO_MODELS } from "../models/crypto.model.ts";
+import { GroupRoster } from "../models/groupRoster.model.ts";
 import { Message } from "../models/message.model.ts";
 import { ModerationLog } from "../models/moderationLog.model.ts";
 import { Report } from "../models/report.model.ts";
@@ -31,6 +32,7 @@ const MODELS = [
   AuthToken,
   Chat,
   ChatMemberState,
+  GroupRoster,
   Message,
   Report,
   ModerationLog,

@@ -8,6 +8,7 @@ import { UserAvatar } from "@/components/user/UserAvatar";
 import { useAuthStore } from "@/stores/authStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useOnlinePresence } from "@/hooks/useOnlinePresence";
+import { useGroupFace } from "@/lib/groups";
 import { messagePreview } from "@/lib/notifications";
 import { useReadable } from "@/hooks/useReadable";
 import { shortAge } from "@/lib/dates";
@@ -20,9 +21,6 @@ function getChatDisplayInfo(
   chat: IChat,
   currentUserId: string,
 ): { name: string; avatar?: string; otherMember?: IPublicUser } {
-  if (chat.type === "group") {
-    return { name: chat.name ?? "Group", avatar: chat.avatar };
-  }
   const other = chat.members.find((m) => m._id !== currentUserId);
   return {
     name: other?.name ?? "Unknown",
@@ -34,10 +32,12 @@ function getChatDisplayInfo(
 export function ChatListItem({ chat }: ChatListItemProps) {
   const currentUser = useAuthStore((s) => s.user);
   const isActive = useChatStore((s) => s.activeChatId === chat._id);
-  const { name, avatar, otherMember } = getChatDisplayInfo(
+  const { otherMember, ...direct } = getChatDisplayInfo(
     chat,
     currentUser?._id ?? "",
   );
+  const group = useGroupFace(chat._id, chat);
+  const { name, avatar } = chat.type === "group" ? group : direct;
   const otherOnline = useOnlinePresence(otherMember);
   const lastMsg = useReadable(chat.lastMessage);
 

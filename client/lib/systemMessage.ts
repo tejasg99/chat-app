@@ -32,7 +32,8 @@ export function describeSystem(
 
   switch (system.event) {
     case "group_created":
-      return `${actor} created the group "${value}"`;
+      // An encrypted group's name isn't in here: the server doesn't know it
+      return value ? `${actor} created the group "${value}"` : `${actor} created the group`;
     case "member_added":
       return `${actor} added ${targets}`;
     case "member_joined":
@@ -42,7 +43,7 @@ export function describeSystem(
     case "member_removed":
       return `${actor} removed ${targets}`;
     case "group_renamed":
-      return `${actor} renamed the group to "${value}"`;
+      return value ? `${actor} renamed the group to "${value}"` : `${actor} renamed the group`;
     case "group_avatar_changed":
       return `${actor} changed the group photo`;
     case "admin_promoted":
@@ -64,7 +65,7 @@ export function describeSystem(
         ? `${actor} set messages to disappear after ${timerLabel(Number(value))}`
         : `${actor} turned off disappearing messages`;
     case "encryption_on":
-      return `${actor} turned on encryption. Only the two of you can read messages from here on`;
+      return `${actor} turned on encryption. Only people in this chat can read messages from here on`;
     case "keys_changed":
       return actorIsMe
         ? "Your security number changed because you started over"

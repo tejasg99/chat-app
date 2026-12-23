@@ -22,11 +22,13 @@ import {
 } from "../repositories/crypto.repository.ts";
 import {
   findDirectChatsByUserId,
+  findEncryptedGroupPeople,
   findKeyPartnerIds,
   findEncryptedChatIds,
 } from "../repositories/chat.repository.ts";
 import { findUserGates, findUserNames, setUserE2ee } from "../repositories/user.repository.ts";
 import { toUsers } from "../sockets/realtime.ts";
+import { redisClient } from "../config/redis.ts";
 import { ApiError } from "../utils/ApiError.ts";
 import { logger } from "../utils/logger.ts";
 import { hasBlocked } from "../utils/privacy.ts";
@@ -39,14 +41,15 @@ import {
   type SpareBody,
   type ToDeviceBody,
   type UploadKeysBody,
+  type UploadKeysInput,
 } from "../validations/crypto.validation.ts";
 import { sendChatUpdate } from "./chatView.service.ts";
-import { announceKeyChange } from "./cryptoDevice.service.ts";
+import { announceKeyChange, refreshGroupReadiness } from "./cryptoDevice.service.ts";
 import { postSystemMessage } from "./message.service.ts";
 import { isRecentlyAuthenticated, isSessionActive } from "./session.service.ts";
 
 /*
- * The server's part in encrypted chats (M15): a directory of public keys and a post box
+ * The server's part in encrypted chats (M15, groups M16): a directory of public keys and a post box
  * for message keys. It never holds anything that opens a message. Clients check every
  * signature themselves, because a server that wanted to cheat would lie here.
  */
@@ -100,7 +103,7 @@ const requireDevice = async (userId: string, sessionId: string): Promise<ICrypto
 export const openCryptoService = async (
   userId: string,
   sessionId: string,
-  deviceId?: string | null,
+  { deviceId, groups }: { deviceId?: string | null; groups: boolean },
 ) => {
   const [identity, spare] = await Promise.all([findIdentity(userId), findSpare(userId)]);
   let device: "none" | "known" | "unknown" = deviceId ? "unknown" : "none";
@@ -115,6 +118,10 @@ export const openCryptoService = async (
         { $set: { session: sessionId, lastSeenAt: new Date() } },
       ).exec();
       device = "known";
+    }
+    if (found && device === "known" && (found.groups === true) !== groups) {
+      await CryptoDevice.updateOne({ _id: found._id }, { $set: { groups } }).exec();
+      await refreshGroupReadiness(userId);
     }
   }
   return {
@@ -249,8 +256,7 @@ const fallbackOf = (keys: UploadKeysBody["fallback_keys"]): ICryptoDevice["fallb
 export const uploadKeysService = async (
   userId: string,
   sessionId: string,
-  deviceId: string,
-  body: UploadKeysBody,
+  { deviceId, groups, keys: body }: UploadKeysInput,
 ): Promise<{ oneTimeKeys: number }> => {
   await requireIdentity(userId);
   let device = await findDeviceOfSession(userId, sessionId);
@@ -272,6 +278,7 @@ export const uploadKeysService = async (
           deviceId,
           session: sessionId,
           keys: JSON.stringify(body.device_keys),
+          groups,
           lastSeenAt: new Date(),
         })
       ).toObject();
@@ -280,6 +287,7 @@ export const uploadKeysService = async (
       throw new ApiError(409, "That device id is taken", ["unknown_device"]);
     }
     await announceKeyChange(userId);
+    await refreshGroupReadiness(userId);
   }
   if (!device || device.deviceId !== deviceId) {
     throw new ApiError(404, "This device isn't set up", ["unknown_device"]);
@@ -291,10 +299,32 @@ export const uploadKeysService = async (
   return { oneTimeKeys: await countOneTimeKeys(userId, deviceId) };
 };
 
-/** People whose keys someone may look up: themselves and those they have a direct chat with. */
+const addingKey = (adminId: string): string => `crypto:adding:${adminId}`;
+const ADDING_SECONDS = 10 * 60;
+
+/**
+ * An admin is about to add these people to an encrypted group (M16). The member list with
+ * their keys has to be signed first, so their keys can be looked up a little early.
+ */
+export const allowKeysForAdding = async (adminId: string, ids: string[]): Promise<void> => {
+  await redisClient
+    .multi()
+    .sadd(addingKey(adminId), ids)
+    .expire(addingKey(adminId), ADDING_SECONDS)
+    .exec();
+};
+
+/**
+ * People whose keys someone may look up: themselves, those they share a chat with, and
+ * those they're adding to an encrypted group right now.
+ */
 const reachablePeople = async (userId: string, asked: string[]): Promise<string[]> => {
   const allowed = new Set([userId, ...(await findKeyPartnerIds(userId))]);
-  return [...new Set(asked)].filter((id) => allowed.has(id));
+  const wanted = [...new Set(asked)];
+  if (wanted.some((id) => !allowed.has(id))) {
+    for (const id of await redisClient.smembers(addingKey(userId))) allowed.add(id);
+  }
+  return wanted.filter((id) => allowed.has(id));
 };
 
 export const queryKeysService = async (userId: string, asked: string[]) => {
@@ -345,9 +375,9 @@ export const claimKeysService = async (
 ) => {
   const allowed = new Set(await reachablePeople(userId, Object.keys(wanted).map(plainId)));
   const answer: Record<string, Record<string, Record<string, unknown>>> = {};
-  for (const [person, devices] of Object.entries(wanted)) {
+  const claimFrom = async ([person, devices]: [string, Record<string, string>]) => {
     const id = plainId(person);
-    if (!allowed.has(id)) continue;
+    if (!allowed.has(id)) return;
     answer[person] = {};
     for (const deviceId of Object.keys(devices).slice(0, MAX_DEVICES + 1)) {
       const claimed = await CryptoOneTimeKey.findOneAndDelete({ user: id, deviceId }).lean().exec();
@@ -365,7 +395,9 @@ export const claimKeysService = async (
         answer[person][deviceId] = { [device.fallback.id]: JSON.parse(device.fallback.key) };
       }
     }
-  }
+  };
+  // The first message to a big group asks for everyone's at once
+  await Promise.all(Object.entries(wanted).map(claimFrom));
   return { one_time_keys: answer, failures: {} };
 };
 
@@ -412,6 +444,7 @@ export const uploadSignaturesService = async (
   // From the first signed device on, others can write to them encrypted
   if (signedDevice && (await setUserE2ee(userId))) {
     for (const chat of await findDirectChatsByUserId(userId)) await sendChatUpdate(chat);
+    await refreshGroupReadiness(userId);
     toUsers([userId]).emit("crypto:sync");
   }
 };
@@ -425,9 +458,14 @@ export const sendToDeviceService = async (
 ): Promise<void> => {
   await requireDevice(userId, sessionId);
   const people = await reachablePeople(userId, Object.keys(messages).map(plainId));
-  // Nothing from someone they blocked
-  const open = (await findUserGates(people))
-    .filter((u) => !hasBlocked(u, userId))
+  // Nothing from someone they blocked, except in a group they're both in: messages there
+  // still reach them, so the keys have to as well
+  const gates = await findUserGates(people);
+  const together = gates.some((u) => hasBlocked(u, userId))
+    ? await findEncryptedGroupPeople(userId)
+    : new Set<string>();
+  const open = gates
+    .filter((u) => !hasBlocked(u, userId) || together.has(u._id.toString()))
     .map((u) => u._id.toString());
 
   const existing = await CryptoDevice.find({ user: { $in: open } })
@@ -504,6 +542,7 @@ export const removeDeviceService = async (userId: string, sessionId: string): Pr
   if (!device) return;
   await deleteDevices([device]);
   await announceKeyChange(userId);
+  await refreshGroupReadiness(userId);
 };
 
 // ─── Backup ───────────────────────────────────────────────────────────────────

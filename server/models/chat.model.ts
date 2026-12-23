@@ -91,9 +91,29 @@ const chatSchema = new Schema<IChat>(
       type: Number,
       default: undefined,
     },
-    // Direct chats: every message from then on is encrypted (M15)
+    // Every message from then on is encrypted (M15, groups M16)
     encryptedAt: {
       type: Date,
+      default: undefined,
+    },
+    // Encrypted groups: number of the current signed member list (groupRoster.model.ts)
+    epoch: {
+      type: Number,
+      default: undefined,
+    },
+    // Encrypted groups: name and photo, which take the place of `name` and `avatar`
+    profile: {
+      type: new Schema(
+        {
+          ciphertext: { type: String, required: true },
+          by: { type: Schema.Types.ObjectId, ref: "User", required: true },
+          image: {
+            type: new Schema({ publicId: String, version: Number }, { _id: false }),
+            default: undefined,
+          },
+        },
+        { _id: false },
+      ),
       default: undefined,
     },
   },

@@ -3,7 +3,9 @@ import { UPLOAD_TIMEOUT_MS } from "@/lib/config";
 import { getSocket } from "@/lib/socket";
 import { queryClient } from "@/lib/queryClient";
 import { chatCache, chatKeys, clearUnread } from "@/lib/chatCache";
-import { encryptFor, encryption } from "@/lib/encryption";
+import { encryptFor, encryptMessage } from "@/lib/encryption";
+import { refetchChat } from "@/lib/groups";
+import { hasErrorCode } from "@/lib/errors";
 import { refetchLatest } from "@/lib/liveQuery";
 import { useAuthStore } from "@/stores/authStore";
 import { useChatStore } from "@/stores/chatStore";
@@ -84,7 +86,7 @@ const fail = (clientId: string, error: string) => {
 };
 
 /** Who to encrypt for in this chat; null when it isn't an encrypted one. */
-const recipientIn = (chatId: string): string | null =>
+const recipientIn = (chatId: string) =>
   encryptFor(
     chatId,
     chatCache(queryClient).getChat(chatId),
@@ -98,15 +100,25 @@ const failToEncrypt = (clientId: string, error: unknown) => {
   toast.error(reason, { id: "encryption-failed" });
 };
 
-async function sealAndSend(entry: IOutgoingMessage): Promise<void> {
+/** Someone joined or left while a message was on its way: it's encrypted again for who's there */
+const ROSTER_CHANGED = "roster_changed";
+const MAX_TRIES = 4;
+
+const withoutEpoch = ({ epoch, ...encrypted }: IEncryptedBody & { epoch?: number }) => ({
+  encrypted,
+  ...(epoch !== undefined && { epoch }),
+});
+
+async function sealAndSend(entry: IOutgoingMessage, attempt = 1): Promise<void> {
   try {
-    const peer = recipientIn(entry.chatId);
-    if (!peer) return emitText(entry, { content: entry.content });
-    const encrypted = await encryption("encrypt", entry.chatId, peer, entry.clientId, {
+    if (attempt > 1) await refetchChat(entry.chatId);
+    const to = recipientIn(entry.chatId);
+    if (!to) return emitText(entry, { content: entry.content }, attempt);
+    const sealed = await encryptMessage(entry.chatId, to, entry.clientId, {
       type: "text",
       text: entry.content,
     });
-    emitText(entry, { encrypted });
+    emitText(entry, withoutEpoch(sealed), attempt);
   } catch (error) {
     failToEncrypt(entry.clientId, error);
   }
@@ -114,7 +126,8 @@ async function sealAndSend(entry: IOutgoingMessage): Promise<void> {
 
 function emitText(
   entry: IOutgoingMessage,
-  body: { content: string } | { encrypted: IEncryptedBody },
+  body: { content: string } | { encrypted: IEncryptedBody; epoch?: number },
+  attempt: number,
 ): void {
   getSocket()
     .timeout(SEND_TIMEOUT_MS)
@@ -129,7 +142,9 @@ function emitText(
       (err, res) => {
         if (err) return fail(entry.clientId, "No connection");
         if (res.ok) confirmMessage(res.message);
-        else fail(entry.clientId, res.error);
+        else if (res.code === ROSTER_CHANGED && attempt < MAX_TRIES) {
+          void sealAndSend(entry, attempt + 1);
+        } else fail(entry.clientId, res.error);
       },
     );
 }
@@ -137,8 +152,8 @@ function emitText(
 /** The upload for a photo: the file itself, or in an encrypted chat its ciphertext */
 async function photoForm(entry: IOutgoingMessage, file: File): Promise<[string, FormData]> {
   const form = new FormData();
-  const peer = recipientIn(entry.chatId);
-  if (!peer) {
+  const to = recipientIn(entry.chatId);
+  if (!to) {
     form.append("image", file);
     return ["image", form];
   }
@@ -148,10 +163,9 @@ async function photoForm(entry: IOutgoingMessage, file: File): Promise<[string, 
   ]);
   const { bytes, mime, w, h } = await preparePhoto(file);
   const { data, info } = await encryptFile(bytes);
-  const { ciphertext, commitment } = await encryption(
-    "encrypt",
+  const { ciphertext, commitment, epoch } = await encryptMessage(
     entry.chatId,
-    peer,
+    to,
     entry.clientId,
     { type: "photo", photo: { info, mime, w, h } },
   );
@@ -159,14 +173,16 @@ async function photoForm(entry: IOutgoingMessage, file: File): Promise<[string, 
   form.append("file", new Blob([data], { type: "application/octet-stream" }), "file");
   form.append("ciphertext", ciphertext);
   form.append("commitment", commitment);
+  if (epoch !== undefined) form.append("epoch", String(epoch));
   return ["encrypted-photo", form];
 }
 
-async function uploadImage(entry: IOutgoingMessage): Promise<void> {
+async function uploadImage(entry: IOutgoingMessage, attempt = 1): Promise<void> {
   if (!entry.file) return fail(entry.clientId, "Image is no longer available");
   let path: string;
   let form: FormData;
   try {
+    if (attempt > 1) await refetchChat(entry.chatId);
     [path, form] = await photoForm(entry, entry.file);
   } catch (error) {
     return failToEncrypt(entry.clientId, error);
@@ -190,6 +206,9 @@ async function uploadImage(entry: IOutgoingMessage): Promise<void> {
     );
     if (data.data) confirmMessage(data.data);
   } catch (error) {
+    if (hasErrorCode(error, ROSTER_CHANGED) && attempt < MAX_TRIES) {
+      return uploadImage(entry, attempt + 1);
+    }
     const message =
       (error as { response?: { data?: { message?: string } } })?.response?.data?.message ??
       "Upload failed";
@@ -278,22 +297,30 @@ export function retryFailed(): void {
  * (the bubble updates then, from the ack or the broadcast); rejects with the
  * server's reason.
  */
-export async function editMessage(message: IMessage, content: string): Promise<IMessage> {
-  const peer = recipientIn(message.chat);
-  const body = peer
-    ? {
-        // The same clientId: it's the same message, saying something else
-        encrypted: await encryption("encrypt", message.chat, peer, message.clientId ?? "", {
+export async function editMessage(
+  message: IMessage,
+  content: string,
+  attempt = 1,
+): Promise<IMessage> {
+  if (attempt > 1) await refetchChat(message.chat);
+  const to = recipientIn(message.chat);
+  const body = to
+    ? // The same clientId: it's the same message, saying something else
+      withoutEpoch(
+        await encryptMessage(message.chat, to, message.clientId ?? "", {
           type: "text",
           text: content,
         }),
-      }
+      )
     : { content };
   return new Promise((resolve, reject) => {
     getSocket()
       .timeout(SEND_TIMEOUT_MS)
       .emit("message:edit", { messageId: message._id, ...body }, (err: Error | null, res: MessageAck) => {
         if (err) return reject(new Error("No connection. Try again."));
+        if (!res.ok && res.code === ROSTER_CHANGED && attempt < MAX_TRIES) {
+          return resolve(editMessage(message, content, attempt + 1));
+        }
         if (!res.ok) return reject(new Error(res.error));
         chatCache(queryClient).applyEdited(res.message);
         resolve(res.message);

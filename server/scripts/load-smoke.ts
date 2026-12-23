@@ -13,15 +13,17 @@
  * loadtest-<n>@loadtest.invalid and reused between runs; --cleanup deletes
  * them and their chats and messages afterwards.
  *
- * Users are paired into direct chats. Each tick, a random user sends a
+ * Users are paired into direct chats; with --group 50 they share encrypted groups of that
+ * size instead (M16), and send what looks like ciphertext to the server. Each tick, a random user sends a
  * message; we time the ack (sender → saved) and the arrival of
- * message:new at the other person (sender → recipient).
+ * message:new at everyone else (sender → recipient).
  *
  * Every socket comes from one address, so start the API with
  * SOCKET_HANDSHAKES_PER_MINUTE=0 or its handshake limit refuses most of them.
  *
  * Never point this at production.
  */
+import { randomBytes } from "node:crypto";
 import mongoose from "mongoose";
 import { io as ioClient, type Socket } from "socket.io-client";
 import { connectDB } from "../config/db.ts";
@@ -45,6 +47,7 @@ const arg = (name: string, fallback: string): string => {
 const SOCKETS = Number(arg("sockets", "200"));
 const RATE = Number(arg("rate", "20")); // messages per second, across everyone
 const SECONDS = Number(arg("seconds", "30"));
+const GROUP = Number(arg("group", "0")); // members per group; 0 = direct chats
 const URL = arg("url", `http://localhost:${env.port}`);
 const CLEANUP = process.argv.includes("--cleanup");
 const EMAIL_DOMAIN = "loadtest.invalid";
@@ -53,8 +56,9 @@ if (env.nodeEnv === "production") {
   console.error("Refusing to run a load test with NODE_ENV=production");
   process.exit(1);
 }
-if (SOCKETS < 2 || SOCKETS % 2 !== 0) {
-  console.error("--sockets must be an even number ≥ 2 (users are paired)");
+const SIZE = GROUP || 2;
+if (SIZE < 2 || SIZE > 50 || SOCKETS < SIZE || SOCKETS % SIZE !== 0) {
+  console.error("--sockets must be a multiple of --group (2 to 50), or even without it");
   process.exit(1);
 }
 
@@ -88,6 +92,30 @@ const seedUsers = async (count: number): Promise<IUser[]> => {
   }
   return users;
 };
+
+/** An encrypted group, straight in the database: signing its list is the app's work, not ours */
+const seedGroup = async (members: IUser[]): Promise<string> => {
+  const ids = members.map((m) => m._id);
+  const chat = await Chat.create({
+    type: "group",
+    members: ids,
+    admins: [ids[0]],
+    createdBy: ids[0],
+    encryptedAt: new Date(),
+    epoch: 1,
+  });
+  return chat._id.toString();
+};
+
+/** The size and shape of a short encrypted message */
+const sealed = () => ({
+  ciphertext: JSON.stringify({
+    algorithm: "m.megolm.v1.aes-sha2",
+    ciphertext: randomBytes(300).toString("base64"),
+    session_id: randomBytes(33).toString("base64"),
+  }),
+  commitment: randomBytes(32).toString("base64"),
+});
 
 const connect = (token: string): Promise<Socket> =>
   new Promise((resolve, reject) => {
@@ -123,15 +151,20 @@ const run = async () => {
   console.log(`Target ${URL}: ${SOCKETS} sockets, ${RATE} msg/s for ${SECONDS}s`);
 
   const users = await seedUsers(SOCKETS);
-  const pairs: { a: number; b: number; chatId: string }[] = [];
-  for (let i = 0; i < SOCKETS; i += 2) {
+  // Who can send where: the sockets from `first` on, SIZE of them
+  const rooms: { first: number; chatId: string }[] = [];
+  for (let i = 0; i < SOCKETS; i += SIZE) {
+    if (GROUP) {
+      rooms.push({ first: i, chatId: await seedGroup(users.slice(i, i + SIZE)) });
+      continue;
+    }
     const { chat } = await getOrCreateDirectChatService({
       currentUserId: users[i]._id.toString(),
       targetUserId: users[i + 1]._id.toString(),
       // An ordinary chat, not a request with a message limit
       matched: true,
     });
-    pairs.push({ a: i, b: i + 1, chatId: chat._id });
+    rooms.push({ first: i, chatId: chat._id });
   }
 
   const tokens = await Promise.all(
@@ -183,25 +216,27 @@ const run = async () => {
         clearInterval(tick);
         return resolve();
       }
-      const pair = pairs[Math.floor(Math.random() * pairs.length)];
-      const from = Math.random() < 0.5 ? pair.a : pair.b;
+      const room = rooms[Math.floor(Math.random() * rooms.length)];
+      const from = room.first + Math.floor(Math.random() * SIZE);
       const clientId = `load_${process.pid}_${seq++}`;
       const t0 = Date.now();
       sentAt.set(clientId, t0);
-      sockets[from]
-        .timeout(10_000)
-        .emit(
-          "message:send",
-          { chatId: pair.chatId, content: `load ${seq}`, clientId },
-          (err: Error | null, res: SendMessageAck) => {
-            if (err || !res.ok) {
-              failures++;
-              if (!err && !res.ok && /too fast/i.test(res.error)) rateLimited++;
-              return;
-            }
-            ackTimes.push(Date.now() - t0);
-          },
-        );
+      sockets[from].timeout(10_000).emit(
+        "message:send",
+        {
+          chatId: room.chatId,
+          clientId,
+          ...(GROUP ? { encrypted: sealed(), epoch: 1 } : { content: `load ${seq}` }),
+        },
+        (err: Error | null, res: SendMessageAck) => {
+          if (err || !res.ok) {
+            failures++;
+            if (!err && !res.ok && /too fast/i.test(res.error)) rateLimited++;
+            return;
+          }
+          ackTimes.push(Date.now() - t0);
+        },
+      );
     }, interval);
   });
 
@@ -214,13 +249,14 @@ const run = async () => {
   summarise("send → recipient", deliveryTimes);
   console.log(
     `sent=${seq} acked=${ackTimes.length} failed=${failures} (rate limited ${rateLimited})` +
-      ` delivered=${deliveryTimes.length}`,
+      ` delivered=${deliveryTimes.length} of ${ackTimes.length * (SIZE - 1)}`,
   );
 
   sockets.forEach((s) => s.close());
   if (CLEANUP) await cleanup();
   await mongoose.disconnect();
-  process.exit(failures > seq * 0.01 ? 1 : 0);
+  const missing = ackTimes.length * (SIZE - 1) - deliveryTimes.length;
+  process.exit(failures > seq * 0.01 || (GROUP && missing > 0) ? 1 : 0);
 };
 
 run().catch(async (err) => {

@@ -9,6 +9,7 @@ import { ArrowLeft, ChevronRight, Inbox } from "lucide-react";
 import api from "@/lib/axios";
 import { chatCache, removeInvite } from "@/lib/chatCache";
 import { apiErrorMessage } from "@/lib/errors";
+import { useGroupFace } from "@/lib/groups";
 import type { ApiResponse, IChat, IGroupInvite } from "@/types";
 import { UserAvatar } from "@/components/user/UserAvatar";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,7 @@ function InviteItem({ invite }: { invite: IGroupInvite }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState<"join" | "decline" | null>(null);
+  const { name, avatar } = useGroupFace(invite.chatId, invite);
 
   async function answer(join: boolean) {
     const cache = chatCache(queryClient);
@@ -65,9 +67,9 @@ function InviteItem({ invite }: { invite: IGroupInvite }) {
   return (
     <div className="rounded-lg px-2 py-3">
       <div className="flex items-center gap-3">
-        <UserAvatar name={invite.name} avatar={invite.avatar} size="md" />
+        <UserAvatar name={name} avatar={avatar} size="md" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-foreground">{invite.name}</p>
+          <p className="truncate text-sm font-medium text-foreground">{name}</p>
           <p className="truncate text-sm text-muted-foreground">
             {invite.invitedBy.name} invited you
           </p>
@@ -81,7 +83,7 @@ function InviteItem({ invite }: { invite: IGroupInvite }) {
           size="sm"
           onClick={() => void answer(true)}
           disabled={busy !== null}
-          aria-label={`Join ${invite.name}`}
+          aria-label={`Join ${name}`}
         >
           {busy === "join" ? "Joining…" : "Join"}
         </Button>
@@ -90,7 +92,7 @@ function InviteItem({ invite }: { invite: IGroupInvite }) {
           variant="ghost"
           onClick={() => void answer(false)}
           disabled={busy !== null}
-          aria-label={`Decline ${invite.name}`}
+          aria-label={`Decline ${name}`}
         >
           Decline
         </Button>

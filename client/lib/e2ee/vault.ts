@@ -121,6 +121,46 @@ export async function loadDevice(userId: string): Promise<VaultDevice | null> {
   }
 }
 
+// ─── What this browser knows about groups ─────────────────────────────────────
+
+const notesKey = (userId: string) => `chat2vent:groups:${userId}`;
+
+/**
+ * Which member list of each group this browser last checked (groups.ts). Not secret. It
+ * outlives the device, so a server can't get an old list accepted by signing it out.
+ */
+export function groupNotes(userId: string) {
+  // Kept here too, for when storage is blocked or full
+  const notes = new Map<string, string>();
+  try {
+    const stored = JSON.parse(localStorage.getItem(notesKey(userId)) ?? "{}") as object;
+    for (const [id, note] of Object.entries(stored)) notes.set(id, String(note));
+  } catch {
+    // None, or unreadable
+  }
+  return {
+    read: (chatId: string): string | null => notes.get(chatId) ?? null,
+    write: (chatId: string, note: string | null): void => {
+      if (notes.get(chatId) === (note ?? undefined)) return;
+      if (note === null) notes.delete(chatId);
+      else notes.set(chatId, note);
+      try {
+        localStorage.setItem(notesKey(userId), JSON.stringify(Object.fromEntries(notes)));
+      } catch {
+        // Still remembered until the tab closes
+      }
+    },
+  };
+}
+
+export function forgetGroupNotes(userId: string): void {
+  try {
+    localStorage.removeItem(notesKey(userId));
+  } catch {
+    // Storage blocked: nothing was kept
+  }
+}
+
 /** Forgets the user's device and everything it stored. */
 export async function forgetDevice(userId: string): Promise<void> {
   const record = await find(userId);

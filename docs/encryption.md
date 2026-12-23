@@ -1,6 +1,6 @@
 # Encrypted chats
 
-How direct chats are encrypted (Milestone 15), what that protects, and what it doesn't. Read it before changing anything in `client/lib/e2ee/`, `server/services/crypto*.ts` or `server/services/franking.service.ts`.
+How direct chats (Milestone 15) and groups (Milestone 16) are encrypted, what that protects, and what it doesn't. Read it before changing anything in `client/lib/e2ee/`, `server/services/crypto*.ts`, `server/services/roster.service.ts` or `server/services/franking.service.ts`.
 
 > **Status.** Built and tested, not reviewed by anyone outside the project. Until someone qualified has reviewed the key handling, don't call it "end-to-end encrypted" in public. The app says "encrypted chats" and explains what the server still sees. [What to review](#for-an-outside-review) is at the end.
 
@@ -18,7 +18,7 @@ The plan leaned towards MLS if the spike found a maintained browser build that c
 | libsignal | AGPL, and built for Node and native apps, not browsers. |
 | `@matrix-org/olm` | The deprecated predecessor of vodozemac. |
 
-The Matrix library also brings device cross-signing, key backup, file encryption and dehydrated devices, which we would otherwise have had to design. Megolm is made for groups, so Milestone 16 can build on the same code. The cost is about 4.9 MB of WebAssembly, loaded only for people who are signed in, and forward secrecy per session rather than per message (see [Limits](#limits)).
+The Matrix library also brings device cross-signing, key backup, file encryption and dehydrated devices, which we would otherwise have had to design. Megolm is made for groups, so Milestone 16 builds on the same code. The cost is about 4.9 MB of WebAssembly, loaded only for people who are signed in, and forward secrecy per session rather than per message (see [Limits](#limits)).
 
 We don't run a Matrix server. The library produces requests and takes answers; `client/lib/e2ee/engine.ts` carries them over our own API. `@scure/bip39` (MIT, audited) makes the recovery phrase.
 
@@ -55,6 +55,30 @@ The id inside the encryption stops the server from passing one message off as an
 
 **Turning it on.** A chat is encrypted when `chat.encryptedAt` is set, and that can't be undone. With `ENCRYPT_NEW_DMS` on (the default), a new direct chat starts encrypted when both people have it set up. In older chats either person can turn it on. Messages from before are labelled "Not encrypted". The server refuses readable messages in an encrypted chat, and the client remembers which chats were encrypted and with whom, so it refuses too if the server claims otherwise.
 
+## Groups
+
+Messages in a group work the same way, encrypted once and with the message key sent to every member's devices. What's new is deciding who the members are. The server has to know, to deliver, so it could also claim that someone is a member who isn't.
+
+**The signed member list.** So devices don't take its word for it. They encrypt only for people on a list that an admin's device signed with their account identity (Ed25519). `client/lib/e2ee/roster.ts` has the format: the chat, a number (`epoch`), the hash of the list before it, the members with their identity keys, the admins, and the hash of the encrypted name and photo. Every change of people or admins comes with the next list.
+
+A device takes the first list it sees of a group as it is. From then on, each one has to be the next number, name the hash of the one before, and be signed by someone who was an admin in that one, with the key they had there. The device remembers the last list it trusted, so an older or different one is noticed.
+
+| What happens | What the app does |
+|---|---|
+| The server adds someone without an admin's signature | Nobody encrypts to them. Admins are asked to confirm them, members see that one has to. |
+| A member's identity changes (they started over) | The same, until an admin confirms the new key. If you had verified them, you send nothing until you decide. |
+| The list doesn't follow from the known one | Nothing is sent until the person has looked at the members and accepts it. |
+| Someone leaves by themselves | Nobody encrypts to them from then on. An admin's app takes them off the list next time it's open. |
+| Two admins change something at once | The second gets `roster_changed`, and their app looks again and signs on top. |
+| The last admin leaves | Their app signs the list that names the next one. |
+| The last admin deletes their account | The longest-standing member becomes admin and signs a list the others can't check, so each is asked to accept it. |
+
+**When keys change.** Before each message the app compares the devices it's about to encrypt for with those of the last message. If they differ (someone joined, left, was removed, or added or lost a device), it makes a new message key first. So removed members can't open later messages, and new ones can't open earlier ones. Every message says which list it was encrypted for, and the server refuses it if the list has changed since; the app then encrypts it again.
+
+**Name and photo** are encrypted with a key of their own, which people with an open invite get too, and which opens nothing else. The name and photo are encrypted again when someone new is added. The photo is stored as a raw file that only members and people invited can fetch.
+
+**Turning it on.** With `ENCRYPT_NEW_GROUPS` on (the default), a new group starts encrypted when everyone picked is ready. If not, the app says so and starts a readable one. In older groups an admin can turn it on once every member and everyone invited has set encryption up and uses an app that knows groups. Browsers with an older app count until they've been unused for 14 days. The server then deletes the readable name and photo from the group.
+
 ## Knowing who you're talking to
 
 Each pair has a 60-digit security number made from both account identities. Comparing it in person or on a call and pressing "They match" signs the other person's identity.
@@ -66,7 +90,8 @@ If someone's identity changes, which happens when they start over, the chat gets
 - Who writes to whom, when, how often, and roughly how long each message or photo is.
 - Reactions, read receipts, typing, replies (which message, not its text), edits, deletions and disappearing timers.
 - Which devices someone has, their public keys, and who has set encryption up.
-- Everything in groups (until Milestone 16), in chats that aren't encrypted, and messages from before a chat was encrypted.
+- Who is in a group, who is invited, who the admins are, and every change of that. System messages ("Ana added Ben") stay readable. So do the names in ones about renaming from before the group was encrypted.
+- Everything in chats and groups that aren't encrypted, and messages from before they were.
 
 ## Limits
 
@@ -74,6 +99,9 @@ If someone's identity changes, which happens when they start over, the chat gets
 - **A script running in the page can use the keys** while it runs, though it can't copy the wrapping key out. That's why the policy allows WebAssembly (`'wasm-unsafe-eval'`) but not `'unsafe-eval'`.
 - **Someone who gets a message key can read that session from there on.** Keys are replaced regularly, but the backup keeps old ones, so whoever has the phrase can read the whole history.
 - **The first contact trusts the server** for the other person's identity, until the numbers are compared.
+- **The first look at a group trusts the server** for its member list, as with identities. Compare security numbers, and look at who is in the group.
+- **The server can hold back a newer member list**, or show two halves of a group different ones that an admin signed. Someone who was just removed could then get messages from a device that wasn't told. Devices don't compare lists with each other yet.
+- **An admin's device is trusted.** Whoever controls one can add people. Everyone sees that in the chat, unless the server hides it too.
 - **An edit can be rolled back.** The server could show an earlier version of a message that was edited. It can't make up a version.
 - **Replays** of a ciphertext under another message are refused by the id check. The engine's own record of what it has shown lasts until the page reloads.
 - **After restoring from the backup, the sender can't be proven** for those older messages. They carry a "Sender can't be confirmed" mark.
@@ -90,7 +118,9 @@ If someone's identity changes, which happens when they start over, the chat gets
 | Two devices each, lost, reordered and repeated messages, a lying server, key changes, recovery | `client/lib/e2ee/engine.test.ts` |
 | Storage between visits, several tabs, phrase changed elsewhere, starting over | `client/lib/e2ee/service.test.ts` |
 | The real client engine against the real API, including a search of the whole database and the logs for the text | `server/test/integration/encryption.e2ee.test.ts` |
-| Two people in real browsers under the enforced policy | `client/e2e/encryption.spec.ts` |
+| Groups: joining, leaving and removing with three and more devices, online and offline, two admins at once, a server that adds listeners or forges, edits and rolls back lists, 50 members | `client/lib/e2ee/groups.test.ts` |
+| The same engine with groups on the real API, including the search for the text, photo and name | `server/test/integration/groups.e2ee.test.ts` |
+| Two people, and a group of four, in real browsers under the enforced policy | `client/e2e/encryption.spec.ts` |
 
 The library's own test vectors run in its own project; we don't repeat them.
 
@@ -99,7 +129,8 @@ The library's own test vectors run in its own project; we don't repeat them.
 In order of how much depends on it:
 
 1. `client/lib/e2ee/engine.ts`: which devices get keys, when a changed identity blocks sending, how recovery works.
-2. `client/lib/e2ee/recovery.ts` and `vault.ts`: key derivation, sealing, and what's stored in the browser.
-3. `client/lib/e2ee/payload.ts` and `server/services/franking.service.ts`: the commitment. This is ours, not the library's.
-4. `client/lib/encryption.ts`: refusing to go back to readable messages.
-5. `server/services/crypto.service.ts`: who may read and replace which keys, and the fresh sign-in needed to set up or start over.
+2. `client/lib/e2ee/roster.ts` and `groups.ts`: which member lists are trusted, and when message keys change. The signed list is ours, not the library's.
+3. `client/lib/e2ee/recovery.ts` and `vault.ts`: key derivation, sealing, and what's stored in the browser.
+4. `client/lib/e2ee/payload.ts` and `server/services/franking.service.ts`: the commitment. This is ours, not the library's.
+5. `client/lib/encryption.ts`: refusing to go back to readable messages.
+6. `server/services/crypto.service.ts`: who may read and replace which keys, and the fresh sign-in needed to set up or start over.
