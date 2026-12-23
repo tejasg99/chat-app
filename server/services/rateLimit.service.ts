@@ -57,6 +57,15 @@ export const USER_LIMITS = {
   "user:search": { capacity: 30, perSecond: 1 },
   /** Photos and avatars. The daily count and size are capped too (uploadQuota.service.ts) */
   "upload:image": { capacity: 20, perSecond: 0.2 },
+
+  // ── Encrypted chats (services/crypto.service.ts) ──
+  /** Opening a chat, and each nudge that something is waiting */
+  "crypto:read": { capacity: 120, perSecond: 3 },
+  "crypto:write": { capacity: 120, perSecond: 2 },
+  /** Each uses up one-time keys of the other person's devices */
+  "crypto:claim": { capacity: 30, perSecond: 0.2 },
+  /** Setting up, starting over and changing the phrase */
+  "crypto:setup": { capacity: 5, perSecond: perHour(10) },
 } as const satisfies Record<string, BucketConfig>;
 
 export type LimitedAction = keyof typeof USER_LIMITS;

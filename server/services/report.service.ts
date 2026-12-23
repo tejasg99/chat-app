@@ -12,6 +12,7 @@ import {
 } from "../repositories/report.repository.ts";
 import { findMessageById, visibleTo } from "../repositories/message.repository.ts";
 import { historyStartOf, loadAudience, viewOf } from "./audience.service.ts";
+import { checkReveal, type Reveal } from "./franking.service.ts";
 import { enqueuePhotoDeletion, queuePhotoDeletion } from "./photoDeletion.service.ts";
 import { isVisibleTo } from "../utils/serializers.ts";
 import { findUserById } from "../repositories/auth.repository.ts";
@@ -54,8 +55,13 @@ export interface EvidenceDTO {
   messageId: string;
   sender: { _id: string; name: string };
   type: string;
-  /** Text, or a link to the kept photo that works for this admin */
+  /**
+   * Text, or a link to the kept photo that works for this admin. Empty for type
+   * "encrypted": a message the reporter couldn't show us.
+   */
   content: string;
+  /** Opens the photo when the file is encrypted (the browser does it) */
+  photoKey: { info: string; mime: string } | null;
   sentAt: string;
   editedAt: string | null;
   reported: boolean;
@@ -71,6 +77,7 @@ const toEvidenceDTO = (e: IReportEvidence, adminId: string): EvidenceDTO => ({
         ? photoUrl({ messageId: String(e.messageId), viewerId: adminId, scope: "report" })
         : ""
       : e.content,
+  photoKey: e.photoKey ? { info: e.photoKey.info, mime: e.photoKey.mime } : null,
   sentAt: new Date(e.sentAt).toISOString(),
   editedAt: e.editedAt ? new Date(e.editedAt).toISOString() : null,
   reported: !!e.reported,
@@ -165,8 +172,10 @@ export const createReportService = async (input: {
   targetId: string;
   reason: ReportReason;
   description?: string;
+  /** Encrypted messages: what they said, with proof (services/franking.service.ts) */
+  reveal?: Reveal[];
 }): Promise<IReport> => {
-  const { reportedBy, targetType, targetId, reason, description } = input;
+  const { reportedBy, targetType, targetId, reason, description, reveal = [] } = input;
 
   // Prevent self-reporting
   if (targetType === "user" && targetId === reportedBy) {
@@ -186,7 +195,7 @@ export const createReportService = async (input: {
   }
   // Only someone in the chat who can see the message may report it, and then a copy
   // is kept, so deleting it or a timer can't take the evidence away (S23)
-  const kept = targetType === "message" ? await keepEvidence(targetId, reportedBy) : null;
+  const kept = targetType === "message" ? await keepEvidence(targetId, reportedBy, reveal) : null;
 
   // Prevent duplicate reports
   const duplicate = await findDuplicateReport(reportedBy, targetId, targetType);
@@ -207,14 +216,26 @@ export const createReportService = async (input: {
 /** Messages kept from before the reported one */
 const EVIDENCE_CONTEXT = 5;
 
-const toEvidence = (m: IMessage, reported: boolean): IReportEvidence => {
+const toEvidence = (m: IMessage, reported: boolean, reveal: Reveal[]): IReportEvidence => {
   const sender = m.sender as unknown as { _id: unknown; name?: string };
+  const shown = reveal.find((r) => r.messageId === m._id.toString());
+  const said = shown && !m.isDeleted ? checkReveal(shown, m) : null;
+  if (reported && m.type === "encrypted" && !said) {
+    throw new ApiError(
+      400,
+      "Your device can't show what this encrypted message said, so it can't be reported. Report the person instead",
+      ["reveal_required"],
+    );
+  }
   return {
     messageId: m._id,
     sender: { _id: sender?._id ?? sender, name: sender?.name ?? "" } as IReportEvidence["sender"],
-    type: m.type,
-    content: m.isDeleted || m.type === "image" ? "" : m.content,
-    ...(!m.isDeleted && m.type === "image" && m.image && { image: m.image }),
+    type: said ? (said.type === "photo" ? "image" : "text") : m.type,
+    content: said?.type === "text" ? said.text : m.isDeleted || m.type === "image" ? "" : m.content,
+    ...(!m.isDeleted &&
+      (m.type === "image" || said?.type === "photo") &&
+      m.image && { image: m.image }),
+    ...(said?.type === "photo" && { photoKey: said.photoKey }),
     ...(m.editedAt && !m.isDeleted && { editedAt: m.editedAt }),
     sentAt: m.createdAt,
     reported,
@@ -229,6 +250,7 @@ const toEvidence = (m: IMessage, reported: boolean): IReportEvidence => {
 const keepEvidence = async (
   messageId: string,
   reporterId: string,
+  reveal: Reveal[],
 ): Promise<{ chat: unknown; evidence: IReportEvidence[] }> => {
   const notFound = () => new ApiError(404, "Reported message not found");
   const message = await findMessageById(messageId);
@@ -256,7 +278,10 @@ const keepEvidence = async (
   if (!target) throw notFound();
   return {
     chat: message.chat,
-    evidence: [...before.reverse().map((m) => toEvidence(m, false)), toEvidence(target, true)],
+    evidence: [
+      ...before.reverse().map((m) => toEvidence(m, false, reveal)),
+      toEvidence(target, true, reveal),
+    ],
   };
 };
 

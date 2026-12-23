@@ -119,6 +119,14 @@ Merges to `main` deploy both apps automatically (Vercel and Render auto-deploy).
   - Set `SWEEP_INTERVAL_MS` if 30 seconds doesn't suit; never set `SHORT_TIMERS` in production (it's ignored there anyway).
   - Photos deleted before this release that M13 left behind still need the clean-up described above.
 
+- [ ] **Milestone 15 only:**
+  - Deploy the API and the web app together. A tab from before this release shows encrypted messages as empty until it's reloaded.
+  - Right after the deploy, run `migrate:indexes`: it builds the indexes of the `crypto*` collections, including the one that deletes undelivered keys after 90 days.
+  - `ENCRYPT_NEW_DMS` is on by default: a new DM starts encrypted when both people have set it up. Set it to `off` to let people turn it on chat by chat first.
+  - The web app must be served over https, and its Content Security Policy needs `'wasm-unsafe-eval'`. If a proxy or host sets its own policy, add it there too.
+  - Database backups now hold the only copy of people's key backups. Losing the `crypto*` collections makes encrypted history unreadable for anyone who signs in on a new device.
+  - Don't advertise it as "end-to-end encrypted" until the key handling has had an outside review ([encryption.md](encryption.md)).
+
 **Migrations.** Run them in a Render shell (or `docker run` of the image) against the environment's database. Every script is a dry run unless given `--apply`, and is safe to re-run.
 
 | Order | Command | When it's needed |
@@ -138,7 +146,7 @@ Nothing needs a migration for unread counts: chat-member read state (`lastReadAt
 - [ ] Staging smoke: Actions → *Staging smoke* → Run workflow (the URL defaults to the `STAGING_URL` repository variable). Locally: `E2E_BASE_URL=https://<staging web> npm run test:e2e:smoke` in `client/`. It runs the `@smoke` journeys: sign-in page, the signed-out redirect, a wrong password, a live DM between two people (typing, presence, receipts), and reply, react and delete. Each run signs up a few `@e2e.test` users on that deploy.
 - [ ] Sign in on production by hand, send a message from two browsers, and check the socket stays connected for more than 15 minutes (one access-token lifetime).
 
-**Rollback.** Redeploy the previous build from the Render and Vercel dashboards. Migrations above only add fields and indexes or remove dead data, so the previous build runs against a migrated database. Don't roll the web app back past Milestone 10 while the API stays on it: the older web app doesn't send `WEB_PROXY_SECRET`, so every API call would fail. Roll back the API first. An API from before Milestone 13 can't show photos sent since, or moved by `migrate:photos`, and it ignores privacy settings, so prefer fixing forward.
+**Rollback.** Redeploy the previous build from the Render and Vercel dashboards. Migrations above only add fields and indexes or remove dead data, so the previous build runs against a migrated database. Don't roll the web app back past Milestone 10 while the API stays on it: the older web app doesn't send `WEB_PROXY_SECRET`, so every API call would fail. Roll back the API first. An API from before Milestone 13 can't show photos sent since, or moved by `migrate:photos`, and it ignores privacy settings, so prefer fixing forward. Versions from before Milestone 15 can't show encrypted messages and would let people send readable ones into encrypted chats, so don't roll back past it once anyone has turned encryption on.
 
 ## Backups and retention
 

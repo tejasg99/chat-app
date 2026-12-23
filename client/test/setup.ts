@@ -7,6 +7,6 @@ beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => {
   server.resetHandlers();
   cleanup();
-  localStorage.clear();
+  globalThis.localStorage?.clear(); // None in the node environment (lib/e2ee)
 });
 afterAll(() => server.close());

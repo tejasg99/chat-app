@@ -63,6 +63,8 @@ export interface IUser extends IPublicUser {
   role: UserRole;
   /** Two-step sign-in is on */
   twoFactorEnabled?: boolean;
+  /** Encrypted chats are set up on this account */
+  e2ee?: boolean;
   blockedUsers: string[];
   /** False for Google-only accounts. Only present on GET /users/me. */
   hasPassword?: boolean;
@@ -127,6 +129,10 @@ export interface IChat {
   hideHistory?: boolean;
   /** Disappearing-message timer in seconds; 0 (or missing) is off */
   disappearAfter?: number;
+  /** When encryption was turned on; messages from before aren't encrypted */
+  encryptedAt?: string | null;
+  /** Encryption is off and could be turned on: both of you have it set up */
+  canEncrypt?: true;
   createdAt: string;
   updatedAt: string;
 }
@@ -143,7 +149,15 @@ export interface IGroupInvite {
 
 // ─── Message ─────────────────────────────────────────────────────────────────
 
-export type MessageType = "text" | "image" | "system";
+/** "encrypted" turns into text or image once opened (lib/encryption.ts) */
+export type MessageType = "text" | "image" | "system" | "encrypted";
+
+/** An encrypted message as the server holds it */
+export interface IEncryptedBody {
+  ciphertext: string;
+  /** Lets a report prove what the message said (lib/e2ee/payload.ts) */
+  commitment: string;
+}
 
 /** "me": hide it from yourself. "everyone": wipe it for the whole chat. */
 export type DeleteScope = "me" | "everyone";
@@ -163,7 +177,11 @@ export type SystemEvent =
   /** A direct chat started by random matching */
   | "random_match"
   /** The disappearing-message timer changed to `value` seconds ("0" is off) */
-  | "timer_changed";
+  | "timer_changed"
+  /** Messages in this direct chat are encrypted from here on */
+  | "encryption_on"
+  /** They started over with new keys, so their security number is a new one */
+  | "keys_changed";
 
 /** What a system message records; names are as they were at the time */
 export interface ISystemInfo {
@@ -188,6 +206,8 @@ export interface IReplyTo {
   hidden?: boolean;
   /** With `hidden`: from before you cleared the chat, not before you joined */
   cleared?: boolean;
+  /** Type "encrypted": what's needed to open the quoted message */
+  encrypted?: IEncryptedBody & { clientId: string };
   sender: { _id: string; name: string };
 }
 
@@ -202,6 +222,8 @@ export interface IMessage {
    */
   content: string;
   type: MessageType;
+  /** Type "encrypted". `file` links to the encrypted photo, "" in a request, null for text */
+  encrypted?: IEncryptedBody & { file: string | null };
   /** Pixel size of image messages (missing on older messages) */
   image?: { width: number; height: number } | null;
   replyTo?: IReplyTo | null;
@@ -326,6 +348,8 @@ export interface ServerToClientEvents {
   }) => void;
   "chat:read": (data: ReceiptPayload) => void;
   "chat:delivered": (data: ReceiptPayload) => void;
+  /** Keys are waiting for this device, or someone's changed */
+  "crypto:sync": () => void;
   "chat:new": (chat: IChat) => void;
   "chat:updated": (chat: IChat) => void;
   /** `hidden`: you deleted it (it comes back with the next message) */
@@ -359,7 +383,9 @@ export interface ClientToServerEvents {
   "message:send": (
     data: {
       chatId: string;
-      content: string;
+      /** One of the two: readable text, or an encrypted message */
+      content?: string;
+      encrypted?: IEncryptedBody;
       replyTo?: string;
       clientId?: string;
     },
@@ -371,7 +397,7 @@ export interface ClientToServerEvents {
     scope?: DeleteScope;
   }) => void;
   "message:edit": (
-    data: { messageId: string; content: string },
+    data: { messageId: string; content?: string; encrypted?: IEncryptedBody },
     ack: (res: MessageAck) => void,
   ) => void;
   "message:read": (data: { chatId: string }) => void;
@@ -424,8 +450,13 @@ export interface IReportEvidence {
   messageId: string;
   sender: { _id: string; name: string };
   type: string;
-  /** Text, or a photo link that works for admins; "" once the photo is gone */
+  /**
+   * Text, or a photo link that works for admins; "" once the photo is gone, and for type
+   * "encrypted": a message the reporter's device couldn't open
+   */
   content: string;
+  /** Opens the photo when it's an encrypted file */
+  photoKey?: { info: string; mime: string } | null;
   sentAt: string;
   editedAt: string | null;
   /** The reported message itself */

@@ -63,6 +63,12 @@ export function describeSystem(
       return value && value !== "0"
         ? `${actor} set messages to disappear after ${timerLabel(Number(value))}`
         : `${actor} turned off disappearing messages`;
+    case "encryption_on":
+      return `${actor} turned on encryption. Only the two of you can read messages from here on`;
+    case "keys_changed":
+      return actorIsMe
+        ? "Your security number changed because you started over"
+        : `${actor}'s security number changed. They may have started over on a new device`;
     case "random_match": {
       // Worded from the reader's side: whoever isn't you
       const other = actorIsMe ? system.targets[0] : system.actor;

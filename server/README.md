@@ -166,6 +166,7 @@ response body instead of a cookie.
 | POST   | /chats/:chatId/clear             | ✅    | —                              | Clear the history for you |
 | DELETE | /chats/:chatId                   | ✅    | —                              | Delete a DM for you (back on the next message) |
 | PUT    | /chats/:chatId/timer             | ✅    | `{ seconds }` (0, 86400, 604800, 7776000) | Disappearing messages |
+| POST   | /chats/:chatId/encryption        | ✅    | —                              | Turn on encryption (DMs, for good) |
 
 ---
 
@@ -176,12 +177,36 @@ response body instead of a cookie.
 | GET    | /chats/:chatId/messages        | ✅    | `?cursor=<id>&limit=30`        | Fetch messages  |
 | POST   | /chats/:chatId/messages        | ✅    | `{ content, type?, replyTo? }` | Send message    |
 | POST   | /chats/:chatId/messages/image  | ✅    | `multipart/form-data → image`  | Send image      |
+| POST   | /chats/:chatId/messages/encrypted-photo | ✅ | `multipart/form-data` → encrypted file, `ciphertext`, `commitment`, `clientId` | Send a photo in an encrypted chat |
 | PATCH  | /chats/:chatId/messages/read   | ✅    | —                              | Mark as read    |
 | DELETE | /messages/:messageId           | ✅    | `?scope=me\|everyone`          | Delete for you, or for everyone (sender or group admin) |
 | POST   | /messages/delete               | ✅    | `{ messageIds[], scope }`      | Delete up to 100 of one chat |
 | POST   | /messages/:messageId/reactions | ✅    | `{ emoji }`                    | Toggle reaction |
 | GET    | /messages/:messageId/photo     | ✅    | —                              | New link for a photo |
 | GET    | /photos/:messageId             | link  | signed query from the message  | The photo itself |
+
+In an encrypted chat, sending and editing take `encrypted: { ciphertext, commitment }` instead of `content` (sending also needs `clientId`), and messages come back with `type: "encrypted"`. Readable text is refused there with `encryption_required`.
+
+---
+
+### 🔒 Encrypted chats
+
+The server stores public keys and things it can't open. [docs/encryption.md](../docs/encryption.md) explains the design. Bodies are the JSON the encryption library makes.
+
+| Method | Endpoint                | Description |
+| ------ | ----------------------- | ----------- |
+| POST   | /crypto/open            | Whether it's set up, and whether this device is known |
+| POST   | /crypto/setup           | Set up or start over (needs a recent sign-in) |
+| POST   | /crypto/recovery        | Change the recovery phrase (needs a recent sign-in) |
+| POST   | /crypto/sync            | Waiting message keys, and whose devices changed |
+| POST   | /crypto/keys/upload     | This device's public keys |
+| POST   | /crypto/keys/query      | Public keys of you and people you chat with |
+| POST   | /crypto/keys/claim      | One-time keys, each handed out once |
+| POST   | /crypto/keys/signatures | Sign a device of yours, or someone you verified |
+| POST   | /crypto/to-device       | Send message keys to devices |
+| PUT, GET | /crypto/backup        | Encrypted backup of message keys |
+| PUT, GET | /crypto/spare         | The spare device (`/crypto/spare/events`: what it collected) |
+| DELETE | /crypto/device          | Forget this device |
 
 #### Message Pagination
 
@@ -243,7 +268,7 @@ socket.emit("auth:refresh", newAccessToken, ({ ok }) => {});
 
 | Event | Payload | Description |
 | --- | --- | --- |
-| `message:send` | `{ chatId, content, replyTo?, clientId? }` + ack | Send a message. The ack returns the saved message or an error. Resending with the same `clientId` never duplicates. |
+| `message:send` | `{ chatId, content, replyTo?, clientId? }` + ack | Send a message. The ack returns the saved message or an error. Resending with the same `clientId` never duplicates. In an encrypted chat, `encrypted` takes the place of `content`. |
 | `message:delete` | `{ messageId, scope? }` | Delete for `me` or `everyone` (default) |
 | `message:read` | `{ chatId }` | Mark the chat read up to its newest message |
 | `message:react` | `{ messageId, emoji }` | Toggle a reaction |
@@ -273,6 +298,7 @@ Clients never join or leave rooms. On connect the server subscribes each socket 
 | `presence:snapshot` | `{ online }` | Your online contacts, sent on every connect |
 | `user:online` / `user:offline` | `{ userId, lastSeen? }` | A contact came online / went offline |
 | `typing:start` / `typing:stop` | `{ chatId, userId, name? }` | Typing indicator |
+| `crypto:sync` | none | Keys are waiting, or someone's devices changed: call `/crypto/sync` |
 | `auth:expired` | none | Sent before a socket with an expired token is dropped |
 | `error` | `{ message }` | Error |
 

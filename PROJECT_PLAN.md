@@ -450,6 +450,18 @@ Say plainly in the UI that none of this stops a screenshot, and in the privacy p
 **Tests:** test vectors from the protocol, two devices per user, lost and reordered messages, key change warning, and an integration test that the database and logs never contain the text.
 **Exit:** a full database dump plus server logs reveals no DM text or photos. An outside review of the key handling before it's called "end-to-end encrypted" in public.
 
+**Built (2026-12-23), with these choices.** [docs/encryption.md](docs/encryption.md) has the protocol choice, the key handling, and what it doesn't protect.
+- **Protocol.** Olm and Megolm from Matrix's `matrix-sdk-crypto-wasm`, whose core (vodozemac) is audited. The spike found no MLS build for browsers that was audited, maintained and under a licence we can use. Megolm carries over to groups in M16.
+- **Keys.** Each browser is its own device. Its key store is encrypted with a key wrapped by a non-extractable WebCrypto key. The server holds public keys, one-time keys, and things only the recovery phrase opens.
+- **Recovery phrase.** 12 words made on the device, with the cost of losing them explained first and two words asked back. A new browser stays locked until it's entered. It can be changed; starting over without it loses the history.
+- **On by default (decision 8)** for a new DM when both people have set it up (`ENCRYPT_NEW_DMS`). Older DMs can be turned on by either person. It can't be turned off again, and earlier messages are labelled "Not encrypted".
+- **Verification.** A 60-digit number to compare. A notice appears when someone's keys change, and if you had verified them, nothing more is sent until you say so.
+- **Photos** are resized and encrypted in the browser and stored as raw files.
+- **Reports** carry the text and a proof the server checks (message franking), for the reported message and the 5 before it.
+- **Several tabs** share one engine; another takes over when its tab closes.
+- **Not done:** the outside review, which the exit asks for before calling this "end-to-end encrypted" in public (the app says "encrypted chats"); a QR code for the number; search on the device.
+- **Release:** see "Milestone 15 only" in `docs/deployment.md`.
+
 ### Milestone 16: Encrypted groups (L)
 **Goal:** the same promise for groups of up to 50.
 
@@ -577,8 +589,8 @@ _Audit method: unslop by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)),
 4. **Native app:** keep the mobile auth paths compatible (planned) but don't build the app here. Confirmed. Do not build the native app yet.
 5. ~~**UI direction (4.1)**~~: confirmed as written on 2026-12-04.
 6. **Email provider** (M11): Resend, Postmark or SES. Verification and password reset need one, plus a domain to send from. Will be using Mailjet with personal email as sender instead of a custom domain
-7. **What "encrypted" should mean** (M15): end-to-end, so not even you can read chats (recommended, and what the milestone assumes), or encrypted in the database only, which is far smaller but leaves the server able to read everything. End-to-end means people can lose their history, and moderators see only what's reported.
-8. **Encryption on by default or opt-in** (M15). Recommended: on for every new DM once it's proven, with no mix of modes inside one chat.
+7. **What "encrypted" should mean** (M15): end-to-end, so not even you can read chats (recommended, and what the milestone assumes), or encrypted in the database only, which is far smaller but leaves the server able to read everything. End-to-end means people can lose their history, and moderators see only what's reported. **Built as recommended.**
+8. **Encryption on by default or opt-in** (M15). Recommended: on for every new DM once it's proven, with no mix of modes inside one chat. **Built as recommended**, for DMs where both people have set it up.
 9. **Delete for everyone** (M14): keep it unlimited as today (recommended), or a time window such as 48 hours.
 10. **Message requests** (M13): on by default (recommended), or only when the person chooses. **Built as recommended.**
 
@@ -618,7 +630,7 @@ Severity here: 🔴 exploitable now with real harm, fix first · 🟠 real weakn
 | S26 | 🟠 | **Weak passwords, no way back in.** 6 characters is enough, "password" is accepted, and nothing past 72 bytes is checked although 100 characters are allowed. There's no password reset and no second factor, not even for admins. | `auth.validation.ts` | Probed (72 bytes), Code | M11 |
 | S27 | 🟠 | **Strangers can reach you without asking.** Anyone can DM anyone or add them to a group, and new members can read the group's whole history. | `chat.service.ts` | Probed (groups) | M13 ✓ |
 | S28 | 🟠 | **Sockets are loosely bounded.** 1 MB messages (the default), no cap on sockets per user or handshakes per IP. Someone removed from a group while their socket is connecting stays in its room until they reconnect. | `sockets/index.ts` | Code | M12 ✓ |
-| S32 | 🟠 | **The server can read everything.** Messages are plain text in MongoDB, so a database leak, the host or an admin exposes all of them. | `message.model.ts` | Code | M15, M16 |
+| S32 | 🟠 | **The server can read everything.** Messages are plain text in MongoDB, so a database leak, the host or an admin exposes all of them. | `message.model.ts` | Code | M15 ✓ (DMs), M16 |
 | S29 | 🟡 | **Login CSRF.** The API accepts form posts from any site, so a page can sign a visitor into the attacker's account, where what they type can be read. | `app.ts` `express.urlencoded` | Probed (the API accepts it) | M11 |
 | S30 | 🟡 | **Internal errors reach clients.** Malformed ids give 500s, and socket acks return raw database error text, in production too. | `message.repository.ts`, `chat.handler.ts` `errorMessage` | Probed (500s), Code | M12 ✓ |
 | S31 | 🟡 | **Session gaps.** A session used weekly never ends. A Google-only account can be deleted from an open tab with no check. No alert for new sign-ins. The access token carries the email address, and the JWT algorithm isn't pinned. The mobile sign-in code has no PKCE, so another app claiming the same link scheme could take it. | `session.service.ts`, `user.service.ts`, `token.ts` | Code | M11 |

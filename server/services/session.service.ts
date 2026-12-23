@@ -17,6 +17,7 @@ import {
   rotateSessionToken,
 } from "../repositories/session.repository.ts";
 import { findUserById } from "../repositories/auth.repository.ts";
+import { removeDevicesOfSessions } from "./cryptoDevice.service.ts";
 import type { ISession } from "../models/session.model.ts";
 import type { IUser, SessionDTO, SessionMeta } from "../types/index.ts";
 
@@ -142,6 +143,7 @@ export const refreshSession = async (
 
   // A rotated-out token came back: treat it as stolen and end the session.
   await revokeSessionById(parsed.sessionId, "reuse");
+  await removeDevicesOfSessions([parsed.sessionId]);
   onRevoked?.([parsed.sessionId]);
   logger.warn(
     { sessionId: parsed.sessionId, userId: user._id.toString(), ip: meta.ip },
@@ -174,8 +176,12 @@ export const isSessionActive = async (sessionId: string, userId: string): Promis
   );
 };
 
-export const endSession = async (sessionId: string): Promise<boolean> =>
-  revokeSessionById(sessionId, "logout");
+// Ending a session on purpose also takes its device out of encrypted chats (M15)
+export const endSession = async (sessionId: string): Promise<boolean> => {
+  const ended = await revokeSessionById(sessionId, "logout");
+  await removeDevicesOfSessions([sessionId]);
+  return ended;
+};
 
 export const endAllSessions = async (
   userId: string,
@@ -188,7 +194,11 @@ export const endAllSessions = async (
     | "password_reset"
     | "two_factor_change" = "logout_all",
   exceptSessionId?: string,
-): Promise<string[]> => revokeUserSessions(userId, reason, exceptSessionId);
+): Promise<string[]> => {
+  const ended = await revokeUserSessions(userId, reason, exceptSessionId);
+  await removeDevicesOfSessions(ended);
+  return ended;
+};
 
 /** Revokes one of the user's own sessions. 404 if it isn't theirs or is already gone. */
 export const revokeOwnSession = async (userId: string, sessionId: string): Promise<void> => {
@@ -197,6 +207,7 @@ export const revokeOwnSession = async (userId: string, sessionId: string): Promi
     throw new ApiError(404, "Session not found");
   }
   await revokeSessionById(sessionId, "revoked");
+  await removeDevicesOfSessions([sessionId]);
 };
 
 export const listSessions = async (

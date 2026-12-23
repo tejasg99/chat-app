@@ -11,8 +11,8 @@ import { findMessageById } from "../repositories/message.repository.ts";
 import { findUserById } from "../repositories/auth.repository.ts";
 import { findEvidenceCopy } from "../repositories/report.repository.ts";
 import { loadAudience, viewOf } from "./audience.service.ts";
-import { signedPhotoUrl } from "./upload.service.ts";
-import { readPrivateFromMemory } from "./memoryUpload.service.ts";
+import { isSealedPhoto, signedPhotoUrl } from "./upload.service.ts";
+import { readPrivateFromMemory, SEALED_MIME } from "./memoryUpload.service.ts";
 import type { IMessage } from "../types/index.ts";
 
 /*
@@ -44,7 +44,8 @@ const requirePhoto = async ({ messageId, viewerId, scope }: PhotoLink): Promise<
 
   // Expired messages aren't found at all
   const message = await findMessageById(messageId);
-  if (!message || message.type !== "image" || message.isDeleted) throw notFound();
+  const isPhoto = message?.type === "image" || (message?.type === "encrypted" && !!message.image);
+  if (!message || !isPhoto || message.isDeleted) throw notFound();
   const audience = await loadAudience(message.chat.toString());
   if (
     !audience?.members.includes(viewerId) ||
@@ -75,6 +76,8 @@ export const checkPhotoService = requirePhoto;
 
 export const openPhotoService = async (message: PhotoSource): Promise<PhotoFile> => {
   const { image } = message;
+  // Encrypted in the browser: bytes to us, and never served as anything a page could run
+  const sealed = isSealedPhoto(image?.publicId);
   if (image?.publicId?.startsWith("memory/")) {
     const file = readPrivateFromMemory(image.publicId);
     if (!file) throw notFound();
@@ -99,8 +102,8 @@ export const openPhotoService = async (message: PhotoSource): Promise<PhotoFile>
     logger.warn({ err, messageId: String(message._id) }, "Couldn't fetch a photo");
     throw new ApiError(502, "Couldn't load this photo");
   }
-  const mime = res.headers.get("content-type") ?? "";
-  if (!res.ok || !res.body || !/^image\/(jpeg|png|gif|webp|avif)$/.test(mime)) {
+  const mime = sealed ? SEALED_MIME : (res.headers.get("content-type") ?? "");
+  if (!res.ok || !res.body || (!sealed && !/^image\/(jpeg|png|gif|webp|avif)$/.test(mime))) {
     logger.warn({ status: res.status, messageId: String(message._id) }, "Photo storage refused");
     await res.body?.cancel();
     if (res.status === 404) throw notFound();

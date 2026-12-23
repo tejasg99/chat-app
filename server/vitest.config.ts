@@ -1,6 +1,25 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
+const installed = (path: string) =>
+  fileURLToPath(new URL(`./node_modules/${path}`, import.meta.url));
+
 export default defineConfig({
+  resolve: {
+    // test/integration/encryption.e2ee.test.ts runs the web app's real encryption code
+    // against this API. CI installs only this folder, so its packages come from here.
+    alias: [
+      {
+        find: /^@matrix-org\/matrix-sdk-crypto-wasm$/,
+        replacement: installed("@matrix-org/matrix-sdk-crypto-wasm/node.mjs"),
+      },
+      { find: /^@scure\/bip39$/, replacement: installed("@scure/bip39/index.js") },
+      {
+        find: /^@scure\/bip39\/wordlists\/english\.js$/,
+        replacement: installed("@scure/bip39/wordlists/english.js"),
+      },
+    ],
+  },
   test: {
     environment: "node",
     include: ["test/**/*.test.ts"],

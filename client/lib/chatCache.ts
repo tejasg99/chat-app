@@ -234,7 +234,12 @@ export function applyDeletedPreview(
     chat._id === chatId && chat.lastMessage?._id === messageId
       ? {
           ...chat,
-          lastMessage: { ...chat.lastMessage, isDeleted: true, content: "" },
+          lastMessage: {
+            ...chat.lastMessage,
+            isDeleted: true,
+            content: "",
+            encrypted: undefined,
+          },
         }
       : chat,
   );
@@ -252,6 +257,7 @@ export function applyEditedPreview(
           lastMessage: {
             ...chat.lastMessage,
             content: message.content,
+            encrypted: message.encrypted,
             editedAt: message.editedAt,
           },
         }
@@ -316,10 +322,27 @@ export function applyEdited(
 ): MessagePages | undefined {
   return mapMessages(data, (m) => {
     if (m._id === edited._id) {
-      return { ...m, content: edited.content, editedAt: edited.editedAt };
+      return {
+        ...m,
+        content: edited.content,
+        encrypted: edited.encrypted,
+        editedAt: edited.editedAt,
+      };
     }
     if (m.replyTo?._id === edited._id) {
-      return { ...m, replyTo: { ...m.replyTo, content: edited.content } };
+      const { encrypted, clientId } = edited;
+      return {
+        ...m,
+        replyTo: {
+          ...m.replyTo,
+          content: edited.content,
+          encrypted: encrypted && {
+            ciphertext: encrypted.ciphertext,
+            commitment: encrypted.commitment,
+            clientId: clientId ?? "",
+          },
+        },
+      };
     }
     return m;
   });
@@ -337,6 +360,7 @@ export function markDeleted(
         ...m,
         isDeleted: true,
         content: "",
+        encrypted: undefined,
         reactions: [],
         image: null,
         editedAt: null,
@@ -344,7 +368,10 @@ export function markDeleted(
       };
     }
     if (m.replyTo?._id === messageId) {
-      return { ...m, replyTo: { ...m.replyTo, isDeleted: true, content: "" } };
+      return {
+        ...m,
+        replyTo: { ...m.replyTo, isDeleted: true, content: "", encrypted: undefined },
+      };
     }
     return m;
   });
@@ -466,7 +493,7 @@ export function removeMessages(
                 replyTo:
                   quote === "drop"
                     ? null
-                    : { ...m.replyTo, isDeleted: true, content: "" },
+                    : { ...m.replyTo, isDeleted: true, content: "", encrypted: undefined },
               }
             : m,
         ),

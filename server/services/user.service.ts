@@ -1,3 +1,4 @@
+import { deleteAllCrypto } from "../repositories/crypto.repository.ts";
 import bcrypt from "bcrypt";
 import { ApiError } from "../utils/ApiError.ts";
 import { isObjectId } from "../utils/objectId.ts";
@@ -200,6 +201,7 @@ export const deleteAccountService = async (
   await anonymiseUser(userId);
   await discardImage(user.avatarPublicId);
   await endAllSessions(userId, "account_deleted");
+  await deleteAllCrypto(userId);
   disconnectUser(userId);
 
   // The other side of each direct chat now sees "Deleted account"

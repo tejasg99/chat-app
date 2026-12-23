@@ -13,7 +13,7 @@ import { loadAudiences, viewOf } from "./audience.service.ts";
 import { isVisibleTo } from "../utils/serializers.ts";
 import { enqueuePhotoDeletion, queuePhotoDeletion } from "./photoDeletion.service.ts";
 import { toChat } from "../sockets/realtime.ts";
-import type { IMessage, StoredPhoto } from "../types/index.ts";
+import type { EncryptedBody, IMessage, StoredPhoto } from "../types/index.ts";
 
 /*
  * Your data (S37). An export of what the account holds about its owner, and taking
@@ -39,6 +39,11 @@ export interface DataExport {
     type: string;
     text?: string;
     photo?: string;
+    /**
+     * Only your devices can open these, so the app decrypts them before it saves the file.
+     * `file` is a link to the encrypted photo, if there is one.
+     */
+    encrypted?: EncryptedBody & { clientId: string; file: string | null };
     replyTo: string | null;
     sentAt: string;
     editedAt: string | null;
@@ -80,7 +85,9 @@ export const exportMyDataService = async (
       >()
       .exec(),
     Message.find({ sender: userId, isDeleted: false, type: { $ne: "system" }, ...notExpired() })
-      .select("chat type content image replyTo createdAt editedAt expiresAt hiddenFor")
+      .select(
+        "chat type content image encrypted clientId replyTo createdAt editedAt expiresAt hiddenFor",
+      )
       .sort({ _id: 1 })
       .lean<IMessage[]>()
       .exec(),
@@ -133,7 +140,18 @@ export const exportMyDataService = async (
         ? {
             photo: photoUrl({ messageId: m._id.toString(), viewerId: userId, scope: "member" }),
           }
-        : { text: m.content }),
+        : m.type === "encrypted" && m.encrypted
+          ? {
+              encrypted: {
+                ciphertext: m.encrypted.ciphertext,
+                commitment: m.encrypted.commitment,
+                clientId: m.clientId ?? "",
+                file: m.image
+                  ? photoUrl({ messageId: m._id.toString(), viewerId: userId, scope: "member" })
+                  : null,
+              },
+            }
+          : { text: m.content }),
       replyTo: m.replyTo ? m.replyTo.toString() : null,
       sentAt: iso(m.createdAt)!,
       editedAt: iso(m.editedAt),
@@ -166,7 +184,7 @@ export const deleteAllMessagesOfService = async (userId: string): Promise<number
   await enqueuePhotoDeletion(...photos);
   await Message.updateMany(filter, {
     $set: { isDeleted: true, content: "", reactions: [] },
-    $unset: { image: 1, editedAt: 1 },
+    $unset: { image: 1, encrypted: 1, editedAt: 1 },
   }).exec();
   for (const m of messages) {
     toChat(m.chat.toString()).emit("message:deleted", {

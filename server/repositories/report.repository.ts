@@ -19,11 +19,14 @@ export const findReportById = async (reportId: string): Promise<IReport | null> 
 
 /** The kept copy of a message, from any report that still has one (S23). */
 export const findEvidenceCopy = async (messageId: string): Promise<IReportEvidence | null> => {
-  const report = await Report.findOne({ "evidence.messageId": messageId })
+  // With the photo: another report may hold the same message as one it couldn't open (M15)
+  const report = await Report.findOne({ evidence: { $elemMatch: { messageId, type: "image" } } })
     .select("evidence")
     .lean<Pick<IReport, "evidence">>()
     .exec();
-  return report?.evidence?.find((e) => String(e.messageId) === messageId) ?? null;
+  return (
+    report?.evidence?.find((e) => String(e.messageId) === messageId && e.type === "image") ?? null
+  );
 };
 
 /** Reports whose evidence is past its retention, with the photos the copies hold. */

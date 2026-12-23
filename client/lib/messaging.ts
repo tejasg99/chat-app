@@ -3,11 +3,20 @@ import { UPLOAD_TIMEOUT_MS } from "@/lib/config";
 import { getSocket } from "@/lib/socket";
 import { queryClient } from "@/lib/queryClient";
 import { chatCache, chatKeys, clearUnread } from "@/lib/chatCache";
+import { encryptFor, encryption } from "@/lib/encryption";
 import { refetchLatest } from "@/lib/liveQuery";
 import { useAuthStore } from "@/stores/authStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useOutboxStore } from "@/stores/outboxStore";
-import type { ApiResponse, IMessage, IOutgoingMessage, IReplyTo, MessageAck } from "@/types";
+import { toast } from "sonner";
+import type {
+  ApiResponse,
+  IEncryptedBody,
+  IMessage,
+  IOutgoingMessage,
+  IReplyTo,
+  MessageAck,
+} from "@/types";
 
 /*
  * Reliable sending.
@@ -74,14 +83,46 @@ const fail = (clientId: string, error: string) => {
   }
 };
 
-function emitText(entry: IOutgoingMessage): void {
+/** Who to encrypt for in this chat; null when it isn't an encrypted one. */
+const recipientIn = (chatId: string): string | null =>
+  encryptFor(
+    chatId,
+    chatCache(queryClient).getChat(chatId),
+    useAuthStore.getState().user?._id ?? "",
+  );
+
+/** Encrypting didn't work, so nothing was sent. Unlike a lost connection, worth explaining. */
+const failToEncrypt = (clientId: string, error: unknown) => {
+  const reason = (error as Error).message || "Couldn't encrypt the message";
+  fail(clientId, reason);
+  toast.error(reason, { id: "encryption-failed" });
+};
+
+async function sealAndSend(entry: IOutgoingMessage): Promise<void> {
+  try {
+    const peer = recipientIn(entry.chatId);
+    if (!peer) return emitText(entry, { content: entry.content });
+    const encrypted = await encryption("encrypt", entry.chatId, peer, entry.clientId, {
+      type: "text",
+      text: entry.content,
+    });
+    emitText(entry, { encrypted });
+  } catch (error) {
+    failToEncrypt(entry.clientId, error);
+  }
+}
+
+function emitText(
+  entry: IOutgoingMessage,
+  body: { content: string } | { encrypted: IEncryptedBody },
+): void {
   getSocket()
     .timeout(SEND_TIMEOUT_MS)
     .emit(
       "message:send",
       {
         chatId: entry.chatId,
-        content: entry.content,
+        ...body,
         clientId: entry.clientId,
         ...(entry.replyTo && { replyTo: entry.replyTo._id }),
       },
@@ -93,16 +134,49 @@ function emitText(entry: IOutgoingMessage): void {
     );
 }
 
+/** The upload for a photo: the file itself, or in an encrypted chat its ciphertext */
+async function photoForm(entry: IOutgoingMessage, file: File): Promise<[string, FormData]> {
+  const form = new FormData();
+  const peer = recipientIn(entry.chatId);
+  if (!peer) {
+    form.append("image", file);
+    return ["image", form];
+  }
+  const [{ preparePhoto }, { encryptFile }] = await Promise.all([
+    import("@/lib/e2ee/photo"),
+    import("@/lib/e2ee/engine"),
+  ]);
+  const { bytes, mime, w, h } = await preparePhoto(file);
+  const { data, info } = await encryptFile(bytes);
+  const { ciphertext, commitment } = await encryption(
+    "encrypt",
+    entry.chatId,
+    peer,
+    entry.clientId,
+    { type: "photo", photo: { info, mime, w, h } },
+  );
+  // No name or type: they'd say what it is
+  form.append("file", new Blob([data], { type: "application/octet-stream" }), "file");
+  form.append("ciphertext", ciphertext);
+  form.append("commitment", commitment);
+  return ["encrypted-photo", form];
+}
+
 async function uploadImage(entry: IOutgoingMessage): Promise<void> {
   if (!entry.file) return fail(entry.clientId, "Image is no longer available");
-  const form = new FormData();
-  form.append("image", entry.file);
+  let path: string;
+  let form: FormData;
+  try {
+    [path, form] = await photoForm(entry, entry.file);
+  } catch (error) {
+    return failToEncrypt(entry.clientId, error);
+  }
   form.append("clientId", entry.clientId);
   if (entry.replyTo) form.append("replyTo", entry.replyTo._id);
 
   try {
     const { data } = await api.post<ApiResponse<IMessage>>(
-      `/chats/${entry.chatId}/messages/image`,
+      `/chats/${entry.chatId}/messages/${path}`,
       form,
       {
         headers: { "Content-Type": "multipart/form-data" },
@@ -125,7 +199,7 @@ async function uploadImage(entry: IOutgoingMessage): Promise<void> {
 
 function dispatch(entry: IOutgoingMessage): void {
   if (entry.type === "image") void uploadImage(entry);
-  else emitText(entry);
+  else void sealAndSend(entry);
 }
 
 export function sendText(chatId: string, content: string, replyTo: IMessage | null): void {
@@ -204,11 +278,21 @@ export function retryFailed(): void {
  * (the bubble updates then, from the ack or the broadcast); rejects with the
  * server's reason.
  */
-export function editMessage(messageId: string, content: string): Promise<IMessage> {
+export async function editMessage(message: IMessage, content: string): Promise<IMessage> {
+  const peer = recipientIn(message.chat);
+  const body = peer
+    ? {
+        // The same clientId: it's the same message, saying something else
+        encrypted: await encryption("encrypt", message.chat, peer, message.clientId ?? "", {
+          type: "text",
+          text: content,
+        }),
+      }
+    : { content };
   return new Promise((resolve, reject) => {
     getSocket()
       .timeout(SEND_TIMEOUT_MS)
-      .emit("message:edit", { messageId, content }, (err: Error | null, res: MessageAck) => {
+      .emit("message:edit", { messageId: message._id, ...body }, (err: Error | null, res: MessageAck) => {
         if (err) return reject(new Error("No connection. Try again."));
         if (!res.ok) return reject(new Error(res.error));
         chatCache(queryClient).applyEdited(res.message);

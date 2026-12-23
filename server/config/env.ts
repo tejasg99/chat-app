@@ -116,6 +116,12 @@ export const env = {
    */
   shortTimers: nodeEnv !== "production" && optional("SHORT_TIMERS") === "on",
 
+  /**
+   * New direct chats start encrypted when both people have encrypted chats set up. "off"
+   * leaves it to them to turn on in each chat. Chats already encrypted stay that way.
+   */
+  encryptNewDms: (optional("ENCRYPT_NEW_DMS") || "on") !== "off",
+
   // ── Cookies & proxies ──
   /** Secure (HTTPS-only) cookies. Defaults to on in production; override with COOKIE_SECURE. */
   cookieSecure: (optional("COOKIE_SECURE") || String(nodeEnv === "production")) === "true",

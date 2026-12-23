@@ -38,6 +38,8 @@ export const getPhoto = asyncHandler(async (req: Request, res: Response) => {
     throw err;
   }
   res.type(file.mime);
+  // An encrypted photo opened as a page is a download, not something to display
+  if (!file.mime.startsWith("image/")) res.set("Content-Disposition", "attachment");
   if (file.length) res.set("Content-Length", file.length);
   try {
     await pipeline(file.body, res);

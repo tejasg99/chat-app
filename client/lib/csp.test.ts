@@ -19,7 +19,12 @@ const sources = (name: string, options: Partial<typeof base> & { apiUrl?: string
 
 describe("content security policy (S17)", () => {
   it("runs only scripts with this request's nonce, and what they load", () => {
-    expect(sources("script-src")).toEqual(["'self'", "'nonce-abc123'", "'strict-dynamic'"]);
+    expect(sources("script-src")).toEqual([
+      "'self'",
+      "'nonce-abc123'",
+      "'strict-dynamic'",
+      "'wasm-unsafe-eval'", // WebAssembly only: eval() of scripts stays blocked
+    ]);
   });
 
   it("allows eval in development only", () => {

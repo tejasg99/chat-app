@@ -66,8 +66,9 @@ export const registerChatHandlers = (_io: IoType, socket: SocketType): void => {
       const message = await sendMessageService({
         chatId: data.chatId,
         senderId: userId,
-        content: data.content,
-        // Always text: the schema refuses anything else (S2)
+        content: data.content ?? "",
+        encrypted: data.encrypted,
+        // Text, or encrypted: the schema refuses anything else (S2)
         type: "text",
         replyTo: data.replyTo,
         clientId: data.clientId,
@@ -86,7 +87,7 @@ export const registerChatHandlers = (_io: IoType, socket: SocketType): void => {
     const guard = await guardEvent(socket, "message:edit", payload);
     if (!guard.ok) return fail(reply, guard.error);
     try {
-      const message = await editMessageService(guard.data.messageId, userId, guard.data.content);
+      const message = await editMessageService(guard.data.messageId, userId, guard.data);
       reply?.({ ok: true, message });
     } catch (error) {
       fail(reply, clientError("message:edit", error));

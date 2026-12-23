@@ -47,14 +47,24 @@ const messageSchema = new Schema<IMessage>(
     },
     content: {
       type: String,
-      required: [true, "Message content is required"],
+      required: [
+        function (this: { type?: string }) {
+          return this.type !== "encrypted";
+        },
+        "Message content is required",
+      ],
       trim: true,
       maxlength: [5000, "Message cannot exceed 5000 characters"],
     },
     type: {
       type: String,
-      enum: ["text", "image", "system"],
+      enum: ["text", "image", "system", "encrypted"],
       default: "text",
+    },
+    // Type "encrypted" (M15): only the people in the chat can open it
+    encrypted: {
+      type: new Schema({ ciphertext: String, commitment: String }, { _id: false }),
+      default: undefined,
     },
     replyTo: {
       type: Schema.Types.ObjectId,

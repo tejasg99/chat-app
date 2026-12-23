@@ -5,6 +5,7 @@ import { useChatStore } from "@/stores/chatStore";
 import { useOutboxStore } from "@/stores/outboxStore";
 import { usePresenceStore } from "@/stores/presenceStore";
 import { useDraftStore } from "@/stores/draftStore";
+import { useEncryptionStore } from "@/stores/encryptionStore";
 import { queryClient } from "@/lib/queryClient";
 import { keepDeviceChoices } from "@/lib/deviceChoices";
 import { disconnectSocket } from "@/lib/socket";
@@ -112,6 +113,7 @@ export function endSession({ broadcast = true }: { broadcast?: boolean } = {}): 
   useOutboxStore.getState().clear();
   usePresenceStore.getState().reset();
   useDraftStore.getState().clearAll();
+  useEncryptionStore.getState().reset();
   useChatStore.getState().setActiveChatId(null);
   if (isBrowser) {
     // The server clears it too; this covers the case where it can't be reached
@@ -124,11 +126,16 @@ export function endSession({ broadcast = true }: { broadcast?: boolean } = {}): 
 export async function signOut({ everywhere = false }: { everywhere?: boolean } = {}): Promise<void> {
   // Lazy import: lib/axios imports this module
   const { default: api } = await import("@/lib/axios");
+  const { finishBackup, forgetEncryption } = await import("@/lib/encryption");
+  const userId = useAuthStore.getState().user?._id;
+  await finishBackup();
   try {
     await keepDeviceChoices(() => api.post(everywhere ? "/auth/logout-all" : "/auth/logout"));
   } catch {
     // Still sign out locally
   }
+  // The server drops this device too. A session that just runs out keeps it.
+  if (userId) await forgetEncryption(userId).catch(() => {});
   endSession();
   window.location.href = "/login";
 }

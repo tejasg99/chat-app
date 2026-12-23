@@ -45,21 +45,95 @@ const messageContent = z
   .min(1, "Message cannot be empty")
   .max(5000, "Message cannot exceed 5000 characters");
 
-export const sendMessageSchema = z.object({
-  content: messageContent,
+/** Base64 of 32 bytes */
+const base64Of32 = z.string().regex(/^[A-Za-z0-9+/]{43}=$/, "Invalid encrypted message");
+
+/**
+ * Megolm ciphertext as the library writes it. Kept as text, written out again with the
+ * known fields only. 50,000 characters fit 5000 of any alphabet and stay under the
+ * socket's 64 KB.
+ */
+const megolm = z.object({
+  algorithm: z.literal("m.megolm.v1.aes-sha2"),
+  ciphertext: z.string().regex(/^[A-Za-z0-9+/]+=*$/),
+  session_id: z.string().regex(/^[A-Za-z0-9+/]{1,100}=*$/),
+  sender_key: z
+    .string()
+    .regex(/^[A-Za-z0-9+/]{1,100}=*$/)
+    .optional(),
+  device_id: z
+    .string()
+    .regex(/^[A-Za-z0-9+/-]{1,64}=*$/)
+    .optional(),
+});
+const ciphertext = z
+  .string({ error: "Invalid encrypted message" })
+  .max(50_000, "That message is too long to encrypt")
+  .transform((text, ctx) => {
+    try {
+      return JSON.stringify(megolm.parse(JSON.parse(text)));
+    } catch {
+      ctx.addIssue({ code: "custom", message: "Invalid encrypted message" });
+      return z.NEVER;
+    }
+  });
+const encryptedBody = z.object({ ciphertext, commitment: base64Of32 });
+
+/** Either readable text or an encrypted message, never both or neither */
+const needsBody = (
+  value: { content?: string; encrypted?: unknown; clientId?: string },
+  ctx: z.RefinementCtx,
+) => {
+  const fail = (message: string, path: string) =>
+    ctx.addIssue({ code: "custom", message, path: [path] });
+  if (value.encrypted && value.content !== undefined) fail("Send text or ciphertext", "content");
+  if (!value.encrypted && value.content === undefined)
+    fail("Message content is required", "content");
+};
+const needsClientId = (value: { encrypted?: unknown; clientId?: string }, ctx: z.RefinementCtx) => {
+  // The id is inside the encryption too, which is what ties the text to this message
+  if (value.encrypted && !value.clientId) {
+    ctx.addIssue({ code: "custom", message: "Invalid client id", path: ["clientId"] });
+  }
+};
+
+const sendMessageFields = z.object({
+  content: messageContent.optional(),
+  encrypted: encryptedBody.optional(),
   // Clients send text. Images come from the upload route, system messages
   // only from the server, so neither can be faked.
   type: z.literal("text", { error: "Only text messages can be sent here" }).default("text"),
   replyTo: objectIdSchema.optional(),
   clientId: clientIdSchema.optional(),
 });
+export const sendMessageSchema = sendMessageFields
+  .superRefine(needsBody)
+  .superRefine(needsClientId);
+export const socketSendSchema = sendMessageFields
+  .extend({ chatId: objectIdSchema })
+  .superRefine(needsBody)
+  .superRefine(needsClientId);
 
 /** Text fields sent next to a photo. A form sends an empty string for "none" */
 export const imageMessageSchema = z.object({
   replyTo: z.preprocess((v) => v || undefined, objectIdSchema.optional()),
 });
 
-export const editMessageSchema = z.object({ content: messageContent });
+/** Fields sent next to an encrypted photo */
+export const sealedPhotoSchema = imageMessageSchema.extend({
+  clientId: clientIdSchema,
+  ciphertext,
+  commitment: base64Of32,
+});
+
+const editMessageFields = z.object({
+  content: messageContent.optional(),
+  encrypted: encryptedBody.optional(),
+});
+export const editMessageSchema = editMessageFields.superRefine(needsBody);
+export const socketEditSchema = editMessageFields
+  .extend({ messageId: objectIdSchema })
+  .superRefine(needsBody);
 
 /** Who a deletion is for. Missing means everyone, as before scopes existed. */
 export const deleteScopeSchema = z
@@ -120,6 +194,20 @@ export const createReportSchema = z.object({
     error: "Reason is required",
   }),
   description: z.string().trim().max(500, "Description cannot exceed 500 characters").optional(),
+  /**
+   * Encrypted messages: what each said and the key that proves it, for the reported one
+   * and those before it (services/franking.service.ts)
+   */
+  reveal: z
+    .array(
+      z.object({
+        messageId: objectIdSchema,
+        payload: z.string().max(40_000),
+        key: base64Of32,
+      }),
+    )
+    .max(6)
+    .optional(),
 });
 
 export const updateReportStatusSchema = z.object({

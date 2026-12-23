@@ -17,6 +17,7 @@ import {
 import { ProfilePanel } from "@/components/user/ProfilePanel";
 import { AddMembersModal } from "@/components/modals/AddMembersModal";
 import { GroupDetails } from "./GroupDetails";
+import { EncryptionDetails } from "./EncryptionDetails";
 
 /** Wide enough for list · conversation · details side by side */
 export const WIDE_QUERY = "(min-width: 1280px)";
@@ -80,7 +81,12 @@ export function DetailsPanel({ chat }: { chat: IChat }) {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         {personId ? (
-          <ProfilePanel key={personId} userId={personId} />
+          <>
+            <ProfilePanel key={personId} userId={personId} />
+            {!isGroup && other && !other.deleted && !chat.request && (
+              <EncryptionDetails chat={chat} peer={other} />
+            )}
+          </>
         ) : (
           <GroupDetails
             chat={chat}

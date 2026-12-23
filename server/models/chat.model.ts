@@ -91,6 +91,11 @@ const chatSchema = new Schema<IChat>(
       type: Number,
       default: undefined,
     },
+    // Direct chats: every message from then on is encrypted (M15)
+    encryptedAt: {
+      type: Date,
+      default: undefined,
+    },
   },
   {
     timestamps: true,

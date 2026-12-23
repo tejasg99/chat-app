@@ -9,6 +9,7 @@
 
 import type {
   ChatDTO,
+  EncryptedBody,
   GroupInviteDTO,
   MessageDTO,
   PublicUserDTO,
@@ -106,6 +107,7 @@ export const toSelfUser = (raw: unknown, extras: { hasPassword?: boolean } = {})
     emailVerified: u.emailVerified === true,
     role: (u.role as SelfUserDTO["role"]) ?? "user",
     twoFactorEnabled: u.twoFactorEnabled === true,
+    e2ee: u.e2ee === true,
     blockedUsers: Array.isArray(u.blockedUsers) ? u.blockedUsers.map(id) : [],
     ...(extras.hasPassword !== undefined && { hasPassword: extras.hasPassword }),
     createdAt: iso(u.createdAt),
@@ -168,6 +170,11 @@ export const isVisibleTo = (raw: unknown, view: MessageView, now = Date.now()): 
   );
 };
 
+const toEncrypted = (raw: unknown): EncryptedBody => {
+  const e = asLoose(raw);
+  return { ciphertext: String(e.ciphertext ?? ""), commitment: String(e.commitment ?? "") };
+};
+
 const toReplyTo = (raw: unknown, view: MessageView): ReplyToDTO | null => {
   // populate() yields null when the parent document no longer exists
   if (!isPopulated(raw)) return null;
@@ -186,6 +193,11 @@ const toReplyTo = (raw: unknown, view: MessageView): ReplyToDTO | null => {
     ...(hidden && { hidden: true as const }),
     ...(cleared && { cleared: true as const }),
     type: (r.type as ReplyToDTO["type"]) ?? "text",
+    ...(r.type === "encrypted" &&
+      !isDeleted &&
+      !hidden && {
+        encrypted: { ...toEncrypted(r.encrypted), clientId: String(r.clientId ?? "") },
+      }),
     isDeleted,
     sender: { _id: sender._id, name: sender.name },
   };
@@ -214,14 +226,15 @@ export const toMessageDTO = (raw: unknown, view: MessageView): MessageDTO => {
   const isDeleted = Boolean(m.isDeleted);
   const image = m.image as { width?: number; height?: number } | undefined;
 
+  // Never where the photo is stored, only a link that is this viewer's own (S18)
+  const photo = (): string =>
+    view.withholdPhotos
+      ? ""
+      : photoUrl({ messageId: id(m._id), viewerId: view.viewerId, scope: "member" });
   const content = (): string => {
     // Deleted messages are tombstones: the content never leaves the server
     if (isDeleted) return "";
-    if (m.type !== "image") return String(m.content ?? "");
-    // Never where the photo is stored, only a link that is this viewer's own (S18)
-    return view.withholdPhotos
-      ? ""
-      : photoUrl({ messageId: id(m._id), viewerId: view.viewerId, scope: "member" });
+    return m.type === "image" ? photo() : String(m.content ?? "");
   };
 
   return {
@@ -230,6 +243,8 @@ export const toMessageDTO = (raw: unknown, view: MessageView): MessageDTO => {
     sender: toUserSummary(m.sender, view.viewerId),
     content: content(),
     type: (m.type as MessageDTO["type"]) ?? "text",
+    ...(m.type === "encrypted" &&
+      !isDeleted && { encrypted: { ...toEncrypted(m.encrypted), file: m.image ? photo() : null } }),
     image:
       !isDeleted && m.type === "image" && image?.width && image?.height
         ? { width: image.width, height: image.height }
@@ -363,6 +378,12 @@ export const toChatDTO = (raw: unknown, view: ChatView): ChatDTO => {
     }),
     ...(c.type === "group" && { hideHistory: c.hideHistory !== false }),
     disappearAfter: Number(c.disappearAfter ?? 0) || 0,
+    encryptedAt: isoOrNull(c.encryptedAt),
+    ...(c.type === "direct" &&
+      !c.encryptedAt &&
+      !request &&
+      members.length === 2 &&
+      members.every((m) => m.e2ee === true && !m.deletedAt) && { canEncrypt: true as const }),
     ...(c.type === "group" &&
       admins.includes(viewerId) && {
         invited: (Array.isArray(c.invites) ? c.invites : []).map((i) =>

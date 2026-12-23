@@ -7,7 +7,7 @@ import type { AvatarImage, IChat } from "../types/index.ts";
 // chat list can render previews and reply banners. `privacy` and `blockedUsers`
 // decide what each viewer gets and are never sent (utils/serializers.ts).
 const CHAT_POPULATE: PopulateOptions[] = [
-  { path: "members", select: "name avatar isOnline lastSeen deletedAt privacy blockedUsers" },
+  { path: "members", select: "name avatar isOnline lastSeen deletedAt privacy blockedUsers e2ee" },
   { path: "lastMessage", populate: MESSAGE_POPULATE },
   { path: "invites.user", select: "name avatar blockedUsers" },
 ];
@@ -60,7 +60,7 @@ export const findChatByIdWithMembers = async (chatId: string): Promise<IChat | n
 /** Chat fields the chat list renders; internal ones (directKey) stay home. */
 const CHAT_LIST_FIELDS =
   "type name avatar members admins lastMessage createdBy isActive createdAt updatedAt " +
-  "request invites hideHistory disappearAfter";
+  "request invites hideHistory disappearAfter encryptedAt";
 
 /**
  * A user's active chats, newest activity first. Uses the
@@ -152,12 +152,12 @@ export const areContacts = async (a: string, b: string): Promise<boolean> =>
 /** What deciding who gets an event takes, for active chats */
 export type ChatGate = Pick<
   IChat,
-  "_id" | "type" | "members" | "admins" | "request" | "disappearAfter"
+  "_id" | "type" | "members" | "admins" | "request" | "disappearAfter" | "encryptedAt"
 >;
 
 export const findChatGates = async (chatIds: string[]): Promise<ChatGate[]> =>
   Chat.find({ _id: { $in: chatIds }, isActive: true })
-    .select("type members admins request disappearAfter")
+    .select("type members admins request disappearAfter encryptedAt")
     .lean<ChatGate[]>()
     .exec();
 
@@ -404,6 +404,45 @@ export const setChatTimer = async (chatId: string, seconds: number): Promise<ICh
     .populate(CHAT_POPULATE)
     .lean<IChat>()
     .exec();
+
+// ─── Encrypted chats (M15) ────────────────────────────────────────────────────
+
+/** Turns encryption on, for good. Null if it's on already (or it isn't a direct chat). */
+export const setChatEncrypted = async (chatId: string): Promise<IChat | null> =>
+  Chat.findOneAndUpdate(
+    { _id: chatId, type: "direct", isActive: true, encryptedAt: { $exists: false } },
+    { $set: { encryptedAt: new Date() } },
+    { returnDocument: "after", timestamps: false },
+  )
+    .populate(CHAT_POPULATE)
+    .lean<IChat>()
+    .exec();
+
+/** Everyone the user has a direct chat with, requests included: who they swap keys with. */
+export const findKeyPartnerIds = async (userId: string): Promise<string[]> => {
+  const ids: Types.ObjectId[] = await Chat.distinct("members", {
+    members: userId,
+    type: "direct",
+    isActive: true,
+  }).exec();
+  return ids.map(String).filter((id) => id !== userId);
+};
+
+/** Accepted encrypted chats, most recently used first. */
+export const findEncryptedChatIds = async (userId: string, limit: number): Promise<string[]> => {
+  const chats = await Chat.find({
+    members: userId,
+    isActive: true,
+    encryptedAt: { $exists: true },
+    ...ACCEPTED,
+  })
+    .sort({ updatedAt: -1 })
+    .limit(limit)
+    .select("_id")
+    .lean<{ _id: Types.ObjectId }[]>()
+    .exec();
+  return chats.map((c) => c._id.toString());
+};
 
 /**
  * Points chat.lastMessage at another message, or none (the sweeper, before it deletes

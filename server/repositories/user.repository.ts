@@ -6,12 +6,12 @@ import type { AvatarImage, IUser, PrivacySettings, UpdateProfileInput } from "..
 /** The fields block, membership and privacy checks need */
 export type UserGate = Pick<
   IUser,
-  "_id" | "name" | "isBlocked" | "blockedUsers" | "deletedAt" | "privacy"
+  "_id" | "name" | "isBlocked" | "blockedUsers" | "deletedAt" | "privacy" | "e2ee"
 >;
 
 export const findUserGates = async (ids: string[]): Promise<UserGate[]> =>
   User.find({ _id: { $in: ids.filter(isObjectId) } })
-    .select("name isBlocked blockedUsers deletedAt privacy")
+    .select("name isBlocked blockedUsers deletedAt privacy e2ee")
     .lean<UserGate[]>()
     .exec();
 
@@ -29,6 +29,12 @@ export const findUserIdsBlocking = async (userId: string): Promise<string[]> => 
   const ids: Types.ObjectId[] = await User.distinct("_id", { blockedUsers: userId }).exec();
   return ids.map(String);
 };
+
+/** Records that encrypted chats are set up. False if they were already. */
+export const setUserE2ee = async (id: string): Promise<boolean> =>
+  !!(await User.findOneAndUpdate({ _id: id, e2ee: { $ne: true } }, { $set: { e2ee: true } })
+    .lean()
+    .exec());
 
 export const userHasPassword = async (id: string): Promise<boolean> =>
   !!(await User.exists({ _id: id, password: { $type: "string" } }).exec());
@@ -76,7 +82,7 @@ export const anonymiseUser = async (id: string): Promise<void> => {
         lastSeen: new Date(),
         deletedAt: new Date(),
       },
-      $unset: { password: 1, googleId: 1, avatarPublicId: 1 },
+      $unset: { password: 1, googleId: 1, avatarPublicId: 1, e2ee: 1 },
     },
   ).exec();
 };
