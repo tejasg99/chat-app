@@ -190,7 +190,8 @@ export const findMessageByClientId = async (
   senderId: string,
   clientId: string,
 ): Promise<IMessage | null> =>
-  Message.findOne({ sender: senderId, clientId })
+  // $eq: whatever arrives is compared as a value, never read as a query
+  Message.findOne({ sender: senderId, clientId: { $eq: clientId } })
     .populate(MESSAGE_POPULATE)
     .lean<IMessage>()
     .exec();
