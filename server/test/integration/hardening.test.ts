@@ -351,7 +351,7 @@ describe("health and request context", () => {
     expect(passed.headers["x-request-id"]).toBe("edge-12345678");
 
     const junk = await request(app).get("/health").set("X-Request-Id", "bad id <script>");
-    expect(junk.headers["x-request-id"]).not.toContain("bad");
+    expect(junk.headers["x-request-id"]).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
   });
 
   it("refuses oversized and malformed JSON bodies with 4xx, not 500", async () => {
