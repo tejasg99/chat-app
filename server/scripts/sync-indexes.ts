@@ -22,6 +22,7 @@ import { CRYPTO_MODELS } from "../models/crypto.model.ts";
 import { GroupRoster } from "../models/groupRoster.model.ts";
 import { Message } from "../models/message.model.ts";
 import { ModerationLog } from "../models/moderationLog.model.ts";
+import { PhotoDeletion } from "../models/photoDeletion.model.ts";
 import { Report } from "../models/report.model.ts";
 import { Session } from "../models/session.model.ts";
 import { User } from "../models/user.model.ts";
@@ -34,6 +35,7 @@ const MODELS = [
   ChatMemberState,
   GroupRoster,
   Message,
+  PhotoDeletion,
   Report,
   ModerationLog,
   ...CRYPTO_MODELS,
