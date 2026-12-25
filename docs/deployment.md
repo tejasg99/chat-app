@@ -50,15 +50,21 @@ Staging and production share nothing: separate databases, Redis, JWT secret and 
 ### 2. Upstash Redis
 Create one database per environment, in the region closest to the Render service. Copy the **TCP** URL (`rediss://default:<password>@<host>.upstash.io:6379`). Leave `REDIS_TOKEN` empty.
 
-### 3. API on Render
+### 3. Mailjet (required)
+The API won't start in production without it, and nobody can sign in with a password until they've opened the verification link it sends.
+1. Create an API key and secret (Account settings → API keys).
+2. Validate a sender: one address is enough to start. For real use validate a whole domain with its SPF and DKIM records, since mail sent from a free address such as Gmail often lands in spam.
+3. Check it from `server/` with those values in your `.env`: `npm run mail:test -- you@example.com`.
+
+### 4. API on Render
 1. New → Blueprint, pick this repository. Render reads `render.yaml`, generates `JWT_ACCESS_SECRET` and asks for the values marked `sync: false`.
-2. `WEB_PROXY_SECRET`: make one with `openssl rand -base64 48` and keep it for step 4. `MONGODB_URI`, `REDIS_URL` from steps 1–2. `CLIENT_URL` is the web app's origin. If you don't know it yet, enter the Vercel project's expected `https://<project>.vercel.app` and fix it after step 4.
+2. `WEB_PROXY_SECRET`: make one with `openssl rand -base64 48` and keep it for step 5. `MONGODB_URI`, `REDIS_URL` from steps 1–2. `CLIENT_URL` is the web app's origin. If you don't know it yet, enter the Vercel project's expected `https://<project>.vercel.app` and fix it after step 5. No trailing slash. `MAILJET_API_KEY`, `MAILJET_API_SECRET` and `MAIL_FROM_EMAIL` come from step 3. Leave `CORS_ORIGINS` empty unless a second domain serves the web app.
 3. Optional features stay off until their keys are set: Google (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) and Cloudinary (`CLOUDINARY_*`).
 4. Deploy. `https://<service>.onrender.com/health` should return `{"status":"OK",…}` with `mongo` and `redis` `up`. If the service won't start, the log lists the config problems.
 
 For staging, apply the Blueprint a second time and rename the service, or duplicate the service in the dashboard, with staging values.
 
-### 4. Web app on Vercel
+### 5. Web app on Vercel
 1. Import the repository, set **Root Directory** to `client`. The framework is detected as Next.js.
 2. Environment variables (Production, and Preview with the staging API):
    - `API_PROXY_TARGET` = `https://<service>.onrender.com` (no `/api`, no trailing slash)
@@ -68,10 +74,10 @@ For staging, apply the Blueprint a second time and rename the service, or duplic
    - leave `NEXT_PUBLIC_API_URL` unset, so the browser uses the same-origin `/api` rewrite
 3. Deploy, then make sure the API's `CLIENT_URL` is exactly this origin (scheme and host, no path).
 
-### 5. Google sign-in (optional)
+### 6. Google sign-in (optional)
 In the Google Cloud console, add the authorized redirect URI `https://<web app>/api/auth/google/callback` (through the web app, so the session cookie is first-party), and `https://<web app>` as an authorized JavaScript origin. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on the API. `GOOGLE_CALLBACK_URL` defaults to the right value from `CLIENT_URL`.
 
-### 6. Check the proxy hop count
+### 7. Check the proxy hop count
 Rate limits key on the client IP, which Express reads from `X-Forwarded-For` according to `TRUST_PROXY`. Behind Vercel's rewrite and Render's proxy that's normally `2`. If it's wrong, every visitor shares the proxy's address and one busy minute locks everyone out of sign-up.
 
 1. Set `LOG_CLIENT_IP=true` on the API and redeploy.
@@ -80,14 +86,21 @@ Rate limits key on the client IP, which Express reads from `X-Forwarded-For` acc
 4. Sockets connect to Render directly, so they pass one proxy fewer: `SOCKET_TRUST_PROXY`, normally `1`. Look for the `Socket handshake` log lines and check their `ip` the same way. If it's too low, everyone shares one handshake limit; if it's too high, a client can make up its address.
 5. Remove `LOG_CLIENT_IP`: an IP is personal data and doesn't belong in routine logs.
 
-### 7. Demo data (optional)
-`npm run seed:demo` creates four users, a group and two DMs through the API. Against a hosted deploy it needs its own password:
+### 8. Scripts to run
+A new, empty database needs none of the data migrations: they only repair data from older versions. Run one, to confirm the indexes:
 
 ```
-API_URL=https://<web app> SEED_DEMO_PASSWORD=<12+ characters> npm run seed:demo
+npm run migrate:indexes:prod                # expect "All indexes match the schemas."
+npm run migrate:indexes:prod -- --apply     # only if it lists changes
 ```
 
-Seed staging only. The script refuses a non-localhost API without `SEED_DEMO_PASSWORD`, so a public deploy never gets accounts with the fixed local password.
+That's in a Render shell. The free plan has no shell, so there run `npm run migrate:indexes` in `server/` on your own machine, with `MONGODB_URI` set to the production database for that terminal only, and your IP address allowed in Atlas.
+
+### 9. First admin
+There's no script for it. Sign up in the app and verify the email, then in Atlas (Browse Collections → `users`) change your document's `role` to `"admin"`. Turn on two-step sign-in in Settings: the moderation pages (`/admin/reports`) refuse admins without it.
+
+### Demo data
+`npm run seed:demo` doesn't work against a hosted deploy: new accounts there must open an emailed link before they can sign in, and the demo addresses can't receive one.
 
 ## Release checklist
 
@@ -103,7 +116,7 @@ Merges to `main` deploy both apps automatically (Vercel and Render auto-deploy).
 
 - [ ] **Milestone 12 only:**
   - Set `CLOUDINARY_CLOUD_NAME` on Vercel (Production and Preview) *before* merging, or the build fails.
-  - Set `SOCKET_TRUST_PROXY=1` on the API (`render.yaml` has it), then check it as in step 6 above.
+  - Set `SOCKET_TRUST_PROXY=1` on the API (`render.yaml` has it), then check it as in step 7 above.
   - The Content Security Policy is enforced from the first build. To watch it first, set `CSP_REPORT_ONLY=true` on Vercel and redeploy: browsers then log violations to their console and block nothing. Go through sign-in (Google too), a chat with photos, and Settings, then remove the variable and redeploy.
   - Deploy the web app before the API, or together. An open tab from before this release keeps working only if its WebSocket connects, since long-polling is gone; reloading the page fixes one that can't.
 
@@ -150,7 +163,7 @@ Nothing needs a migration for unread counts: chat-member read state (`lastReadAt
 
 **After**
 - [ ] `GET /health` on the API returns 200 with Mongo and Redis `up`.
-- [ ] Staging smoke: Actions → *Staging smoke* → Run workflow (the URL defaults to the `STAGING_URL` repository variable). Locally: `E2E_BASE_URL=https://<staging web> npm run test:e2e:smoke` in `client/`. It runs the `@smoke` journeys: sign-in page, the signed-out redirect, a wrong password, a live DM between two people (typing, presence, receipts), and reply, react and delete. Each run signs up a few `@e2e.test` users on that deploy.
+- [ ] Staging smoke: Actions → *Staging smoke* → Run workflow (the URL defaults to the `STAGING_URL` repository variable). **Known limit:** the two direct-message journeys read verification links from a test-only mailbox (`NODE_ENV=test`), so they fail against a hosted deploy; the other four can pass. Check a live DM by hand instead. Locally: `E2E_BASE_URL=https://<staging web> npm run test:e2e:smoke` in `client/`. It runs the `@smoke` journeys: sign-in page, the signed-out redirect, a wrong password, a live DM between two people (typing, presence, receipts), and reply, react and delete. Each run signs up a few `@e2e.test` users on that deploy.
 - [ ] Sign in on production by hand, send a message from two browsers, and check the socket stays connected for more than 15 minutes (one access-token lifetime).
 
 **Rollback.** Redeploy the previous build from the Render and Vercel dashboards. Migrations above only add fields and indexes or remove dead data, so the previous build runs against a migrated database. Don't roll the web app back past Milestone 10 while the API stays on it: the older web app doesn't send `WEB_PROXY_SECRET`, so every API call would fail. Roll back the API first. An API from before Milestone 13 can't show photos sent since, or moved by `migrate:photos`, and it ignores privacy settings, so prefer fixing forward. Versions from before Milestone 15 can't show encrypted messages and would let people send readable ones into encrypted chats, so don't roll back past it once anyone has turned encryption on. The same goes for Milestone 16 and encrypted groups.
