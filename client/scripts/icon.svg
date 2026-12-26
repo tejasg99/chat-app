@@ -1,0 +1,5 @@
+<!-- Source of app/icon.png (512x512). Colors: the primary and primary-foreground tokens in app/globals.css. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <path fill="#c2410c" d="M18 6h28a16 16 0 0 1 16 16v32.5a4 4 0 0 1-6.5 3.1L46.6 50H18A16 16 0 0 1 2 34V22A16 16 0 0 1 18 6Z"/>
+  <g fill="#ffffff"><circle cx="17.5" cy="28" r="5"/><circle cx="32" cy="28" r="5"/><circle cx="46.5" cy="28" r="5"/></g>
+</svg>
