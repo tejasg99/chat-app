@@ -1,376 +1,299 @@
-# Real-Time Chat App — Backend
+# Chat2vent API
 
-A production-ready real-time chat backend built with **Node.js**, **Express**, **TypeScript**, **MongoDB**, and **Socket.io**.
+The Express 5 + Socket.io backend of Chat2vent. This file covers what's specific to the server: configuration, request and response details, limits, internals and scripts.
 
----
-
-## 🚀 Tech Stack
-
-| Layer            | Technology                       |
-| ---------------- | -------------------------------- |
-| Runtime          | Node.js v20+                     |
-| Framework        | Express.js v5                    |
-| Language         | TypeScript v5                    |
-| Database         | MongoDB + Mongoose               |
-| Real-time        | Socket.io v4                     |
-| Cache / Pub-Sub  | Redis (Upstash)                  |
-| Auth             | JWT + Google OAuth 2.0           |
-| Validation       | Zod                              |
-| Password hashing | bcrypt                           |
-| Image uploads    | Cloudinary                       |
-| Logging          | Pino + pino-pretty               |
-| Security         | Helmet, CORS, express-rate-limit |
+For the feature overview, the list of endpoints and socket events, local setup with Docker, and deployment, see the [root README](../README.md). Hosting is in [docs/deployment.md](../docs/deployment.md), and the encryption design is in [docs/encryption.md](../docs/encryption.md).
 
 ---
 
-## 📁 Project Structure
-
-```
-server/
-├── config/             # DB, Redis, Passport, env config
-├── controllers/        # Request handlers (no business logic)
-├── middlewares/        # Auth, error, rate limiter, upload
-├── models/             # Mongoose schemas
-├── repositories/       # Database access layer
-├── routes/             # Express route definitions
-├── services/           # Business logic layer
-├── sockets/            # Socket.io server + event handlers
-│   └── handlers/       # Presence, chat, reaction handlers
-├── types/              # All TypeScript types and interfaces
-├── utils/              # ApiError, ApiResponse, asyncHandler, logger, token
-├── validations/        # Zod schemas
-├── .env                # Environment variables
-├── app.ts              # Express app setup
-├── server.ts           # HTTP server entry point
-└── tsconfig.json
-```
+## Contents
+- [Quick start](#quick-start)
+- [Scripts](#scripts)
+- [Configuration](#configuration)
+- [Architecture](#architecture)
+- [Conventions](#conventions)
+- [Authentication](#authentication)
+- [Request details](#request-details)
+- [Sockets](#sockets)
+- [Limits](#limits)
+- [Background work](#background-work)
+- [Security notes](#security-notes)
+- [Tests](#tests)
 
 ---
 
-## ⚙️ Getting Started
+## Quick start
 
-### 1. Install dependencies
+Needs Node.js 22.12+, and MongoDB and Redis (`docker compose up -d` from the repo root).
 
 ```bash
+cp .env.example .env   # defaults work with the docker services
 npm install
+npm run dev            # http://localhost:5000, restarts on change (tsx watch)
 ```
 
-### 2. Configure environment variables
-
-```env
-PORT=5000
-NODE_ENV=development
-
-MONGO_URI=mongodb://localhost:27017/chatapp
-
-JWT_ACCESS_SECRET=your_access_secret
-JWT_ACCESS_EXPIRES_IN=15m   # access-token lifetime
-JWT_REFRESH_EXPIRES_IN=7d   # session idle lifetime (extended on every refresh)
-
-GOOGLE_CLIENT_ID=your_google_client_id
-GOOGLE_CLIENT_SECRET=your_google_client_secret
-# Must go through the web app's /api proxy so the session cookie is first-party
-GOOGLE_CALLBACK_URL=http://localhost:3000/api/auth/google/callback
-
-CLIENT_URL=http://localhost:3000
-
-REDIS_URL=rediss://your-upstash-url:6380
-REDIS_TOKEN=your_upstash_token
-
-CLOUDINARY_CLOUD_NAME=your_cloud_name
-CLOUDINARY_API_KEY=your_api_key
-CLOUDINARY_API_SECRET=your_api_secret
-```
-
-### 3. Run in development
-
-```bash
-npm run dev
-```
-
-### 4. Build for production
-
-```bash
-npm run build
-npm start
-```
+`GET /health` returns 200 when MongoDB and Redis both answer, and 503 otherwise. It also lists which optional features (Google, uploads, mail) are on.
 
 ---
 
-## 🌐 API Reference
+## Scripts
 
-> Protected routes need `Authorization: Bearer <accessToken>`. Access tokens
-> carry their session id and stop working as soon as that session ends.
-> The web app calls the API same-origin through Next's `/api` rewrite.
-
-### Base URL
-
-```
-http://localhost:5000/api
-```
-
----
-
-### 🔐 Auth
-
-| Method | Endpoint                  | Auth | Body                             | Description                                          |
-| ------ | ------------------------- | ---- | -------------------------------- | ---------------------------------------------------- |
-| POST   | /auth/signup              | ❌    | `{ name, email, password }`      | Register; starts a session                           |
-| POST   | /auth/login               | ❌    | `{ email, password }`            | Log in; starts a new session for this device         |
-| POST   | /auth/refresh-token       | ❌    | *(cookie or `{ refreshToken }`)* | Rotate the refresh token, get an access token + user |
-| POST   | /auth/logout              | ❌    | *(cookie, body or Bearer)*       | End this device's session                            |
-| POST   | /auth/logout-all          | ✅    | —                                | End every session for the account                    |
-| GET    | /auth/sessions            | ✅    | —                                | List signed-in devices (`current` marks this one)    |
-| DELETE | /auth/sessions/:sessionId | ✅    | —                                | Sign out one device                                  |
-| POST   | /auth/change-password     | ✅    | `{ currentPassword, newPassword }` | Change password; signs out other devices           |
-| GET    | /auth/google              | ❌    | `?platform=mobile` optional      | Start Google OAuth                                   |
-| GET    | /auth/google/callback     | ❌    | —                                | Google OAuth callback (checks `state`)               |
-| POST   | /auth/google/exchange     | ❌    | `{ code }`                       | Mobile: trade the one-time code for tokens           |
-
-Native clients send `X-Client-Type: mobile` to receive the refresh token in the
-response body instead of a cookie.
+| Script | What it does |
+| --- | --- |
+| `npm run dev` | Runs `server.ts` with `tsx watch` |
+| `npm run build` / `npm start` | Compiles to `dist/` (`tsconfig.build.json`) and runs it with Node |
+| `npm run lint` / `lint:fix` / `format` | ESLint, ESLint with fixes, Prettier |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm test` / `test:watch` / `test:coverage` | Vitest, once, in watch mode, or with the coverage gate |
+| `npm run seed:demo` | Creates demo users, a DM and a group through a running API. Against anything other than localhost it needs `SEED_DEMO_PASSWORD`. |
+| `npm run load:smoke` | Load smoke: `--sockets 200 --rate 20 --seconds 30` by default. Add `--group 50` to use encrypted groups, `--url` to target another API, and `--cleanup` to remove the test users afterwards. Set `SOCKET_HANDSHAKES_PER_MINUTE=0` on the API first. |
+| `npm run mail:test -- you@example.com` | Sends one email with the current mail settings |
+| `npm run migrate:*` | One-off data migrations. Each has a `:prod` variant that runs the compiled script from `dist/`. See the root README. |
 
 ---
 
-### 👤 Users
+## Configuration
 
-| Method | Endpoint               | Auth | Body / Params                  | Description              |
-| ------ | ---------------------- | ---- | ------------------------------ | ------------------------ |
-| GET    | /users/me              | ✅    | —                              | Get current user profile |
-| PATCH  | /users/me              | ✅    | `{ name?, avatar? }`           | Update profile           |
-| POST   | /users/me/avatar       | ✅    | `multipart/form-data → avatar` | Upload avatar            |
-| POST   | /users/block/:targetId | ✅    | —                              | Block a user             |
-| DELETE | /users/block/:targetId | ✅    | —                              | Unblock a user           |
-| PATCH  | /users/me/privacy      | ✅    | any of `{ lastSeen, messages, groups, readReceipts, typing, findableByEmail, defaultTimer }` | Who can see and reach you |
-| GET    | /users/me/export       | ✅    | —                              | Download your data (JSON) |
-| DELETE | /users/me              | ✅    | `{ password, deleteMessages? }` | Delete your account (optionally everything you sent) |
+Settings come from `.env` (copy [.env.example](.env.example)), read and checked in `config/env.ts`. Only `MONGODB_URI`, `REDIS_URL` and `JWT_ACCESS_SECRET` are required.
 
----
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `NODE_ENV`, `PORT` | `development`, `5000` | |
+| `MONGODB_URI` | required | |
+| `REDIS_URL`, `REDIS_TOKEN` | required | Use the TCP URL (`rediss://` on Upstash): the Socket.io adapter needs pub/sub |
+| `JWT_ACCESS_SECRET` | required | Signs access tokens. Refresh tokens are random and stored hashed, so they need no secret. |
+| `JWT_ACCESS_EXPIRES_IN`, `JWT_REFRESH_EXPIRES_IN` | `15m`, `7d` | Access-token lifetime; how long an idle session lasts (each refresh extends it) |
+| `CLIENT_URL` | `http://localhost:3000` | The web app's origin, for CORS, the socket handshake and email links |
+| `CORS_ORIGINS`, `MOBILE_ORIGINS` | empty | More web origins, and native app origins, comma-separated |
+| `WEB_PROXY_SECRET` | empty | When set, `/api` refuses requests that didn't come through the web app's proxy. Required in production. |
+| `TRUST_PROXY`, `SOCKET_TRUST_PROXY` | `loopback` | Which proxies to trust for the client IP, for rate limits. Use a hop count behind a load balancer. |
+| `SOCKET_HANDSHAKES_PER_MINUTE` | `120` | Socket connections per IP per minute. `0` turns the limit off. |
+| `COOKIE_SECURE`, `COOKIE_SAMESITE` | on in production, `lax` | |
+| `PRESENCE_GRACE_MS` | `5000` | How long someone with no open socket still shows online, so a reload doesn't flicker |
+| `SWEEP_INTERVAL_MS` | `30000` | How often the sweeper runs. `0` turns it off. |
+| `SHORT_TIMERS` | empty | `on` offers a 10-second disappearing timer, for E2E. Ignored in production. |
+| `LOG_LEVEL`, `LOG_CLIENT_IP` | `debug` in development, `info` in production; off | pino level; add the client IP to request logs (to check `TRUST_PROXY`) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | empty | Empty turns Google sign-in off (its routes return 503) |
+| `GOOGLE_CALLBACK_URL` | `$CLIENT_URL/api/auth/google/callback` | Goes through the web app's proxy, so the cookie is first-party |
+| `MOBILE_AUTH_REDIRECT` | `chat2vent://auth/success` | Deep link a native app receives after Google sign-in |
+| `CLOUDINARY_*` | empty | Empty turns uploads off (upload routes return 503) |
+| `UPLOAD_DRIVER` | empty | `memory` keeps uploads in the process, served from `/api/uploads/memory/:id`. Refused in production. |
+| `MAIL_DRIVER` | `console` outside production | `console` logs emails; `mailjet` sends them (`MAILJET_API_KEY`, `MAILJET_API_SECRET`, `MAIL_FROM_EMAIL`, `MAIL_FROM_NAME`, `MAILJET_SANDBOX`) |
+| `ENCRYPT_NEW_DMS`, `ENCRYPT_NEW_GROUPS` | on | `off`: new chats don't start encrypted by themselves |
+| `PWNED_PASSWORDS_CHECK` | on | `off` skips the Have I Been Pwned check, for offline work |
+| `TWO_FACTOR_ENCRYPTION_KEY` | derived from `JWT_ACCESS_SECRET` | Encrypts two-step secrets. Required in production, and never change it afterwards. |
 
-### 💬 Chats
+**Production refuses unsafe settings.** With `NODE_ENV=production`, `utils/productionConfig.ts` stops the server at startup and lists every problem. It refuses:
 
-| Method | Endpoint                         | Auth | Body / Params                  | Description              |
-| ------ | -------------------------------- | ---- | ------------------------------ | ------------------------ |
-| GET    | /chats                           | ✅    | —                              | Get all chats            |
-| GET    | /chats/:chatId                   | ✅    | —                              | Get a single chat        |
-| POST   | /chats/direct                    | ✅    | `{ targetUserId }`             | Create/fetch direct chat |
-| POST   | /chats/group                     | ✅    | `{ name, members[], avatar? }` or `{ members[], encrypted: true }` | Create group chat |
-| POST   | /chats/:chatId/members           | ✅    | `{ members[], roster? }`       | Add members              |
-| POST   | /chats/:chatId/members/prepare   | ✅    | `{ members[] }`                | Before adding to an encrypted group: lets the admin fetch their public keys |
-| DELETE | /chats/:chatId/members/:memberId | ✅    | `{ roster? }`                  | Remove member            |
-| PUT, DELETE | /chats/:chatId/admins/:memberId | ✅ | `{ roster? }`                  | Make or unmake an admin  |
-| GET    | /chats/:chatId/roster            | ✅    | `?since=<epoch>`               | Signed member lists of an encrypted group |
-| POST   | /chats/:chatId/roster            | ✅    | `{ body, signature, profile? }` | Sign the member list (admins) |
-| PUT    | /chats/:chatId/profile           | ✅    | `multipart/form-data` → `body`, `signature`, `profile`, `change` (name, photo), `photo` (keep, none, new), `file?` | Name and photo of an encrypted group |
-| GET    | /chats/:chatId/photo             | ✅    | —                              | Its encrypted photo (members and people invited) |
-| PATCH  | /chats/:chatId                   | ✅    | `{ name?, hideHistory? }`      | Change a group (admins)  |
-| POST   | /chats/:chatId/accept            | ✅    | —                              | Accept a message request |
-| DELETE | /chats/:chatId/request           | ✅    | —                              | Delete a message request |
-| GET    | /chats/invites                   | ✅    | —                              | Your group invites       |
-| POST   | /chats/:chatId/invite/accept     | ✅    | —                              | Join the group           |
-| DELETE | /chats/:chatId/invite            | ✅    | —                              | Decline the invite       |
-| POST   | /chats/:chatId/clear             | ✅    | —                              | Clear the history for you |
-| DELETE | /chats/:chatId                   | ✅    | —                              | Delete a DM for you (back on the next message) |
-| PUT    | /chats/:chatId/timer             | ✅    | `{ seconds }` (0, 86400, 604800, 7776000) | Disappearing messages |
-| POST   | /chats/:chatId/encryption        | ✅    | `{ roster }` for a group       | Turn on encryption, for good (either person in a DM, an admin in a group) |
+- short or placeholder secrets;
+- an `http://` or localhost `CLIENT_URL`;
+- insecure cookies, or `COOKIE_SAMESITE=none` without secure cookies;
+- `TRUST_PROXY=true`, or the socket handshake limit turned off;
+- a missing `WEB_PROXY_SECRET`;
+- the console mail driver;
+- `PWNED_PASSWORDS_CHECK=off`;
+- a missing `TWO_FACTOR_ENCRYPTION_KEY`.
 
-In an encrypted group, `roster` is the next member list, `{ body, signature, profile? }`, signed by the admin's device. Changes without one are refused with `group_signature_required` (leaving works without), and with `roster_changed` when someone else's change came first: fetch the chat, sign again, retry. `PATCH /chats/:chatId` and the avatar routes are refused there, since they'd tell the server the name or photo.
-
----
-
-### ✉️ Messages
-
-| Method | Endpoint                       | Auth | Body / Query                   | Description     |
-| ------ | ------------------------------ | ---- | ------------------------------ | --------------- |
-| GET    | /chats/:chatId/messages        | ✅    | `?cursor=<id>&limit=30`        | Fetch messages  |
-| POST   | /chats/:chatId/messages        | ✅    | `{ content, type?, replyTo? }` | Send message    |
-| POST   | /chats/:chatId/messages/image  | ✅    | `multipart/form-data → image`  | Send image      |
-| POST   | /chats/:chatId/messages/encrypted-photo | ✅ | `multipart/form-data` → encrypted file, `ciphertext`, `commitment`, `clientId` | Send a photo in an encrypted chat |
-| PATCH  | /chats/:chatId/messages/read   | ✅    | —                              | Mark as read    |
-| DELETE | /messages/:messageId           | ✅    | `?scope=me\|everyone`          | Delete for you, or for everyone (sender or group admin) |
-| POST   | /messages/delete               | ✅    | `{ messageIds[], scope }`      | Delete up to 100 of one chat |
-| POST   | /messages/:messageId/reactions | ✅    | `{ emoji }`                    | Toggle reaction |
-| GET    | /messages/:messageId/photo     | ✅    | —                              | New link for a photo |
-| GET    | /photos/:messageId             | link  | signed query from the message  | The photo itself |
-
-In an encrypted chat, sending and editing take `encrypted: { ciphertext, commitment }` instead of `content` (sending also needs `clientId`), and messages come back with `type: "encrypted"`. Readable text is refused there with `encryption_required`. Groups also take `epoch`, the number of the member list the message was encrypted for, and refuse an older one with `roster_changed`.
+[.env.production.example](.env.production.example) lists the production values.
 
 ---
 
-### 🔒 Encrypted chats
-
-The server stores public keys and things it can't open. [docs/encryption.md](../docs/encryption.md) explains the design. Bodies are the JSON the encryption library makes.
-
-| Method | Endpoint                | Description |
-| ------ | ----------------------- | ----------- |
-| POST   | /crypto/open            | Whether it's set up, and whether this device is known |
-| POST   | /crypto/setup           | Set up or start over (needs a recent sign-in) |
-| POST   | /crypto/recovery        | Change the recovery phrase (needs a recent sign-in) |
-| POST   | /crypto/sync            | Waiting message keys, and whose devices changed |
-| POST   | /crypto/keys/upload     | This device's public keys |
-| POST   | /crypto/keys/query      | Public keys of you, people you chat with, and people you're about to add to a group |
-| POST   | /crypto/keys/claim      | One-time keys, each handed out once |
-| POST   | /crypto/keys/signatures | Sign a device of yours, or someone you verified |
-| POST   | /crypto/to-device       | Send message keys to devices |
-| PUT, GET | /crypto/backup        | Encrypted backup of message keys |
-| PUT, GET | /crypto/spare         | The spare device (`/crypto/spare/events`: what it collected) |
-| DELETE | /crypto/device          | Forget this device |
-
-#### Message Pagination
+## Architecture
 
 ```
-First load  → GET /chats/:id/messages
-Scroll up   → GET /chats/:id/messages?cursor=<nextCursor>
-Realtime    → Socket.io
+HTTP   → app.ts middleware → routes → controllers → services → repositories → MongoDB
+Socket → sockets/index.ts (handshake) → guard (validate + rate limit) → handlers → services
+                                    ↘ Redis adapter: events reach sockets on every node
 ```
 
----
+- **routes/** only wire middleware to controllers.
+- **controllers/** parse input with Zod, call a service, and shape the response.
+- **services/** hold the business logic and send realtime events (`sockets/realtime.ts`).
+- **repositories/** are the only code that touches Mongoose.
+- `createServer.ts` builds the HTTP server, Socket.io and the sweeper. `server.ts` starts it and shuts down cleanly.
 
-### 🚩 Reports
+Middleware order in `app.ts`:
 
-| Method | Endpoint           | Auth    | Body / Query                                     | Description      |
-| ------ | ------------------ | ------- | ------------------------------------------------ | ---------------- |
-| POST   | /reports           | ✅       | `{ targetType, targetId, reason, description? }` | Submit report    |
-| GET    | /reports/mine      | ✅       | —                                                | Get your reports |
-| GET    | /reports           | ✅ Admin | `?status&page&limit`                             | Get all reports  |
-| PATCH  | /reports/:reportId | ✅ Admin | `{ status }`                                     | Update status    |
-
-**Report reasons:** `spam`, `harassment`, `hate_speech`, `inappropriate_content`, `other`
-
-**Report statuses:** `pending`, `reviewed`, `resolved`, `dismissed`
-
----
-
-### ❤️ Health Check
-
-| Method | Endpoint | Description           |
-| ------ | -------- | --------------------- |
-| GET    | /health  | Server + uptime check |
+1. Request id and request log
+2. Helmet
+3. CORS
+4. Web-proxy secret check
+5. JSON bodies: 100 KB, or 512 KB under `/api/crypto`. There is no urlencoded parser, which prevents login CSRF.
+6. Cookies, then Passport
+7. General rate limit
+8. Routes, then the 404 and error handlers
 
 ---
 
-## 🔌 Socket.io Reference
+## Conventions
 
-### Connection
+**Responses** always use one envelope:
+
+```json
+{ "success": true, "statusCode": 200, "message": "…", "data": { } }
+```
+
+**Errors** use the same envelope with `success: false`:
+
+- Validation failures return 422, with `data.errors` like `"field: message"`.
+- A duplicate key returns 409. A file over the size limit returns 413.
+- Some errors put a machine-readable code in `data.errors` for clients to act on:
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `reauth_required` | 403 | Confirm it's you (`POST /auth/reauth`, or Google again), then retry |
+| `encryption_required` | 409 | Readable text, or an unencrypted change, sent to an encrypted chat (usually an old tab: reload) |
+| `group_signature_required` | 409 | An encrypted group change without a signed `roster` |
+| `roster_changed` | 409 | Someone else changed the group first: fetch the chat, sign again, retry |
+| `reveal_required` | 400 | A report on an encrypted message needs its revealed text |
+
+Routes that reach new people (`/chats/direct`, `/chats/group`, adding members, `/users/search`) return 403 until the email is verified.
+
+**IDs** are MongoDB ObjectIds. Message `clientId`s are 8–64 characters of `[A-Za-z0-9_-]`.
+
+---
+
+## Authentication
+
+- **Access token:** a JWT sent as `Authorization: Bearer <token>`. It carries its session id and stops working as soon as that session ends.
+- **Refresh token:** random, stored as a SHA-256 hash, one per session (`sessions` collection). It rotates on every use. Replaying a rotated token after a 30-second grace (for multi-tab races) revokes the whole session.
+- **Cookies:** the refresh token is an httpOnly cookie scoped to `/api/auth`. A non-secret `hasSession=1` cookie on `/` lets the web app route pages.
+- **Native clients** send `X-Client-Type: mobile` to get the refresh token in the response body instead of a cookie. They send it back in the body as `{ refreshToken }`.
+- **Two-step sign-in:** `POST /auth/login` returns a `challengeToken` instead of a session. Finish with `POST /auth/2fa/verify` and `{ challengeToken, code }` or `{ challengeToken, recoveryCode }`.
+- **Google:** a CSRF `state` nonce is checked on the callback. An existing account is linked only when the Google email is verified. Native apps get a one-time code at `MOBILE_AUTH_REDIRECT`, and exchange it at `POST /auth/google/exchange` with `{ code, codeVerifier }` (PKCE).
+- **Email links** (verification, reset) carry a single-use token in the URL fragment, posted back as `{ token }`.
+
+---
+
+## Request details
+
+The parameters the root README's endpoint tables leave out.
+
+| Endpoint | Body / query |
+| --- | --- |
+| `POST /auth/signup` | `{ name (2–50), email, password }` |
+| `POST /auth/login` | `{ email, password, deviceId? }` |
+| `POST /auth/change-password` | `{ currentPassword, newPassword }`. Signs out other devices. |
+| `POST /auth/forgot-password` / `reset-password` | `{ email }` / `{ token, password }` |
+| `POST /auth/2fa/enable`, `/2fa/disable` | `{ code }` (6 digits) |
+| `POST /auth/reauth` | `{ password }` |
+| `PATCH /users/me/privacy` | Any of `{ lastSeen, messages, groups }` (`everyone`, `contacts` or `nobody`), `{ readReceipts, typing, findableByEmail }` (booleans), `defaultTimer` |
+| `DELETE /users/me` | `{ password, deleteMessages? }` |
+| `GET /users/search` | `?q=` (2–254 characters) `&limit=` (≤ 20, default 10) |
+| `GET /chats` | `?limit=` (≤ 100) `&before=<updatedAt>`. Omit both for the whole list. |
+| `POST /chats/direct` | `{ targetUserId }` |
+| `POST /chats/group` | `{ name, members[], hideHistory? }`, or `{ members[], encrypted: true }` (an encrypted group's name never reaches the server). 2–49 other members. |
+| `PATCH /chats/:chatId` | `{ name?, hideHistory? }` (admins, unencrypted groups) |
+| `POST /chats/:chatId/members` | `{ members[], roster? }` |
+| `PUT /chats/:chatId/timer` | `{ seconds }`: `0`, `86400`, `604800` or `7776000` |
+| `GET /chats/:chatId/messages` | `?cursor=<oldest id you have>&limit=` (≤ 50, default 30) |
+| `POST /chats/:chatId/messages` | `{ content, replyTo?, clientId? }`, or `{ encrypted: { ciphertext, commitment }, clientId, epoch? }` in an encrypted chat |
+| `POST /chats/:chatId/messages/image` | multipart `image` |
+| `DELETE /messages/:messageId` | `?scope=me\|everyone` (default `everyone`: the sender, or a group admin) |
+| `POST /messages/delete` | `{ messageIds[] (≤ 100, one chat), scope }` |
+| `POST /messages/:messageId/reactions` | `{ emoji }`: exactly one emoji |
+| `POST /reports` | `{ targetType: user\|message, targetId, reason, description? (≤ 500), reveal? }` |
+| `GET /reports` | `?status&page&limit` (admin) |
+| `PATCH /reports/:reportId` | `{ status: reviewed\|resolved\|dismissed, note? }` (admin) |
+
+**Report reasons:** `spam`, `harassment`, `hate_speech`, `inappropriate_content`, `other`.
+
+**Encrypted groups:** every membership or admin change carries `roster: { body, signature, profile? }`, the next member list signed by an admin's device. Leaving works without one. Message `epoch` is the number of the member list a message was encrypted for, and an older one is refused with `roster_changed`.
+
+---
+
+## Sockets
 
 ```js
 import { io } from "socket.io-client";
 
 const socket = io("http://localhost:5000", {
-  // A function, so every reconnect sends the current token
-  auth: (cb) => cb({ token: getAccessToken() }),
+  transports: ["websocket"],             // the server accepts nothing else
+  auth: (cb) => cb({ token: getAccessToken() }), // a function, so reconnects send the current token
 });
-```
-
-The handshake fails with `Token expired` (refresh and reconnect),
-`Invalid token`, or `Session ended`. A connected socket is dropped (after an
-`auth:expired` event) when its access token expires, unless the client sends a
-fresh token first with `auth:refresh` (ack `{ ok }`). Ending a session
-(logout, revocation, refresh-token reuse) disconnects its sockets.
-
-```js
 socket.emit("auth:refresh", newAccessToken, ({ ok }) => {});
 ```
 
-### Events — Client → Server
+- **WebSocket only.** Long-polling would need sticky sessions across nodes.
+- **Handshake errors:** `Token expired` (refresh and reconnect), `Invalid token`, `Session ended`, and connection-limit errors.
+- **Token expiry:** a connected socket is sent `auth:expired` and dropped when its token expires, unless it sent a fresh one first with `auth:refresh`. Ending a session (logout, revocation, refresh-token reuse) disconnects its sockets.
+- **Limits:** at most 10 open sockets per user (across nodes), `SOCKET_HANDSHAKES_PER_MINUTE` per IP, 64 KB per message.
+- **Every event** goes through `sockets/guard.ts`: Zod validation (`validations/socket.validation.ts`), then the user's rate-limit bucket.
+- **Errors:** events with an ack get `{ ok: false, error, code? }`. Events without one get an `error` event.
+- **Rooms:** clients never join or leave rooms. On connect each socket joins `user:<id>` and every chat the user is in. `sockets/realtime.ts` keeps that in sync when membership changes.
 
-| Event | Payload | Description |
+---
+
+## Limits
+
+**Per-user token buckets** live in Redis (`services/rateLimit.service.ts`). If Redis is down, each node keeps them in memory instead. REST routes spend from the same bucket as the matching socket event, so sending over REST and over the socket share one limit.
+
+| Action | Burst | Refill |
 | --- | --- | --- |
-| `message:send` | `{ chatId, content, replyTo?, clientId? }` + ack | Send a message. The ack returns the saved message or an error. Resending with the same `clientId` never duplicates. In an encrypted chat, `encrypted` takes the place of `content`, and groups add `epoch`. |
-| `message:delete` | `{ messageId, scope? }` | Delete for `me` or `everyone` (default) |
-| `message:read` | `{ chatId }` | Mark the chat read up to its newest message |
-| `message:react` | `{ messageId, emoji }` | Toggle a reaction |
-| `typing:start` / `typing:stop` | `{ chatId }` | Typing indicator (repeat `start` every few seconds while typing) |
-| `auth:refresh` | `token` + ack | Hand the live socket a refreshed access token |
+| `message:send` / `message:react` / `message:read` | 20 / 20 / 30 | 2 / 3 / 5 per second |
+| `message:edit`, `message:delete` | 10 | 1 per second |
+| `typing:*` | 10 | 2 per second |
+| `match:find` | 5 | 1 every 5 seconds |
+| `chat:direct` / `chat:group` | 10 / 5 | 30 / 10 per hour |
+| `chat:invite` (people added) | 150 | 150 per hour |
+| `report:create` | 10 | 10 per hour |
+| `upload:image` | 20 | 1 every 5 seconds |
+| `crypto:setup` | 5 | 10 per hour |
 
-Clients never join or leave rooms. On connect the server subscribes each socket to `user:<id>` and to every chat the user is in, and keeps that in sync when membership changes.
+**Per-IP limits** (express-rate-limit, stored in Redis):
 
-### Events — Server → Client
+| Limiter | Limit |
+| --- | --- |
+| General `/api` | 600 per minute signed in, 120 per minute otherwise |
+| Login | 10 failed attempts per 15 minutes |
+| Sign-up | 20 per hour |
+| Sensitive (password, codes, reset) | 10 per 15 minutes |
 
-| Event | Payload | Description |
-| --- | --- | --- |
-| `message:new` | message + `deliveredTo` | New message in any of your chats |
-| `message:deleted` | `{ messageId, chatId, removedByAdmin? }` | Message deleted for everyone |
-| `message:hidden` | `{ chatId, messageIds }` | You deleted these for you (other devices) |
-| `message:expired` | `{ chatId, messageIds }` | Disappearing messages ran out |
-| `chat:cleared` | `{ chatId, at }` | You cleared the chat (other devices) |
-| `message:reaction` | `{ messageId, chatId, reactions }` | Reactions changed |
-| `chat:read` | `{ chatId, userId, at }` | A member read up to `at` (also clears your badge in other tabs) |
-| `chat:delivered` | `{ chatId, userId, at }` | Messages up to `at` reached one of the member's devices |
-| `chat:new` | chat | You were added to (or created) a chat |
-| `chat:updated` | chat | Members, admins or avatar changed |
-| `chat:removed` | `{ chatId, hidden? }` | You're no longer in the chat, or deleted it for you |
-| `invite:new` / `invite:removed` | invite / `{ chatId }` | You were asked into a group / the invite is gone |
-| `user:hidden` | `{ userId }` | You can't see this person's presence any more |
-| `user:privacy` | `{ privacy }` | Your privacy settings changed on another device |
-| `presence:snapshot` | `{ online }` | Your online contacts, sent on every connect |
-| `user:online` / `user:offline` | `{ userId, lastSeen? }` | A contact came online / went offline |
-| `typing:start` / `typing:stop` | `{ chatId, userId, name? }` | Typing indicator |
-| `crypto:sync` | none | Keys are waiting, or someone's devices changed: call `/crypto/sync` |
-| `auth:expired` | none | Sent before a socket with an expired token is dropped |
-| `error` | `{ message }` | Error |
+Failed logins are also slowed per account: after a few failures each try waits 5 seconds, doubling up to 5 minutes. The account is never locked.
 
--------------- | ---------------------- | -------------- |
-| chat:join      | chatId                 | Join room      |
-| chat:leave     | chatId                 | Leave room     |
-| message:send   | `{ chatId, content }`  | Send message   |
-| message:delete | `{ messageId }`        | Delete message |
-| message:read   | `{ chatId }`           | Mark read      |
-| message:react  | `{ messageId, emoji }` | React          |
-| typing:start   | `{ chatId }`           | Typing start   |
-| typing:stop    | `{ chatId }`           | Typing stop    |
+**Uploads:**
 
-### Events — Server → Client
+- At most 5 MB per file. Each person may upload 200 images or 250 MB a day.
+- The image type is read from the file's bytes, and metadata (EXIF, GPS) is stripped before storage.
+- Who may upload is checked before the body is read.
 
-| Event            | Payload         | Description     |
-| ---------------- | --------------- | --------------- |
-| message:new      | IMessage        | New message     |
-| message:deleted  | `{ messageId }` | Deleted         |
-| message:read     | `{ chatId }`    | Read receipt    |
-| message:reaction | `{ messageId }` | Reaction update |
-| user:online      | `{ userId }`    | Online          |
-| user:offline     | `{ userId }`    | Offline         |
-| typing:start     | `{ chatId }`    | Typing          |
-| typing:stop      | `{ chatId }`    | Stop typing     |
-| error            | `{ message }`   | Error           |
+**Bodies:** a message is at most 5000 characters.
 
 ---
 
-## 🏗 Architecture
+## Background work
 
-```
-Request → Route → Middleware → Controller → Service → Repository → MongoDB
-                                         ↓
-                                      Socket.io → Redis pub/sub → All instances
-                                         ↓
-                                       Redis cache
-```
+`services/sweeper.service.ts` runs every `SWEEP_INTERVAL_MS` on one node at a time (a Redis lock). Each step is safe to repeat. It:
 
----
-
-## 🔐 Security Notes
-
-* Passwords hashed with bcrypt (12 rounds)
-* One session per device in the `sessions` collection; only a SHA-256 of each refresh token is stored
-* Refresh tokens rotate on every use. Replaying a rotated token (after a 30s grace for multi-tab races) revokes the whole session
-* Access tokens (15 min) are sent as Bearer headers and kept in memory by the web app, never in storage or cookies
-* The refresh token is an httpOnly, SameSite=Lax cookie scoped to `/api/auth`; a non-secret `hasSession` cookie lets the web app route pages
-* Google OAuth uses a CSRF `state` nonce, links existing accounts only for verified Google emails, and gives the mobile app a one-time code instead of tokens in the URL
-* Failed logins are limited per account (a growing delay) and per IP, in Redis; the general API limit is per user when signed in (`TRUST_PROXY` must be right behind a proxy)
-* Zod validation on all requests
-* Helmet for secure headers
-* Rate limiting enabled
-* MongoDB query sanitization enabled
+- deletes expired disappearing messages, their photos and the previews that pointed at them, and sends `message:expired`;
+- retries photo deletions that failed at Cloudinary (`PhotoDeletion` queue);
+- purges report evidence past its retention;
+- removes encryption devices unused for 90 days.
 
 ---
 
-## 📜 Scripts
+## Security notes
+
+- Passwords: bcrypt with 12 rounds, a Have I Been Pwned check on new passwords, and a dummy hash compared when the account doesn't exist, so timing gives nothing away.
+- No account enumeration: sign-up, login and password reset answer the same way whether or not the email exists.
+- Two-step secrets are encrypted at rest (`utils/secretBox.ts`). Admin routes refuse admins without two-step sign-in.
+- Input is validated with Zod on every route and socket event. Operator objects such as `{ "$ne": null }` are refused by validation. Mongoose's `sanitizeFilter` is deliberately off, because it broke the app's own queries.
+- Message photos are private in Cloudinary and served through short-lived signed links (`GET /api/photos/:messageId`).
+- Encrypted messages carry a commitment (`services/franking.service.ts`), so a reported message can be proven to be what was sent.
+- The moderation log is append-only: the model throws on update and delete.
+- Unexpected errors return a plain "Internal server error" in production (the message only in development), are logged with the request id, and go to `utils/errorReporter.ts`.
+
+---
+
+## Tests
 
 ```bash
-npm run dev
-npm run build
-npm start
-npm run lint
-npm run lint:fix
-npm run format
+npm test                 # unit + integration
+npm run test:coverage    # with the gate in vitest.config.ts
 ```
+
+- `test/unit/`: pure functions (config, serializers, metadata stripping, origins, retention).
+- `test/integration/`: the real app through supertest and socket.io-client: every route, socket auth and limits, realtime fan-out, encryption with the real WebAssembly library.
+- `test/helpers/`: users and sessions, chats, sockets, images and encryption devices.
+- MongoDB comes from `mongodb-memory-server` (`test/global-setup.ts`). Set `TEST_MONGODB_URI=mongodb://localhost:27017` to use the docker MongoDB instead. Redis is `ioredis-mock`. Cloudinary, Google and Mailjet are stubbed.
+- Coverage gate: 85% statements, 72% branches, 90% functions, 88% lines overall, and 85% of lines in `services/`.
