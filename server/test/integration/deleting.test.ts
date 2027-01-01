@@ -406,13 +406,27 @@ describe("disappearing messages", () => {
     vi.spyOn(Message, "deleteMany").mockImplementationOnce(() => {
       throw new Error("process killed");
     });
-    await expect(sweepOnce()).rejects.toThrow("process killed");
+    await expect(sweepOnce()).rejects.toThrow("expire messages");
     // The preview was already moved off it, and the photo is queued or gone
     expect(String((await Chat.findById(chat._id).lean())!.lastMessage)).not.toBe(photo._id);
 
     await sweepOnce();
     expect(await Message.findById(photo._id)).toBeNull();
     expect(readPrivateFromMemory(file)).toBeNull();
+  });
+
+  it("a step that keeps failing doesn't stop the others", async () => {
+    await PhotoDeletion.create({
+      publicId: "orphan-photo",
+      attempts: 1,
+      nextAttemptAt: new Date(Date.now() - 1000),
+    });
+    vi.spyOn(Message, "find").mockImplementation(() => {
+      throw new Error("messages down");
+    });
+    await expect(sweepOnce()).rejects.toThrow("expire messages");
+    // The photo queue still had its turn
+    expect(await PhotoDeletion.findOne({ publicId: "orphan-photo" })).toBeNull();
   });
 
   it("one node sweeps at a time", async () => {

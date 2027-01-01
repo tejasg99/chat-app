@@ -198,16 +198,26 @@ export const deleteAccountService = async (
     if (await declineRequest(chatId, to)) toUsers([to]).emit("chat:removed", { chatId });
   }
 
+  // From here on the account is gone: nobody can sign in as them, and a retry would only
+  // get "User not found". So what follows can't turn that into a reported failure; each
+  // step is tried and logged instead.
   await anonymiseUser(userId);
-  await discardImage(user.avatarPublicId);
-  await endAllSessions(userId, "account_deleted");
-  await deleteAllCrypto(userId);
-  disconnectUser(userId);
-
+  const after = async (name: string, run: () => Promise<unknown> | unknown) => {
+    try {
+      await run();
+    } catch (err) {
+      logger.error({ err, userId, step: name }, "Cleanup after deleting an account failed");
+    }
+  };
+  // Signed out first: the rest can wait, their sessions can't
+  await after("end sessions", () => endAllSessions(userId, "account_deleted"));
+  await after("disconnect", () => disconnectUser(userId));
+  await after("delete keys", () => deleteAllCrypto(userId));
+  await after("discard avatar", () => discardImage(user.avatarPublicId));
   // The other side of each direct chat now sees "Deleted account"
-  for (const chat of await findDirectChatsByUserId(userId)) {
-    await sendChatUpdate(chat);
-  }
+  await after("tell contacts", async () => {
+    for (const chat of await findDirectChatsByUserId(userId)) await sendChatUpdate(chat);
+  });
 };
 
 // ─── Moderation ───────────────────────────────────────────────────────────────
