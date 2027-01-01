@@ -11,6 +11,8 @@ const evidenceSchema = new Schema(
     // "encrypted" is a message the reporter's device couldn't open or prove
     type: { type: String, enum: ["text", "image", "system", "encrypted"], required: true },
     content: { type: String, default: "" },
+    // `content` is sealed at rest (utils/messageBox.ts); missing on copies from before that
+    sealed: { type: Boolean, default: undefined },
     // A photo's file is kept at Cloudinary while this copy exists (photoDeletion.service.ts)
     image: {
       type: new Schema(

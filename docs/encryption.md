@@ -85,13 +85,21 @@ Each pair has a 60-digit security number made from both account identities. Comp
 
 If someone's identity changes, which happens when they start over, the chat gets a notice and the other person sees a warning. If they had verified the old number, nothing more is sent until they choose "Send anyway".
 
+## Chats that aren't end-to-end encrypted
+
+Their text is still never stored in the open. `server/utils/messageBox.ts` seals it with AES-256-GCM before it's saved (the message's `sealed` flag says so), and the copies a report keeps are sealed the same way. This is encryption at rest, not end to end: the server holds the key, so it can open these messages. That's deliberate. Admins can read any such chat for moderation, reported or not (`server/services/adminChat.service.ts`). They need two-step sign-in and a reason, and every look goes in the append-only moderation log before anything is shown. End-to-end encrypted messages stay unreadable to them; a report is still the only way to see one.
+
+The key is `MESSAGE_ENCRYPTION_KEY`, or one derived from `TWO_FACTOR_ENCRYPTION_KEY` when that's unset. Each sealed value names its key, so when the key changes, the old one goes in `MESSAGE_ENCRYPTION_PREVIOUS_KEYS` and older messages still open. A message that can't be opened shows as "This message can't be shown right now" and is logged. Messages from before sealing are read as they are until `npm run migrate:seal-messages -- --apply` seals them.
+
+Not sealed: photos' placeholder text, system notices ("Ana added Ben", and group names in unencrypted groups), and chat names. Those are metadata, like the list below.
+
 ## What the server still sees
 
 - Who writes to whom, when, how often, and roughly how long each message or photo is.
 - Reactions, read receipts, typing, replies (which message, not its text), edits, deletions and disappearing timers.
 - Which devices someone has, their public keys, and who has set encryption up.
 - Who is in a group, who is invited, who the admins are, and every change of that. System messages ("Ana added Ben") stay readable. So do the names in ones about renaming from before the group was encrypted.
-- Everything in chats and groups that aren't encrypted, and messages from before they were.
+- Everything in chats and groups that aren't end-to-end encrypted, and messages from before they were. It stores their text sealed, but holds the key ([above](#chats-that-arent-end-to-end-encrypted)).
 
 ## Limits
 

@@ -8,6 +8,7 @@ import { userHasPassword } from "../repositories/user.repository.ts";
 import { photoUrl } from "../utils/photoUrl.ts";
 import { toSelfUser } from "../utils/serializers.ts";
 import { notExpired } from "../utils/timer.ts";
+import { readableContent } from "../utils/messageBox.ts";
 import { listSessions } from "./session.service.ts";
 import { loadAudiences, viewOf } from "./audience.service.ts";
 import { isVisibleTo } from "../utils/serializers.ts";
@@ -86,7 +87,7 @@ export const exportMyDataService = async (
       .exec(),
     Message.find({ sender: userId, isDeleted: false, type: { $ne: "system" }, ...notExpired() })
       .select(
-        "chat type content image encrypted clientId replyTo createdAt editedAt expiresAt hiddenFor",
+        "chat type content sealed image encrypted clientId replyTo createdAt editedAt expiresAt hiddenFor",
       )
       .sort({ _id: 1 })
       .lean<IMessage[]>()
@@ -151,7 +152,7 @@ export const exportMyDataService = async (
                   : null,
               },
             }
-          : { text: m.content }),
+          : { text: readableContent(m) }),
       replyTo: m.replyTo ? m.replyTo.toString() : null,
       sentAt: iso(m.createdAt)!,
       editedAt: iso(m.editedAt),
@@ -184,7 +185,7 @@ export const deleteAllMessagesOfService = async (userId: string): Promise<number
   await enqueuePhotoDeletion(...photos);
   await Message.updateMany(filter, {
     $set: { isDeleted: true, content: "", reactions: [] },
-    $unset: { image: 1, encrypted: 1, editedAt: 1 },
+    $unset: { image: 1, encrypted: 1, editedAt: 1, sealed: 1 },
   }).exec();
   for (const m of messages) {
     toChat(m.chat.toString()).emit("message:deleted", {

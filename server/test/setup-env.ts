@@ -20,6 +20,8 @@ for (const key of [
   "UPLOAD_DRIVER",
   "WEB_PROXY_SECRET",
   "TWO_FACTOR_ENCRYPTION_KEY",
+  "MESSAGE_ENCRYPTION_KEY",
+  "MESSAGE_ENCRYPTION_PREVIOUS_KEYS",
 ]) {
   delete process.env[key];
 }

@@ -20,6 +20,7 @@ import { User } from "../models/user.model.ts";
 import { Message } from "../models/message.model.ts";
 import { photoUrl } from "../utils/photoUrl.ts";
 import { recordModeration } from "./moderationLog.service.ts";
+import { readableContent, sealedContent } from "../utils/messageBox.ts";
 import type {
   IMessage,
   IReport,
@@ -40,6 +41,8 @@ export interface AdminReportDTO {
   /** No email: an admin opens it on purpose (revealReporterEmailService), which is logged (S33) */
   reportedBy: { _id: string; name: string } | null;
   targetType: ReportTargetType;
+  /** Message reports: the chat it was in, to read more of it (services/adminChat.service.ts) */
+  chatId: string | null;
   /** The reported user, or the sender of the reported message */
   user: { _id: string; name: string; email: string; isBanned: boolean; isDeleted: boolean } | null;
   /** Only for message reports */
@@ -76,7 +79,7 @@ const toEvidenceDTO = (e: IReportEvidence, adminId: string): EvidenceDTO => ({
       ? e.image
         ? photoUrl({ messageId: String(e.messageId), viewerId: adminId, scope: "report" })
         : ""
-      : e.content,
+      : readableContent(e),
   photoKey: e.photoKey ? { info: e.photoKey.info, mime: e.photoKey.mime } : null,
   sentAt: new Date(e.sentAt).toISOString(),
   editedAt: e.editedAt ? new Date(e.editedAt).toISOString() : null,
@@ -148,6 +151,7 @@ const toAdminReports = async (reports: IReport[], adminId: string): Promise<Admi
       createdAt: r.createdAt.toISOString(),
       reportedBy: reporter ? { _id: reporterId, name: reporter.name } : null,
       targetType: r.targetType,
+      chatId: r.chat ? String(r.chat) : null,
       user: userSummary(userById.get(targetUserId)),
       // As it is now: deleted, or gone with its timer. What it said is in the evidence.
       message:
@@ -231,7 +235,14 @@ const toEvidence = (m: IMessage, reported: boolean, reveal: Reveal[]): IReportEv
     messageId: m._id,
     sender: { _id: sender?._id ?? sender, name: sender?.name ?? "" } as IReportEvidence["sender"],
     type: said ? (said.type === "photo" ? "image" : "text") : m.type,
-    content: said?.type === "text" ? said.text : m.isDeleted || m.type === "image" ? "" : m.content,
+    // Kept sealed, like the message itself: the copy mustn't be the one readable place
+    ...sealedContent(
+      said?.type === "text"
+        ? said.text
+        : m.isDeleted || m.type === "image" || m.type === "encrypted"
+          ? ""
+          : readableContent(m),
+    ),
     ...(!m.isDeleted &&
       (m.type === "image" || said?.type === "photo") &&
       m.image && { image: m.image }),

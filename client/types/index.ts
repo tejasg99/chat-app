@@ -443,6 +443,8 @@ export interface IAdminReport {
   /** No email: an admin opens it on purpose, which is logged */
   reportedBy: { _id: string; name: string } | null;
   targetType: ReportTargetType;
+  /** Message reports: the chat it was in. Optional: older servers don't send it. */
+  chatId?: string | null;
   /** The reported user, or the sender of the reported message */
   user: {
     _id: string;
@@ -485,9 +487,11 @@ export interface IModerationLogEntry {
     | "user_banned"
     | "user_unbanned"
     | "report_status_changed"
-    | "reporter_revealed";
+    | "reporter_revealed"
+    | "chat_viewed"
+    | "user_chats_viewed";
   actor: { _id: string; name: string };
-  targetType: "user" | "report";
+  targetType: "user" | "report" | "chat";
   targetId: string;
   targetLabel: string;
   reason: string;
@@ -499,4 +503,29 @@ export interface IModerationLogEntry {
 export interface TwoFactorChallenge {
   twoFactorRequired: true;
   challengeToken: string;
+}
+
+/** A chat as the moderation tools list it (POST /admin/users/:id/chats) */
+export interface IAdminChatSummary {
+  _id: string;
+  type: "direct" | "group";
+  /** "" for encrypted groups */
+  name: string;
+  members: { _id: string; name: string }[];
+  encrypted: boolean;
+  isActive: boolean;
+  updatedAt: string;
+}
+
+/** A message as the moderation tools show it (POST /admin/chats/:id/messages) */
+export interface IAdminMessage {
+  _id: string;
+  sender: { _id: string; name: string };
+  type: "text" | "image" | "system" | "encrypted";
+  content: string;
+  isDeleted: boolean;
+  removedByAdmin: boolean;
+  hiddenFor: number;
+  editedAt: string | null;
+  createdAt: string;
 }

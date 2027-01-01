@@ -10,6 +10,7 @@ import { createTestUser, makeAdmin, type TestUser } from "../helpers/auth.ts";
 import { authHeader, createDirectChat, createGroupChat, listMessages } from "../helpers/chat.ts";
 import { makePng } from "../helpers/images.ts";
 import { useSocketServer } from "../helpers/sockets.ts";
+import { readableContent } from "../../utils/messageBox.ts";
 import type { ChatDTO, MessageDTO } from "../../types/index.ts";
 
 // Milestone 14: deleting for me or everyone, clearing, disappearing messages, the
@@ -119,7 +120,7 @@ describe("reporting a message", () => {
     const target = await send(b, chat._id, "reported");
     await report(a, target._id).expect(201);
     const saved = await Report.findOne({ targetId: target._id }).lean();
-    expect(saved!.evidence!.map((e) => e.content)).toEqual(["reported"]);
+    expect(saved!.evidence!.map((e) => readableContent(e))).toEqual(["reported"]);
   });
 
   it("keeps a photo for the admin after the message expires, and lets it go 90 days after closing", async () => {

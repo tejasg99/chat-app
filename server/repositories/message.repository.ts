@@ -2,6 +2,7 @@ import { Types, type PopulateOptions } from "mongoose";
 import { Message } from "../models/message.model.ts";
 import { notExpired } from "../utils/timer.ts";
 import type { EncryptedBody, IMessage } from "../types/index.ts";
+import { sealedContent } from "../utils/messageBox.ts";
 
 /**
  * Who is reading, for the read paths that must leave out what they deleted for
@@ -30,7 +31,7 @@ export const MESSAGE_POPULATE: PopulateOptions[] = [
   {
     path: "replyTo",
     // hiddenFor and expiresAt decide per reader whether the quote is shown; never sent
-    select: "content sender type isDeleted createdAt hiddenFor expiresAt encrypted clientId",
+    select: "content sealed sender type isDeleted createdAt hiddenFor expiresAt encrypted clientId",
     populate: { path: "sender", select: "name" },
   },
 ];
@@ -41,8 +42,17 @@ export const populateMessage = async <T extends IMessage | IMessage[]>(message: 
   return message;
 };
 
+/**
+ * Text messages are saved sealed (utils/messageBox.ts): the database never holds what
+ * someone wrote in the open. Photos ("Photo"), system notices and encrypted chats aren't.
+ */
+const sealIfText = (data: Partial<IMessage>): Partial<IMessage> =>
+  (data.type ?? "text") === "text" && typeof data.content === "string"
+    ? { ...data, ...sealedContent(data.content.trim()) }
+    : data;
+
 export const createMessage = async (data: Partial<IMessage>): Promise<IMessage> => {
-  const saved = await new Message(data).save();
+  const saved = await new Message(sealIfText(data)).save();
   return populateMessage(saved);
 };
 
@@ -141,7 +151,7 @@ export const softDeleteMessage = async (
         reactions: [],
         ...(byAdmin && { removedByAdmin: true }),
       },
-      $unset: { image: 1, encrypted: 1, editedAt: 1 },
+      $unset: { image: 1, encrypted: 1, editedAt: 1, sealed: 1 },
     },
     // content is required on create; a tombstone is the one place it may be empty
     { returnDocument: "after", runValidators: false },
@@ -158,7 +168,7 @@ export const editMessageContent = async (
 ): Promise<IMessage | null> =>
   Message.findOneAndUpdate(
     { _id: messageId, sender: userId, type: "text", isDeleted: false },
-    { $set: { content, editedAt: new Date() } },
+    { $set: { ...sealedContent(content.trim()), editedAt: new Date() } },
     { returnDocument: "after", runValidators: true },
   )
     .populate(MESSAGE_POPULATE)

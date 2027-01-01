@@ -13,6 +13,8 @@ const VERB: Record<IModerationLogEntry["action"], string> = {
   user_unbanned: "unbanned",
   report_status_changed: "updated",
   reporter_revealed: "opened the reporter's email on",
+  chat_viewed: "read the chat",
+  user_chats_viewed: "listed the chats of",
 };
 
 /** Who did what, when and why: the append-only moderation log (S33). */

@@ -9,6 +9,7 @@ import { apiErrorMessage, hasErrorCode } from "@/lib/errors";
 import Link from "next/link";
 import { ReasonDialog, type ReasonRequest } from "./ReasonDialog";
 import { moderationLogKey } from "./ModerationLog";
+import { AdminChatViewer, type AdminChatTarget } from "./AdminChatViewer";
 import { cn } from "@/lib/utils";
 import { photoSrc } from "@/lib/config";
 import { openPhoto } from "@/components/chat/SealedImage";
@@ -75,6 +76,7 @@ export function ReportsAdmin() {
   const [asking, setAsking] = useState<ReasonRequest | null>(null);
   /** Reporter emails an admin opened, by report id */
   const [revealed, setRevealed] = useState<Record<string, string>>({});
+  const [reading, setReading] = useState<AdminChatTarget | null>(null);
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey: reportsKey(filter),
@@ -175,6 +177,33 @@ export function ReportsAdmin() {
           );
         }
       },
+    });
+
+  const readChat = (report: IAdminReport) =>
+    setAsking({
+      title: "Read this chat?",
+      description:
+        "Opens the whole conversation, not only what was reported. Only for moderation, and logged.",
+      confirmLabel: "Read chat",
+      required: true,
+      onConfirm: (reason) =>
+        setReading({
+          kind: "chat",
+          chatId: report.chatId!,
+          title: `Chat of ${report.user?.name ?? "the reported message"}`,
+          reason,
+        }),
+    });
+
+  const readUserChats = (report: IAdminReport) =>
+    setAsking({
+      title: `See ${report.user!.name}'s chats?`,
+      description:
+        "Lists every chat they're in, and lets you read them. Only for moderation, and logged.",
+      confirmLabel: "Show chats",
+      required: true,
+      onConfirm: (reason) =>
+        setReading({ kind: "user", userId: report.user!._id, name: report.user!.name, reason }),
     });
 
   if (hasErrorCode(error, "two_factor_required")) {
@@ -408,6 +437,16 @@ export function ReportsAdmin() {
                       </button>
                     </>
                   )}
+                  {report.chatId && (
+                    <button className={button} onClick={() => readChat(report)}>
+                      Read chat
+                    </button>
+                  )}
+                  {report.user && (
+                    <button className={button} onClick={() => readUserChats(report)}>
+                      Their chats
+                    </button>
+                  )}
                   {report.user && !report.user.isDeleted && (
                     <button
                       className={cn(
@@ -431,6 +470,11 @@ export function ReportsAdmin() {
         <p className="text-sm text-muted-foreground">Nothing here.</p>
       )}
       <ReasonDialog request={asking} onClose={() => setAsking(null)} />
+      <AdminChatViewer
+        target={reading}
+        onClose={() => setReading(null)}
+        onLogged={() => void queryClient.invalidateQueries({ queryKey: moderationLogKey })}
+      />
     </div>
   );
 }

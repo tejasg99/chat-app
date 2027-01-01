@@ -269,7 +269,10 @@ export interface IMessage extends Document {
   _id: Types.ObjectId;
   chat: Types.ObjectId;
   sender: Types.ObjectId;
+  /** Type "text": sealed when `sealed` is set (utils/messageBox.ts); read it with readableContent */
   content: string;
+  /** `content` is sealed at rest. Rows from before sealing don't have it. */
+  sealed?: boolean;
   type: MessageType;
   replyTo?: Types.ObjectId;
   /** An image message's photo. `content` holds nothing useful for these. */
@@ -582,7 +585,9 @@ export interface IReportEvidence {
   messageId: Types.ObjectId;
   sender: { _id: Types.ObjectId; name: string };
   type: MessageType;
+  /** Sealed at rest when `sealed` is set, like a message's text (utils/messageBox.ts) */
   content: string;
+  sealed?: boolean;
   image?: StoredPhoto;
   /** Opens `image` when it's an encrypted file. Revealed by the reporter. */
   photoKey?: { info: string; mime: string };

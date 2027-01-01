@@ -1,5 +1,6 @@
 import mongoose, { Schema } from "mongoose";
 import type { IMessage, IReaction } from "../types/index.ts";
+import { looksSealed, MAX_SEALED_LENGTH } from "../utils/messageBox.ts";
 
 const reactionSchema = new Schema<IReaction>(
   {
@@ -54,7 +55,18 @@ const messageSchema = new Schema<IMessage>(
         "Message content is required",
       ],
       trim: true,
-      maxlength: [5000, "Message cannot exceed 5000 characters"],
+      // Text is sealed before it's saved (utils/messageBox.ts), which makes it longer. What
+      // people may write is held to 5000 characters where it arrives (validations/).
+      validate: {
+        validator: (v: unknown) =>
+          typeof v !== "string" || v.length <= (looksSealed(v) ? MAX_SEALED_LENGTH : 5000),
+        message: "Message cannot exceed 5000 characters",
+      },
+    },
+    // `content` is sealed at rest (type "text"). Missing on rows from before that.
+    sealed: {
+      type: Boolean,
+      default: undefined,
     },
     type: {
       type: String,

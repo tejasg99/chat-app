@@ -186,6 +186,16 @@ export const env = {
    * derived from JWT_ACCESS_SECRET, so changing that secret there turns two-step off.
    */
   twoFactorEncryptionKey: optional("TWO_FACTOR_ENCRYPTION_KEY"),
+  /**
+   * Seals the text of messages in chats that aren't end-to-end encrypted (utils/messageBox.ts).
+   * Optional: derived from TWO_FACTOR_ENCRYPTION_KEY (else JWT_ACCESS_SECRET) when unset.
+   * Whichever it is, never drop it: keep it in MESSAGE_ENCRYPTION_PREVIOUS_KEYS when changing it.
+   */
+  messageEncryptionKey: optional("MESSAGE_ENCRYPTION_KEY"),
+  messageEncryptionPreviousKeys: optional("MESSAGE_ENCRYPTION_PREVIOUS_KEYS")
+    .split(",")
+    .map((k) => k.trim())
+    .filter(Boolean),
 } as const;
 
 export const features = {
