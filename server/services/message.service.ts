@@ -46,6 +46,7 @@ import { MAX_REQUEST_MESSAGES, toMessageDTO } from "../utils/serializers.ts";
 import { canSeeDelivery, canSeeReads, canSeeTyping } from "../utils/privacy.ts";
 import { isBeforeHistory, viewStart } from "../utils/serializers.ts";
 import { expiryFor, timerLabel } from "../utils/timer.ts";
+import { readableContent } from "../utils/messageBox.ts";
 import type {
   DeleteScope,
   EncryptedBody,
@@ -373,7 +374,7 @@ export const editMessageService = async (
   }
 
   // Nothing changed: no "edited" mark, no broadcast
-  if (!encrypted && message.content === content) {
+  if (!encrypted && readableContent(message) === content) {
     return toMessageDTO(await populateMessage(message), viewOf(audience, userId));
   }
 

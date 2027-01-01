@@ -1,4 +1,8 @@
-import { ModerationLog, type ModerationAction } from "../models/moderationLog.model.ts";
+import {
+  ModerationLog,
+  type ModerationAction,
+  type ModerationTarget,
+} from "../models/moderationLog.model.ts";
 import type { IUser } from "../types/index.ts";
 
 /** One line on the moderation page */
@@ -6,7 +10,7 @@ export interface ModerationLogDTO {
   _id: string;
   action: ModerationAction;
   actor: { _id: string; name: string };
-  targetType: "user" | "report";
+  targetType: ModerationTarget;
   targetId: string;
   targetLabel: string;
   reason: string;
@@ -18,7 +22,7 @@ export interface ModerationLogDTO {
 export const recordModeration = async (entry: {
   actor: IUser;
   action: ModerationAction;
-  targetType: "user" | "report";
+  targetType: ModerationTarget;
   targetId: string;
   targetLabel: string;
   reason?: string;

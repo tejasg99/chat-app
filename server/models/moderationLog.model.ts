@@ -10,7 +10,13 @@ export type ModerationAction =
   | "user_banned"
   | "user_unbanned"
   | "report_status_changed"
-  | "reporter_revealed";
+  | "reporter_revealed"
+  /** Read a chat's messages (services/adminChat.service.ts) */
+  | "chat_viewed"
+  /** Listed someone's chats */
+  | "user_chats_viewed";
+
+export type ModerationTarget = "user" | "report" | "chat";
 
 export interface IModerationLog {
   _id: Types.ObjectId;
@@ -18,7 +24,7 @@ export interface IModerationLog {
   /** The moderator's name when they acted */
   actorName: string;
   action: ModerationAction;
-  targetType: "user" | "report";
+  targetType: ModerationTarget;
   targetId: Types.ObjectId;
   /** A readable name for the target when it happened (the user's name, the report's reason) */
   targetLabel: string;
@@ -35,10 +41,17 @@ const moderationLogSchema = new Schema<IModerationLog>(
     actorName: { type: String, required: true },
     action: {
       type: String,
-      enum: ["user_banned", "user_unbanned", "report_status_changed", "reporter_revealed"],
+      enum: [
+        "user_banned",
+        "user_unbanned",
+        "report_status_changed",
+        "reporter_revealed",
+        "chat_viewed",
+        "user_chats_viewed",
+      ],
       required: true,
     },
-    targetType: { type: String, enum: ["user", "report"], required: true },
+    targetType: { type: String, enum: ["user", "report", "chat"], required: true },
     targetId: { type: Schema.Types.ObjectId, required: true },
     targetLabel: { type: String, default: "" },
     reason: { type: String, default: "", maxlength: 500 },

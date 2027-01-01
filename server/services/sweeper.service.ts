@@ -34,14 +34,18 @@ const LOCK_TTL_MS = 2 * 60 * 1000;
 const BATCH = 200;
 const MAX_ROUNDS = 20;
 
+const RELEASE_SCRIPT =
+  'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end';
+
 /** Takes the lock if nobody holds it. Returns a release function, or null. */
 const acquireLock = async (): Promise<(() => Promise<void>) | null> => {
   const token = randomUUID();
   const ok = await redisClient.set(LOCK_KEY, token, "PX", LOCK_TTL_MS, "NX");
   if (ok !== "OK") return null;
   return async () => {
-    // Only our own lock: if it ran out and someone else took it, it's theirs
-    if ((await redisClient.get(LOCK_KEY)) === token) await redisClient.del(LOCK_KEY);
+    // Only our own lock: if it ran out and someone else took it, it's theirs. One step in
+    // Redis, so it can't run out between the check and the delete.
+    await redisClient.eval(RELEASE_SCRIPT, 1, LOCK_KEY, token);
   };
 };
 
@@ -116,12 +120,25 @@ export const expireMessages = async (now = new Date()): Promise<number> => {
 
 /** One sweep, without the lock. Tests call this directly. */
 export const sweepOnce = async (now = new Date()): Promise<SweepResult> => {
-  const expired = await expireMessages(now);
-  const evidence = await purgeExpiredEvidenceService();
-  const photos = await processDuePhotoDeletions();
-  const devices = await pruneDevices(now);
-  await forgiveOldApps(now);
+  // Each step on its own: one that keeps failing mustn't stop the others from ever running
+  const failed: string[] = [];
+  const step = async <T>(name: string, run: () => Promise<T>, none: T): Promise<T> => {
+    try {
+      return await run();
+    } catch (err) {
+      failed.push(name);
+      logger.error({ err, step: name }, "Sweep step failed; the next sweep tries it again");
+      return none;
+    }
+  };
+  const expired = await step("expire messages", () => expireMessages(now), 0);
+  const evidence = await step("purge evidence", purgeExpiredEvidenceService, 0);
+  const photos = await step("delete photos", () => processDuePhotoDeletions(), 0);
+  const devices = await step("prune devices", () => pruneDevices(now), 0);
+  await step("forgive old apps", () => forgiveOldApps(now), undefined);
   if (devices > 0) logger.info({ devices }, "Dropped unused devices from encrypted chats");
+  // Still reported as a failure, after everything else had its turn
+  if (failed.length) throw new Error(`Sweep steps failed: ${failed.join(", ")}`);
   return { expired, photos, evidence };
 };
 

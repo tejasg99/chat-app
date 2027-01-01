@@ -22,6 +22,7 @@ import type {
   UserProfileDTO,
   UserSummaryDTO,
 } from "../types/index.ts";
+import { readableContent } from "./messageBox.ts";
 import { photoUrl } from "./photoUrl.ts";
 import { hasExpired } from "./timer.ts";
 import {
@@ -190,7 +191,7 @@ const toReplyTo = (raw: unknown, view: MessageView): ReplyToDTO | null => {
   return {
     _id: id(r._id),
     // A quoted photo is only named, so there's nothing to give away in its content
-    content: isDeleted || hidden || r.type === "image" ? "" : String(r.content ?? ""),
+    content: isDeleted || hidden || r.type === "image" ? "" : readableContent(r),
     ...(hidden && { hidden: true as const }),
     ...(cleared && { cleared: true as const }),
     type: (r.type as ReplyToDTO["type"]) ?? "text",
@@ -235,7 +236,7 @@ export const toMessageDTO = (raw: unknown, view: MessageView): MessageDTO => {
   const content = (): string => {
     // Deleted messages are tombstones: the content never leaves the server
     if (isDeleted) return "";
-    return m.type === "image" ? photo() : String(m.content ?? "");
+    return m.type === "image" ? photo() : readableContent(m);
   };
 
   return {
